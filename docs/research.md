@@ -14,7 +14,9 @@ Short search of the web and GitHub repo and code search. It is not exhaustive. N
 
 Nothing found delivers all three differences, so the stop rule is not triggered.
 
-Code Transplant is the closest by far. It shares the idea and nearly the tagline ("Move the feature. Keep the evidence."). It has no agent, no license gate, and no writing into a host: the user writes the adapter. It does not handle UI, styles, packages, config or databases. What would set Syzygy apart is breadth and doing the adaptation, not the idea of behavior proof.
+Code Transplant is the closest by far. It shares the idea and nearly the tagline ("Move the feature. Keep the evidence."). It covers named TypeScript functions and constants with statically resolvable local dependencies, starting with parsers: its first proof is date-fns' `parseISO`. It has no agent, no license gate, and no writing into a host: the user writes the adapter. It does not handle UI, styles, packages, config or databases.
+
+Behavior proof is **not** unique to Syzygy. Code Transplant already compares a donor and its transplanted code on a shared corpus, and software transplantation research did so earlier. What could set Syzygy apart is breadth and doing the adaptation.
 
 ## Arm B
 
