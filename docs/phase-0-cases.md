@@ -8,7 +8,7 @@ Licenses are the repo-level licenses GitHub reports. File-level checks, exact en
 | 2 | Easy | juliencrn/usehooks-ts @ `61949134` | MIT | "the local storage hook that stays in sync between components" | React in JavaScript, Jest | Two sibling hooks, custom window event |
 | 3 | Easy | honojs/hono @ `602ee776` | MIT | "signed cookies" | Express, ESM JavaScript | Shared utils, Web Crypto |
 | 4 | Easy | epicweb-dev/epic-stack @ `41ff2b3d` | MIT | "the Server-Timing helper" | Fastify, TypeScript | Type from a cache package; no donor test found |
-| 5 | Medium | honojs/hono @ `602ee776` | MIT | "automatic ETags with 304 responses" | Koa, TypeScript | Digest helper, framework context types |
+| 5 | Medium | better-auth/better-auth @ `6e557aa6` | MIT | "rate limiting, including working out who the client is" | Koa, TypeScript | Kept private until the runs finish |
 | 6 | Medium | honojs/hono @ `602ee776` | MIT | "secure headers with CSP nonces" | Fastify, TypeScript | Permissions-policy types, base64 util, per-request state |
 | 7 | Medium | emilkowalski/sonner @ `0d32cb4c` | MIT | "the stacked toasts" | React + CSS Modules | Global store, large stylesheet, icons |
 | 8 | Medium | alan2207/bulletproof-react @ `9506629e` | MIT | "the notifications" | React + Redux Toolkit + plain CSS | zustand, nanoid, lucide, Tailwind classes |
@@ -21,7 +21,7 @@ Licenses are the repo-level licenses GitHub reports. File-level checks, exact en
 
 - Case 12: the full Backstage install is very large. The plan is a small harness with only the packages the scheduler needs.
 - Case 11: most of the palette is tied to Excalidraw's actions. Pass rules must say exactly which behavior counts.
-- Cases 3, 5 and 6 share a donor, so they are less independent than they look.
+- Cases 3 and 6 share a donor, so they are less independent than they look. Case 5 did too until it was replaced before freezing.
 
 ## Keeping hidden tests hidden
 

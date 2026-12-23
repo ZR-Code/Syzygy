@@ -6,6 +6,9 @@
 - 2026-12-23: Original logos added at 3000x1000 and 2048x2048, unmodified. `Banner.png` was renamed `banner.png`.
 - 2026-12-23: The first two commits carry an email GitHub links to another account. Later commits use the ZR-Code identity. Public history is not rewritten.
 - 2026-12-23: Case answers (hidden dependencies, pass rules, tests) stay in the private local repo until the runs finish.
+- 2026-12-23: Case 5 changed before freezing: better-auth's rate limiter replaces Hono's ETags, so that three cases do not come from one donor (project owner's request).
+- 2026-12-23: If a hidden test fails, the whole test file runs once more, and a test counts as passed if it passed in either run. This guards against timing luck, applies to every arm, and was set before any run.
+- 2026-12-23: Incident, before any porting run. An agent writing tests ran one donor app's setup script on the Mac instead of in the container. It installed `esbuild` 0.28.2 from npm, whose install script ran, and then stopped. No donor code ran. The leftovers were removed, and setup scripts now refuse to run outside a container. A search of the agent logs for similar commands found no other case.
 
 ## Phase 0 isolation setup (2026-12-23, written and proven before any porting run)
 
