@@ -8,12 +8,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findRun } from './control.mjs';
 import { formatDuration } from './duration.mjs';
-import { clockLine, faketimeEnv, findFaketime } from './faketime.mjs';
+import { clockLine, faketimeEnv, findFaketime, pythonPath } from './faketime.mjs';
+import programs from './programs.cjs';
 import scan from './scan.cjs';
 import { DATA_WARNING } from './report.mjs';
+import { watchdog } from './watchdog.mjs';
 
 const PRELOAD = fileURLToPath(new URL('./preload.cjs', import.meta.url));
 const AGREE_WITHIN = 2000;
+// A worker that has not said it is blocked gets this long to answer.
+const SILENT_AFTER = 100;
 const SETTLE_LIMIT = Number(process.env.SYZYGY_SETTLE_MS) || 30_000;
 const DB_NAMES = { 5432: 'Postgres', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis' };
 
@@ -150,6 +154,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
   const clockFile = path.join(clockDir, 'clock');
   const timelineFile = path.join(stateDir, 'timeline.jsonl');
   writeFileSync(clockFile, clockLine(0), { mode: 0o644 });
+  programs.createReport(clockFile); // processes that ran on real time, see programs.cjs
   writeFileSync(timelineFile, '', { mode: 0o600 });
   const socketDir = mkdtempSync(path.join(os.tmpdir(), 'syzygy-'));
   const socketPath = path.join(socketDir, 'c.sock');
@@ -247,6 +252,37 @@ export async function runController({ projectDir = process.cwd(), command, optio
 
   const onClock = () => [...clients.values()].filter((c) => !c.failed);
 
+  // The answer, or null if it has not come in time. The request stays queued.
+  const within = (promise, ms) => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
+
+  // A process is waited for. A worker may be blocked for ever by design (an idle
+  // pool), so it only gets a moment, and none if it said it was blocking.
+  async function askStatus(client) {
+    client.asking ??= ask(client, 'status').then((reply) => {
+      client.asking = null;
+      client.silent = false; // it does answer, if late: give it time again
+      return reply;
+    });
+    if (!client.thread) return client.asking;
+    if (client.blocked) return { silent: true };
+    const reply = await within(client.asking, client.silent ? 2 : SILENT_AFTER);
+    client.silent = !reply;
+    return reply && !reply.timedOut ? reply : { silent: true };
+  }
+
+  // For what is not worth waiting on a blocked worker for.
+  const askBriefly = async (client, t, timeout, patience = 500) => {
+    const asked = ask(client, t, {}, timeout);
+    if (!client.thread) return asked;
+    return within(asked, client.blocked ? 0 : patience);
+  };
+
   // To a process that may have just exited. A failed write through the stream
   // would destroy it with that process's last messages (its counts, its exit
   // code) still unread, so write the descriptor and let the read side end it.
@@ -280,6 +316,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       nextDue: null,
       main: false, // part of the app as it was when the advance began
       bye: null,
+      blocked: false, // a worker in a long Atomics.wait
     };
     clients.set(client.id, client);
     tell(socket, { t: 'welcome', advancing, postgres: pgInfo() });
@@ -334,6 +371,8 @@ export async function runController({ projectDir = process.cwd(), command, optio
       pushClock()
         .catch((error) => record({ kind: 'warn', detail: `could not set the Postgres clock: ${error.message}` }))
         .then(() => tell(client.socket, { t: 'pushed', offset: pushedOffset }));
+    } else if (message.t === 'blocked') {
+      client.blocked = message.on;
     } else if (message.t === 'bye') {
       client.bye = message;
     } else if (message.t === 'production') {
@@ -359,16 +398,25 @@ export async function runController({ projectDir = process.cwd(), command, optio
 
   async function poll(list) {
     const replies = await Promise.all(list.map(async (client) => {
-      const reply = await ask(client, 'status');
-      if (!reply.gone && !reply.timedOut) {
+      const reply = await askStatus(client);
+      if (!reply.gone && !reply.timedOut && !reply.silent) {
         client.nextDue = reply.nextDue;
         client.listening = reply.listening;
         for (const port of reply.dbPorts) seenDbPorts.add(port);
         if (reply.nativeDatabase && !faketimeLib) nativeDbs.add(reply.nativeDatabase);
-        for (const note of reply.notes) record({ kind: 'warn', summary: true, detail: note }, client);
       }
       return { client, reply };
     }));
+    // "No longer waiting for a caller" is only true if the caller is not one of
+    // ours that is still waiting at its end.
+    const asking = new Set();
+    for (const { reply } of replies) for (const s of reply.waiting ?? []) if (!s.server) asking.add(s.local);
+    for (const { client, reply } of replies) {
+      for (const note of reply.notes ?? []) {
+        if (note.caller && asking.has(note.caller)) continue;
+        record({ kind: 'warn', summary: true, detail: note.text ?? note }, client);
+      }
+    }
     return replies.filter((r) => !r.reply.gone);
   }
 
@@ -387,30 +435,47 @@ export async function runController({ projectDir = process.cwd(), command, optio
   const pgInfo = () => (needsPush() ? { port: postgres.port, offset: pushedOffset } : null);
 
   let inFlight = false; // at the last look, something was still going on somewhere
+  let stuckOn = []; // why it was not settled, last time it was not
 
   // Waits until no client has outside work in flight. Returns why not, if not.
-  async function settle(strict = false) {
+  async function settle(strict = false, halt = {}) {
     const started = performance.now();
     let pause = 1;
+    let rechecked = false;
     for (;;) {
-      if (died) return { ok: true, blocked: false }; // nothing left worth waiting for
+      if (died || halt.now) return { ok: true, blocked: false }; // nothing left worth waiting for
       const list = onClock();
+      const began = performance.now();
       const replies = await poll(list);
+      // Whoever took long may have sent something to one that had answered already.
+      const slow = performance.now() - began > SILENT_AFTER;
       const ports = new Set(list.flatMap((c) => c.listening));
       const asking = new Set();
       for (const { reply } of replies) for (const s of reply.waiting ?? []) if (!s.server) asking.add(s.local);
       const byPid = new Map(list.map((c) => [c.pid, c]));
       const reasons = [];
       let blocked = false; // a request between our own processes is unanswered
-      inFlight = replies.some(({ reply }) => reply.waiting?.length || reply.busy?.length || reply.children?.length);
+      inFlight = replies.some(({ reply }) => reply.waiting?.length || reply.busy?.length || reply.children?.length || reply.workers?.length);
+      const silent = new Set(replies.filter((r) => r.reply.silent).map((r) => r.client));
+      const threads = new Map([...clients.values()].map((c) => [`${c.pid}:${c.thread}`, c]));
       // A request between our own processes may be waiting for a timer. Time may
       // move for that only when one is close: a sleep inside the request.
       const soon = !strict && list.some((c) => c.nextDue !== null && c.nextDue - vnow() <= 60_000);
       for (const { client, reply } of replies) {
         const who = `${client.script} (pid ${client.pid})${reply.job ? `, job ${reply.job}` : ''}`;
+        if (reply.silent) {
+          // Blocked and owing nothing is an idle pool. Computing with timers to
+          // run is not idle.
+          if (!client.blocked && client.nextDue !== null) reasons.push(`worker ${client.thread} of ${who} does not answer: it is busy running code`);
+          continue;
+        }
         if (reply.timedOut) {
           reasons.push(`${who} does not answer: it is busy running code`);
           continue;
+        }
+        for (const w of reply.workers ?? []) {
+          const worker = threads.get(`${client.pid}:${w.thread}`);
+          if (!worker || silent.has(worker)) reasons.push(`worker ${w.thread} of ${who} has not answered: it was started or sent a message and is still busy or blocked`);
         }
         let internal = 0;
         for (const s of reply.waiting) {
@@ -433,8 +498,14 @@ export async function runController({ projectDir = process.cwd(), command, optio
         client.cpu = reply.cpu;
         client.cpuAt = now;
       }
-      if (!reasons.length) return { ok: true, blocked };
-      if (performance.now() - started > SETTLE_LIMIT) return { ok: false, reasons: [...new Set(reasons)] };
+      if (!reasons.length) {
+        if (!slow || rechecked) return { ok: true, blocked };
+        rechecked = true;
+        continue;
+      }
+      rechecked = false;
+      stuckOn = [...new Set(reasons)];
+      if (performance.now() - started > SETTLE_LIMIT) return { ok: false, reasons: stuckOn };
       await sleep(pause);
       pause = Math.min(pause * 2, 10);
     }
@@ -442,7 +513,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
 
   // ---- clock checks --------------------------------------------------------
 
-  async function checkClocks() {
+  async function checkClocks(patience = 10_000) {
     const entries = [];
     const refusals = [];
     for (const client of [...clients.values()]) {
@@ -452,8 +523,9 @@ export async function runController({ projectDir = process.cwd(), command, optio
         continue;
       }
       const sent = vnow();
-      const reply = await ask(client, 'clock', {}, 10_000);
-      if (reply.gone) continue;
+      const reply = await askBriefly(client, 'clock', patience);
+      // A blocked worker: it reads the same clock as the rest of its process.
+      if (!reply || reply.gone || (client.thread && reply.timedOut)) continue;
       if (reply.timedOut) {
         entries.push({ name, kind: 'node', pid: client.pid, offBy: null, ok: false, note: 'did not report its time' });
         continue;
@@ -513,7 +585,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       // Shells only wait; compilers such as esbuild never look at the date.
       if (/^(sh|bash|dash|zsh|env|sleep|cat|tee|esbuild|ps)$/.test(program) || /esbuild|<defunct>/.test(p.args)) continue;
       const isNode = /^node(js)?$/.test(program);
-      if (!isNode && (mapped || (faketimeLib && process.platform === 'darwin'))) continue;
+      if (!isNode && ((mapped && !programs.cannotFollow(`/proc/${p.pid}/exe`)) || (faketimeLib && process.platform === 'darwin'))) continue;
       out.push({ name: `${program} (pid ${p.pid})`, kind: isNode ? 'node' : 'process', pid: p.pid, offBy: null, ok: false, note: 'not on the clock' });
     }
     return out;
@@ -539,12 +611,14 @@ export async function runController({ projectDir = process.cwd(), command, optio
     const warnings = confirmed ? [] : [DATA_WARNING];
     confirmed = true;
     advancing = true;
+    const ranOnRealTime = programs.watch(clockFile);
     died = null;
     summary = new Set();
     appeared = new Set();
     runsApp = onClock().some((c) => !c.passive);
     collected = [];
     collected.errors = 0;
+    stuckOn = [];
     totals = new Map();
     rowsByName.clear();
     recentLines.length = 0;
@@ -559,131 +633,158 @@ export async function runController({ projectDir = process.cwd(), command, optio
       stopped ||= text;
     };
 
-    try {
-      for (let i = 0; !onClock().length && i < 100 && appExit === null; i += 1) await sleep(100);
-      if (!onClock().length) {
-        fail(appExit === null ? 3 : 1, appExit === null ? 'no Node process of the app is on the clock' : 'the app is not running');
-      } else {
-        await Promise.all(onClock().map((c) => ask(c, 'advanceStart')));
-        const before = await checkClocks();
-        clocks = before.entries;
-        if (before.refusals.length) fail(2, `refused: ${before.refusals.join('; ')}`);
-        else if (before.entries.some((e) => !e.ok && (e.kind === 'node' || e.kind === 'postgres') && e.offBy !== null)) fail(3, 'clocks disagree before the advance, so nothing was moved');
-      }
+    // Everything that moves time runs under a watchdog of its own: whatever goes
+    // wrong in there, the advance ends.
+    const halt = { now: false };
+    const moving = (async () => {
+      try {
+        for (let i = 0; !onClock().length && i < 100 && appExit === null; i += 1) await sleep(100);
+        if (!onClock().length) {
+          fail(appExit === null ? 3 : 1, appExit === null ? 'no Node process of the app is on the clock' : 'the app is not running');
+        } else {
+          await Promise.all(onClock().map(async (c) => {
+          // What was given up right at the start belongs in the summary too.
+          const reply = await askBriefly(c, 'advanceStart', SETTLE_LIMIT);
+          for (const note of reply?.notes ?? []) record({ kind: 'warn', summary: true, detail: note.text ?? note }, c);
+        }));
+          const before = await checkClocks();
+          clocks = before.entries;
+          if (before.refusals.length) fail(2, `refused: ${before.refusals.join('; ')}`);
+          else if (before.entries.some((e) => !e.ok && (e.kind === 'node' || e.kind === 'postgres') && e.offBy !== null)) fail(3, 'clocks disagree before the advance, so nothing was moved');
+        }
 
-      if (!exitCode) {
-        const first = await settle();
-        if (!first.ok) fail(4, `did not settle before moving: ${first.reasons.join('; ')}`);
-        for (const c of onClock()) c.main = !c.passive && !c.thread && (c.listening.length > 0 || c.nextDue !== null);
-        runsApp ||= onClock().some((c) => !c.passive);
-      }
+        if (!exitCode) {
+          const first = await settle(false, halt);
+          if (!first.ok) fail(4, `did not settle before moving: ${first.reasons.join('; ')}`);
+          for (const c of onClock()) c.main = !c.passive && !c.thread && (c.listening.length > 0 || c.nextDue !== null);
+          runsApp ||= onClock().some((c) => !c.passive);
+        }
 
-      if (!exitCode) {
-        from = vnow();
-        let target = from + ms;
-        let pushedUpTo = 0;
-        let refreshed = performance.now();
-        await pushClock();
-        for (;;) {
-          if (died) break; // and time stays where it is
-          if (fired >= mostCallbacks) {
-            limit = '--max-callbacks';
-            fail(4, `stopped at the limit of ${mostCallbacks.toLocaleString('en-US')} timer callbacks`);
-            break;
-          }
-          if (performance.now() - realStart > mostMinutes * 60_000) {
-            limit = '--max-minutes';
-            fail(4, `stopped after ${mostMinutes} minute${mostMinutes === 1 ? '' : 's'} of real time`);
-            break;
-          }
-          let owner = null;
-          let others = Infinity;
-          for (const c of onClock()) {
-            if (c.nextDue === null) continue;
-            if (!owner || c.nextDue < owner.nextDue) {
-              if (owner) others = Math.min(others, owner.nextDue);
-              owner = c;
-            } else others = Math.min(others, c.nextDue);
-          }
-          if (!owner || owner.nextDue > target) {
-            // Look once more: something outside may have added a timer.
-            const last = await settle();
-            if (!last.ok) {
-              fail(4, `did not settle: ${last.reasons.join('; ')}`);
+        if (!exitCode) {
+          from = vnow();
+          let target = from + ms;
+          let pushedUpTo = 0;
+          let refreshed = performance.now();
+          await pushClock();
+          for (;;) {
+            if (died || halt.now) break; // and time stays where it is
+            if (fired >= mostCallbacks) {
+              limit = '--max-callbacks';
+              fail(4, `stopped at the limit of ${mostCallbacks.toLocaleString('en-US')} timer callbacks`);
               break;
             }
-            if (died) break;
-            if (onClock().some((c) => c.nextDue !== null && c.nextDue <= target)) continue;
-            // A job due right at the end may still need a moment more to finish.
-            const later = Math.min(...onClock().map((c) => c.nextDue ?? Infinity));
-            if (last.blocked && later <= from + ms + 60_000) {
-              target = later;
-              continue;
+            if (performance.now() - realStart > mostMinutes * 60_000) {
+              limit = '--max-minutes';
+              fail(4, `stopped after ${mostMinutes} minute${mostMinutes === 1 ? '' : 's'} of real time`);
+              break;
             }
-            // A request between our own processes that is still open now must
-            // get its answer too.
-            if (last.blocked) {
-              const strict = await settle(true);
-              if (!strict.ok) {
-                fail(4, `did not settle: ${strict.reasons.join('; ')}`);
+            let owner = null;
+            let others = Infinity;
+            for (const c of onClock()) {
+              if (c.nextDue === null || (c.thread && c.blocked)) continue;
+              if (!owner || c.nextDue < owner.nextDue) {
+                if (owner) others = Math.min(others, owner.nextDue);
+                owner = c;
+              } else others = Math.min(others, c.nextDue);
+            }
+            if (!owner || owner.nextDue > target) {
+              // Look once more: something outside may have added a timer.
+              const last = await settle(false, halt);
+              if (!last.ok) {
+                fail(4, `did not settle: ${last.reasons.join('; ')}`);
                 break;
               }
               if (died) break;
-              if (onClock().some((c) => c.nextDue !== null && c.nextDue <= target)) continue;
-            }
-            moveTo(target);
-            await pushClock();
-            break;
-          }
-          if (needsPush()) {
-            moveTo(owner.nextDue);
-            await pushClock();
-            pushedUpTo = vnow();
-          }
-          const reply = await ask(owner, 'window', {
-            limit: Math.min(others, target),
-            max: mostCallbacks - fired,
-            slice: 200,
-            push: needsPush(),
-            pushedUpTo,
-            peers: onClock().filter((c) => c !== owner).flatMap((c) => c.listening),
-          });
-          if (reply.gone) {
-            fired += owner.bye?.fired ?? 0; // what it ran before it went
-            const next = await settle();
-            if (!next.ok) {
-              fail(4, `did not settle: ${next.reasons.join('; ')}`);
+              if (onClock().some((c) => !c.blocked && c.nextDue !== null && c.nextDue <= target)) continue;
+              // A job due right at the end may still need a moment more to finish.
+              const later = Math.min(...onClock().filter((c) => !c.blocked).map((c) => c.nextDue ?? Infinity));
+              if (last.blocked && later <= from + ms + 60_000) {
+                target = later;
+                continue;
+              }
+              // A request between our own processes that is still open now must
+              // get its answer too.
+              if (last.blocked) {
+                const strict = await settle(true, halt);
+                if (!strict.ok) {
+                  fail(4, `did not settle: ${strict.reasons.join('; ')}`);
+                  break;
+                }
+                if (died) break;
+                if (onClock().some((c) => !c.blocked && c.nextDue !== null && c.nextDue <= target)) continue;
+              }
+              if (halt.now) break;
+              moveTo(target);
+              await pushClock();
               break;
             }
-            continue;
-          }
-          if (reply.timedOut) {
-            fail(4, `${owner.script} (pid ${owner.pid}) has been busy in one callback for ${SETTLE_LIMIT / 1000} s`);
-            break;
-          }
-          fired += reply.fired;
-          owner.nextDue = reply.nextDue;
-          if (reply.reason === 'push') {
-            moveTo(owner.nextDue);
-          } else if (reply.reason === 'outside' || (inFlight && onClock().length > 1) || performance.now() - refreshed > 500) {
-            const next = await settle();
-            refreshed = performance.now();
-            if (!next.ok) {
-              fail(4, `did not settle: ${next.reasons.join('; ')}`);
+            if (needsPush()) {
+              moveTo(owner.nextDue);
+              await pushClock();
+              pushedUpTo = vnow();
+            }
+            const reply = await ask(owner, 'window', {
+              limit: Math.min(others, target),
+              max: mostCallbacks - fired,
+              slice: 200,
+              push: needsPush(),
+              pushedUpTo,
+              peers: onClock().filter((c) => c !== owner).flatMap((c) => c.listening),
+              company: onClock().some((c) => c !== owner && !c.passive),
+            });
+            if (halt.now) break;
+            if (reply.gone) {
+              fired += owner.bye?.fired ?? 0; // what it ran before it went
+              const next = await settle(false, halt);
+              if (!next.ok) {
+                fail(4, `did not settle: ${next.reasons.join('; ')}`);
+                break;
+              }
+              continue;
+            }
+            if (reply.timedOut) {
+              fail(4, `${owner.script} (pid ${owner.pid}) has been busy in one callback for ${SETTLE_LIMIT / 1000} s`);
               break;
+            }
+            fired += reply.fired;
+            owner.nextDue = reply.nextDue;
+            if (reply.reason === 'push') {
+              moveTo(owner.nextDue);
+            } else if (reply.reason === 'outside' || (inFlight && onClock().length > 1) || performance.now() - refreshed > 500) {
+              const next = await settle(false, halt);
+              refreshed = performance.now();
+              if (!next.ok) {
+                fail(4, `did not settle: ${next.reasons.join('; ')}`);
+                break;
+              }
             }
           }
         }
+      } catch (error) {
+        if (!halt.now) fail(1, `internal error: ${error.message}`);
       }
-    } catch (error) {
-      fail(1, `internal error: ${error.message}`);
+    })();
+    const stallMs = SETTLE_LIMIT + 5_000;
+    const dog = watchdog({ progress: () => `${fired} ${readOffset()}`, stallMs, maxMs: mostMinutes * 60_000 + 2_000 });
+    const gaveUp = await Promise.race([moving, dog.fired]);
+    dog.stop();
+    if (gaveUp) {
+      halt.now = true;
+      const waiting = [...clients.values()].filter((c) => c.pending.size && !c.blocked).map((c) => `${c.script} (pid ${c.pid}) has not answered`);
+      const why = [...new Set([...stuckOn, ...waiting])].join('; ');
+      if (gaveUp === 'max') {
+        limit = '--max-minutes';
+        fail(4, `stopped after ${mostMinutes} minute${mostMinutes === 1 ? '' : 's'} of real time${why ? `: ${why}` : ''}`);
+      } else {
+        fail(4, `no progress for ${stallMs / 1000} s${why ? `: ${why}` : ''}`);
+      }
     }
 
     await sleep(20); // let an exit that has happened be heard
     const to = vnow();
     try {
       if (exitCode !== 2 && clocks.length) {
-        const after = await checkClocks();
+        const after = await checkClocks(halt.now ? 2_000 : 10_000);
         clocks = after.entries;
         for (const text of after.refusals) appeared.add(text);
       }
@@ -696,7 +797,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
     else if (stopping) fail(1, 'Syzygy was stopped during the advance');
     advancing = false;
     // Each client flushes its events and totals before it answers.
-    await Promise.all(onClock().map((c) => ask(c, 'advanceEnd', {}, 5000)));
+    await Promise.all(onClock().map((c) => askBriefly(c, 'advanceEnd', halt.now ? 2_000 : 5_000, 2_000)));
 
     const counts = [...totals.values()].sort((a, b) => b.runs - a.runs);
     const events = collected.sort((a, b) => a.vt - b.vt || a.seq - b.seq);
@@ -718,6 +819,12 @@ export async function runController({ projectDir = process.cwd(), command, optio
     summary = null;
     for (const name of nativeDbs) {
       warnings.push(`${name} is native code and libfaketime is not installed: times it makes itself (now(), CURRENT_TIMESTAMP, column defaults) stay on real time`);
+    }
+    // Those that have exited by now are only in the list they wrote themselves into.
+    if (exitCode !== 2 && clocks.length) {
+      const ran = ranOnRealTime(new Set(clocks.filter((c) => !c.ok).map((c) => c.pid)));
+      clocks.push(...ran.entries);
+      warnings.push(...ran.warnings);
     }
     const wrong = clocks.filter((c) => !c.ok);
     if (wrong.length) {
@@ -958,7 +1065,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       SYZYGY_ROOT: projectDir,
       SYZYGY_EPOCH: `${Date.now()}:${process.hrtime.bigint()}`,
       SYZYGY_ALLOW: JSON.stringify(options.allow ?? []),
-      ...(faketimeLib ? faketimeEnv(faketimeLib, clockFile, process.env) : {}),
+      ...(faketimeLib ? faketimeEnv(faketimeLib, clockFile, process.env) : { PYTHONPATH: pythonPath(process.env) }),
     };
     if (options.postgres) {
       const module = await optional('./postgres.mjs');

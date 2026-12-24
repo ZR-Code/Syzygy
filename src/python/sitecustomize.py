@@ -9,6 +9,36 @@ import time
 _RESTORE = "SYZYGY_PYTHON_PRELOAD"
 
 
+def _report():
+    # Tells Syzygy this process is on real time, in case it is gone before anyone looks.
+    clock = os.environ.get("SYZYGY_CLOCK")
+    if not clock:
+        return
+    args = list(getattr(sys, "orig_argv", None) or [sys.executable or "python"])
+    name = os.path.basename(args[0])
+    rest = args[1:]
+    while rest:
+        arg = rest.pop(0)
+        if arg == "-m" and rest:
+            name += " -m " + rest[0]
+        elif arg.startswith("-") and "c" in arg:
+            name += " -c"
+        elif arg in ("-W", "-X") and rest:
+            rest.pop(0)
+            continue
+        elif arg.startswith("-"):
+            continue
+        else:
+            name += " " + os.path.basename(arg)
+        break
+    name = "".join(c if " " <= c <= "~" else "?" for c in name)[:100]
+    try:
+        with open(clock + ".realtime", "a") as out:
+            out.write("%d\tpython\t%s\n" % (os.getpid(), name))
+    except Exception:
+        pass
+
+
 def _syzygy():
     saved = os.environ.pop(_RESTORE, None)
     if saved is not None:
@@ -19,6 +49,7 @@ def _syzygy():
     name = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
     loaded = os.environ.get(name, "")
     if "faketime" not in loaded:
+        _report()
         return
     try:
         time.sleep(0.000001)
@@ -37,6 +68,7 @@ def _syzygy():
         del env[name]
     sys.stderr.write("syzygy: this Python (pid %d) cannot run on the virtual clock; it runs on real time\n" % os.getpid())
     sys.stderr.flush()
+    _report()
     os.execve(sys.executable, argv, env)
 
 

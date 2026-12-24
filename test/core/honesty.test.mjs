@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import { test } from 'node:test';
 import { BIN, HOUR, LAYERS, project } from './helpers.mjs';
 
@@ -353,4 +354,245 @@ test('a stop that arrives while Syzygy is already stopping is answered', async (
   } finally {
     await app.close();
   }
+});
+
+// ---- workers, heartbeats, and advances that stop moving ----------------------
+
+const quickly = async (app, span, extra) => {
+  const began = Date.now();
+  const result = await app.advance(span, extra);
+  return { result, seconds: (Date.now() - began) / 1000 };
+};
+const said = (result) => JSON.stringify(result.events);
+const NAP = (ms) => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`;
+const SPIN = (ms) => `const until = process.hrtime.bigint() + ${ms}000000n; while (process.hrtime.bigint() < until);`;
+
+for (const layer of LAYERS) {
+  for (const [name, work] of [['blocked in Atomics.wait', NAP(4000)], ['computing', SPIN(4000)]]) {
+    test(`a worker a job starts, ${name}, is waited for (${layer})`, async () => {
+      const app = project({
+        'app.js': `const { Worker } = require('node:worker_threads');
+require('node:http').createServer().listen(0);
+setTimeout(() => new Worker(__dirname + '/worker.js').on('message', (m) => console.log(m, new Date().getUTCMinutes() - new Date(Date.now()).getUTCMinutes())), 3600_000);`,
+        'worker.js': `const { parentPort } = require('node:worker_threads');
+${work}
+parentPort.postMessage('worker-done');`,
+      }, { layer });
+      try {
+        await app.start();
+        const { result } = await quickly(app, '1d');
+        assert.equal(result.exitCode, 0, result.message);
+        assert.match(said(result), /worker-done/);
+      } finally {
+        await app.close();
+      }
+    });
+  }
+}
+
+test('a worker or a forked child that was sent a message is waited for', async () => {
+  const app = project({
+    'app.js': `const { Worker } = require('node:worker_threads');
+const worker = new Worker(__dirname + '/worker.js');
+const child = require('node:child_process').fork(__dirname + '/child.js');
+worker.on('message', (m) => console.log(m));
+child.on('message', (m) => console.log(m));
+require('node:http').createServer().listen(0);
+setTimeout(() => { worker.postMessage('go'); child.send('go'); }, 3600_000);`,
+    'worker.js': `const { parentPort } = require('node:worker_threads');
+parentPort.on('message', () => { ${NAP(3000)} parentPort.postMessage('worker-answered'); });`,
+    'child.js': `process.on('message', () => { ${NAP(3000)} process.send('child-answered'); });`,
+  });
+  try {
+    await app.start();
+    const { result } = await quickly(app, '1d');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(said(result), /worker-answered/);
+    assert.match(said(result), /child-answered/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a worker that never answers ends the advance with exit 4, by name', async () => {
+  const app = project({
+    'app.js': `const { Worker } = require('node:worker_threads');
+require('node:http').createServer().listen(0);
+setTimeout(() => new Worker(__dirname + '/stuck.js'), 3600_000);`,
+    'stuck.js': "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);",
+  }, { env: { SYZYGY_SETTLE_MS: '3000' } });
+  try {
+    await app.start();
+    const { result } = await quickly(app, '1d');
+    assert.equal(result.exitCode, 4, result.message);
+    assert.match(result.message, /worker 1 of app\.js/);
+    assert.doesNotMatch(result.message, /Done:/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('an idle worker pool, blocked between tasks, neither fails nor slows the advance', async () => {
+  // As piscina and tinypool do it: a channel of the pool's own, and a worker that
+  // sleeps in Atomics.wait until it is told there is a task.
+  const app = project({
+    'app.js': `const { Worker, MessageChannel } = require('node:worker_threads');
+require('node:http').createServer().listen(0);
+const pool = [0, 1].map(() => {
+  const signal = new Int32Array(new SharedArrayBuffer(4));
+  const { port1, port2 } = new MessageChannel();
+  const worker = new Worker(__dirname + '/pool.js');
+  worker.postMessage({ port: port2, signal }, [port2]);
+  port1.on('message', (m) => console.log(m));
+  return { port: port1, signal };
+});
+let task = 0;
+setInterval(() => {
+  const w = pool[task % 2];
+  w.port.postMessage(++task);
+  Atomics.add(w.signal, 0, 1);
+  Atomics.notify(w.signal, 0);
+}, 600_000);`,
+    'pool.js': `const { parentPort, receiveMessageOnPort } = require('node:worker_threads');
+// Every fifth task waits for a timer of its own before it answers.
+parentPort.once('message', ({ port, signal }) => {
+  let seen = 0;
+  const done = (n) => port.postMessage('task ' + n + ' done');
+  (function sleep() {
+    for (;;) {
+      Atomics.wait(signal, 0, seen);
+      seen = Atomics.load(signal, 0);
+      const got = receiveMessageOnPort(port);
+      if (!got) continue;
+      if (got.message % 5 === 0) return void setTimeout(() => { done(got.message); sleep(); }, 1000);
+      done(got.message);
+    }
+  })();
+});`,
+  }, { env: { SYZYGY_SETTLE_MS: '5000' } });
+  try {
+    await app.start();
+    const { result, seconds } = await quickly(app, '1d');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(said(result), /task 144 done/);
+    assert.ok(seconds < 45, `took ${seconds} s`);
+  } finally {
+    await app.close();
+  }
+});
+
+// A WebSocket-like server that drops a client whose pong it has not seen by the
+// next ping, and a client in another process. Frames as `ws` and socket.io send
+// them, without needing either.
+const HEART = (ping, pong) => ({
+  'app.js': `const net = require('node:net');
+const server = net.createServer((socket) => {
+  let upgraded = false, alive = true;
+  socket.on('data', () => {
+    if (upgraded) return void (alive = true);
+    upgraded = true;
+    socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n');
+    setInterval(() => {
+      if (!alive) { console.log('terminate'); socket.destroy(); return; }
+      alive = false;
+      socket.write(Buffer.from(${JSON.stringify(ping)}));
+      console.log('ping');
+    }, 30_000);
+  });
+});
+server.listen(0, () => require('node:child_process').fork(__dirname + '/client.js', [String(server.address().port)]));`,
+  'client.js': `const socket = require('node:net').connect(Number(process.argv[2]), '127.0.0.1', () => socket.write('GET / HTTP/1.1\\r\\nUpgrade: websocket\\r\\n\\r\\n'));
+let upgraded = false;
+socket.on('data', () => {
+  if (!upgraded) return void (upgraded = true);
+  socket.write(Buffer.from(${JSON.stringify(pong)}));
+});`,
+});
+
+for (const [name, ping, pong] of [
+  ['ping and pong frames', [0x89, 0], [0x8a, 0x80, 1, 2, 3, 4]],
+  ['text frames, as socket.io sends them', [0x81, 1, 0x32], [0x81, 0x81, 1, 2, 3, 4, 0x32]],
+]) {
+  test(`a heartbeat between two processes neither stalls the advance nor drops the client: ${name}`, async () => {
+    const app = project(HEART(ping, pong));
+    try {
+      await app.start();
+      await new Promise((r) => setTimeout(r, 500));
+      const { result, seconds } = await quickly(app, '6h');
+      assert.equal(result.exitCode, 0, result.message);
+      assert.equal(result.fired, 720);
+      assert.doesNotMatch(app.read('.syzygy/app.log'), /terminate/);
+      assert.ok(seconds < 45, `took ${seconds} s`);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+test('a small heartbeat nothing answers, on a connection from before, is waited for once', async () => {
+  // AMQP and the like: a handshake, then eight bytes a minute that get no reply.
+  const broker = net.createServer((socket) => socket.once('data', () => socket.write('welcome, this is the broker\n')));
+  await new Promise((r) => broker.listen(0, '127.0.0.1', r));
+  const app = project({
+    'app.js': `require('node:http').createServer().listen(0);
+const socket = require('node:net').connect(${broker.address().port}, '127.0.0.1', () => socket.write('hello broker, let me in\\n'));
+setInterval(() => socket.write(Buffer.from([8, 0, 0, 0, 0, 0, 0, 0xce])), 60_000);`,
+  });
+  try {
+    await app.start();
+    const { result, seconds } = await quickly(app, '2h');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(result.warnings.join(), /no longer waiting/);
+    assert.ok(seconds < 45, `took ${seconds} s`);
+  } finally {
+    await app.close();
+    broker.close();
+  }
+});
+
+test('nothing says a request is no longer waited for while it still is', async () => {
+  const app = project({
+    'app.js': `const net = require('node:net');
+// Three real seconds: a timer in here would be on the virtual clock.
+const slow = (s) => require('node:child_process').exec('sleep 3', () => s.end('slow answer'));
+const server = net.createServer((s) => s.once('data', () => slow(s))).listen(0);
+require('node:http').createServer().listen(0);
+setTimeout(() => {
+  const socket = net.connect(server.address().port, '127.0.0.1', () => socket.write('?'));
+  socket.on('data', (d) => console.log(String(d)));
+}, 3600_000);`,
+  });
+  try {
+    await app.start();
+    const { result } = await quickly(app, '1d');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(said(result), /slow answer/);
+    assert.doesNotMatch(result.warnings.join(), /no longer waiting/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('--max-minutes ends an advance even when a process never answers', async () => {
+  const app = project({ 'app.js': "require('node:http').createServer().listen(0);\nsetTimeout(() => { for (;;); }, 3600_000);" });
+  try {
+    await app.start();
+    const { result, seconds } = await quickly(app, '1d', ['--yes', '--max-minutes', '0.05']);
+    assert.equal(result.exitCode, 4, result.message);
+    assert.match(result.message, /minute/);
+    assert.ok(seconds < 22, `took ${seconds} s`);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the watchdog fires when nothing moves, and only then', async () => {
+  const { watchdog } = await import('../../src/watchdog.mjs');
+  let moved = 0;
+  const still = watchdog({ progress: () => 1, stallMs: 300, maxMs: 10_000, every: 50 });
+  assert.equal(await still.fired, 'stalled');
+  still.stop();
+  const busy = watchdog({ progress: () => moved++, stallMs: 300, maxMs: 700, every: 50 });
+  assert.equal(await busy.fired, 'max');
+  busy.stop();
 });

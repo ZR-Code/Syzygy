@@ -35,6 +35,7 @@
     socket.once('connect', () => { connected = true; });
     const { writeSync } = fs;
     const pause = new Int32Array(new SharedArrayBuffer(4));
+    const sleepThread = Atomics.wait;
 
     // Written at once where possible: what a process says on its way out would
     // otherwise sit in Node's queue and be lost with it.
@@ -42,15 +43,20 @@
       try {
         if (socket.destroyed) return;
         const fd = socket._handle?.fd;
-        if (!connected || socket.writableLength || !(fd >= 0)) return void socket.write(`${JSON.stringify(message)}\n`);
+        // A local socket is connected as soon as net.connect returns, so this
+        // works even in a worker that blocks before its event loop ever turns.
+        if (socket.writableLength || !(fd >= 0)) return void socket.write(`${JSON.stringify(message)}\n`);
         const data = Buffer.from(`${JSON.stringify(message)}\n`);
         for (let at = 0, tries = 0; at < data.length && tries < 5000; ) {
           try {
             at += writeSync(fd, data, at);
           } catch (error) {
-            if (error.code !== 'EAGAIN') return;
+            if (error.code !== 'EAGAIN') {
+              if (!connected && !at) socket.write(data);
+              return;
+            }
             tries += 1;
-            Atomics.wait(pause, 0, 0, 1);
+            sleepThread(pause, 0, 0, 1);
           }
         }
       } catch { /* the controller is gone */ }
@@ -96,6 +102,25 @@
     }
 
     send(hello);
+
+    // A worker about to block until someone wakes it cannot answer. It says so,
+    // or an idle pool (piscina, tinypool) would look like work that never ends.
+    // A timed wait ends by itself, so that one is simply waited for.
+    if (!isMainThread) {
+      Atomics.wait = function syzygyWait(array, index, value, timeout) {
+        const long = (timeout === undefined || timeout === Infinity) && Atomics.load(array, index) === value;
+        if (long) {
+          // A pool goes back to sleep from inside the step that ran its task.
+          clock?.stepBlocks();
+          send({ t: 'blocked', on: true });
+        }
+        try {
+          return sleepThread.apply(Atomics, arguments);
+        } finally {
+          if (long) send({ t: 'blocked', on: false });
+        }
+      };
+    }
 
     // The controller refuses production. An app or a script may only say so
     // after it has started, so keep looking.

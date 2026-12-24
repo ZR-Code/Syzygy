@@ -9,6 +9,7 @@ import { tmpdir, networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import scan from '../../src/scan.cjs';
+import programs from '../../src/programs.cjs';
 import { checkStart } from '../../src/safety.mjs';
 import { findFaketime, faketimeEnv, clockLine } from '../../src/faketime.mjs';
 
@@ -221,6 +222,104 @@ test('a Python that had to leave the clock makes the advance report it (exit 3)'
   assert.equal(advance.code, 3, advance.out + advance.err);
   assert.match(advance.out, /python[\d.]* \(pid \d+\).*not on the clock/);
   assert.doesNotMatch(readFileSync(path.join(cwd, '.syzygy', 'app.log'), 'utf8'), /python ended|Errno/);
+});
+
+// ---- 9: short-lived programs that ran on real time are not forgotten
+const cc = (name, code, args = []) => {
+  const file = path.join(dir, name);
+  writeFileSync(`${file}.c`, code);
+  execFileSync('gcc', [...args, '-o', file, `${file}.c`], { stdio: 'ignore' });
+  return file;
+};
+const HELPER = '#include <unistd.h>\nint main(int c, char **v) { if (c > 1) pause(); return 0; }';
+let helper = null;
+try { helper = cc('helper', HELPER, ['-static']); } catch { /* no static libc */ }
+
+test('a program that ran on real time during an advance is named, also after it has exited', { skip: !lib || !has('python3') || !helper, timeout: 120_000 }, async (t) => {
+  const cwd = mkdtempSync(path.join(dir, 'oneshot-'));
+  writeFileSync(path.join(cwd, 'job.py'), '#!/usr/bin/env python3\nimport time\ntime.sleep(0.1)\n', { mode: 0o755 });
+  writeFileSync(path.join(cwd, 'case'), 'none');
+  writeFileSync(path.join(cwd, 'app.js'), `
+    const cp = require('child_process'), fs = require('fs');
+    const PY = 'import datetime,time; time.sleep(0.5); print(datetime.datetime.now())';
+    const H = ${JSON.stringify(helper)};
+    const cases = {
+      none: () => cp.spawn('date'),
+      python: () => cp.spawn('python3', ['-c', PY]),
+      isolated: () => cp.spawn('python3', ['-I', '-c', PY]),
+      shebang: () => cp.spawn('./job.py'),
+      shell: () => cp.exec("python3 -c '" + PY + "'"),
+      sync: () => (cp.execFileSync('python3', ['-I', '-c', 'pass']), null),
+      static: () => cp.spawn(H),
+      shellStatic: () => cp.exec(H),
+      staying: () => { cp.spawn(H, ['stay'], { stdio: 'ignore', detached: true }).unref(); return null; },
+    };
+    cp.execFileSync('python3', ['-c', 'pass']); // before any advance: not part of one
+    setInterval(() => {
+      const c = cases[fs.readFileSync('case', 'utf8')]();
+      if (c) c.on('exit', (code) => { if (code) console.log('failed', code); });
+    }, 3600_000);
+    require('http').createServer((q, s) => s.end()).listen(0);`);
+  t.after(() => run(process.execPath, [BIN, 'stop'], { cwd }));
+  t.after(() => run('pkill', ['-f', `${helper} stay`]));
+  const start = await run(process.execPath, [BIN, 'run', '--detach', '--', 'node', 'app.js'], { cwd });
+  assert.equal(start.code, 0, start.err);
+  await new Promise((r) => setTimeout(r, 800));
+  const advance = async (name) => {
+    writeFileSync(path.join(cwd, 'case'), name);
+    const r = await run(process.execPath, [BIN, 'advance', '1h', '--yes'], { cwd });
+    return { code: r.code, text: r.out + r.err };
+  };
+  const clean = await advance('none');
+  assert.equal(clean.code, 0, clean.text);
+  assert.doesNotMatch(clean.text, /real time during/);
+  const named = {
+    python: /python[\d.]* -c \(pid \d+\) ran on real time/, isolated: /python[\d.]* -c \(pid \d+\) ran on real time/,
+    shebang: /python[\d.]* job\.py \(pid \d+\) ran on real time/, shell: /python[\d.]* -c \(pid \d+\) ran on real time/,
+    sync: /python[\d.]* -c \(pid \d+\) ran on real time/,
+  };
+  for (const [name, expected] of Object.entries(named)) {
+    const r = await advance(name);
+    assert.equal(r.code, 3, `${name}: ${r.text}`);
+    assert.match(r.text, expected, name);
+    assert.doesNotMatch(r.text, /all clocks agree/, name);
+  }
+  for (const name of ['static', 'shellStatic']) {
+    const r = await advance(name);
+    assert.equal(r.code, 0, `${name}: ${r.text}`);
+    assert.match(r.text, /real time during the advance: helper \(statically linked/, name);
+  }
+  const staying = await advance('staying');
+  assert.equal(staying.code, 3, staying.text);
+  assert.match(staying.text, /helper \(pid \d+\).*not on the clock/);
+  assert.doesNotMatch(readFileSync(path.join(cwd, '.syzygy', 'app.log'), 'utf8'), /failed|Errno/);
+});
+
+test('without libfaketime, what Node starts is written down, with a shell and a fresh env too', { skip: !has('python3') }, async () => {
+  const clock = path.join(dir, 'clock-nolib');
+  const wrapper = path.join(dir, 'pre-nolib.cjs');
+  writeFileSync(wrapper, `require(${JSON.stringify(src + 'guard.cjs')}).install({ childEnv: () => (${JSON.stringify({ SYZYGY_CLOCK: clock })}) });`);
+  const script = path.join(dir, 'nolib.cjs');
+  writeFileSync(script, `
+    const cp = require('child_process'), env = { PATH: process.env.PATH };
+    cp.execSync("python3 -c 'pass'", { env });
+    cp.spawnSync('date', { env });
+    cp.spawnSync('git', ['--version'], { env });
+    cp.spawnSync('no-such-program', { env });`);
+  const r = await run(process.execPath, ['--require', wrapper, script]);
+  assert.equal(r.code, 0, r.err);
+  const rows = readFileSync(`${clock}.realtime`, 'utf8').trim().split('\n').map((l) => l.split('\t').slice(1).join(' '));
+  assert.deepEqual(rows.sort(), ['nolib date', 'nolib git', 'python python3 -c'].filter((x) => !x.endsWith('git') || has('git')));
+});
+
+test('which programs cannot follow the clock is read from the file', { skip: !helper }, () => {
+  const { cannotFollow } = programs;
+  assert.equal(cannotFollow(helper), 'static');
+  assert.equal(cannotFollow(process.execPath), '');
+  // A Go program built with cgo loads the library and then reads the time past it.
+  const go = cc('gocgo', `__asm__(".section .note.go.buildid,\\"a\\",%note\\n.balign 4\\n.long 4,4,4\\n.ascii \\"Go\\\\0\\\\0\\"\\n.ascii \\"abcd\\"\\n.previous");\nint main() { return 0; }`);
+  assert.equal(cannotFollow(go), 'go');
+  if (process.getuid() !== 0 && existsSync('/usr/bin/passwd')) assert.equal(cannotFollow('/usr/bin/passwd'), 'setuid');
 });
 
 // ---- 5: --allow

@@ -766,6 +766,7 @@ function settleHere(w, since, turns) {
 function runWindow(message, reply) {
   finishRun();
   activity.setPeers(message.peers ?? []);
+  activity.setCompany(Boolean(message.company));
   calibrate();
   win = {
     limit: message.limit,
@@ -821,6 +822,7 @@ module.exports = {
   enterAdvance,
   leaveAdvance,
   runWindow,
+  stepBlocks: () => endWindow('outside'),
   flush,
   recordError,
   emit,

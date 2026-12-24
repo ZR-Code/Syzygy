@@ -20,6 +20,10 @@ const kLocalPipe = Symbol('syzygy.localPipe');
 const kBefore = Symbol('syzygy.before'); // open before this advance began
 const kStale = Symbol('syzygy.stale'); // and unanswered at that moment
 const kAnswered = Symbol('syzygy.answered'); // it has replied to something we sent
+const kUpgraded = Symbol('syzygy.upgraded'); // speaks WebSocket now
+const kSize = Symbol('syzygy.size'); // of the last write
+const kBeat = Symbol('syzygy.beat'); // size of a message seen to get no reply
+const kDeaf = Symbol('syzygy.deaf'); // did not answer a ping in time
 
 const realNow = performance.now.bind(performance);
 const ONE_WAY_AFTER = 2000;
@@ -38,6 +42,12 @@ const addonWork = new Map(); // async work a native addon started -> when
 const dbPorts = new Set();
 const requests = new Map(); // HTTP requests whose response has not ended
 let databasePort = 0; // of managed Postgres
+let company = false; // other processes or threads of the app are on the clock
+const pairs = new WeakMap(); // MessagePort -> the other end of its channel
+const links = new WeakMap(); // MessagePort -> the worker holding the other end
+const workers = new Map(); // Worker -> { thread, owes }
+const pinged = new Map(); // socket -> when we pinged another process of ours on it
+let reminded = new WeakSet(); // known heartbeats already mentioned in this advance
 let inHttp2 = false;
 const notes = [];
 
@@ -88,6 +98,106 @@ function tracked(socket) {
 function toPeer(port, host) {
   return peers.has(port) && (!host || LOOPBACK.test(host));
 }
+
+// A worker that was started, or sent something, owes an answer until it sends
+// anything back. It only matters when it cannot say for itself that it is done.
+function workerRecord(worker) {
+  let record = workers.get(worker);
+  if (!record) {
+    record = { thread: worker.threadId, owes: false };
+    workers.set(worker, record);
+    worker.once('exit', () => {
+      workers.delete(worker);
+      touch();
+    });
+  }
+  return record;
+}
+
+function answered(record) {
+  if (!record) return;
+  record.owes = false;
+  touch();
+}
+
+function trackWorkers() {
+  const { Worker, MessagePort, MessageChannel } = workerThreads;
+  process.on('worker', (worker) => {
+    const record = workerRecord(worker);
+    if (advancing) record.owes = true;
+  });
+  // Pools talk over a channel of their own, one end of which they hand over.
+  const Channel = class MessageChannelSeen extends MessageChannel {
+    constructor() {
+      super();
+      pairs.set(this.port1, this.port2);
+      pairs.set(this.port2, this.port1);
+    }
+  };
+  workerThreads.MessageChannel = Channel;
+  globalThis.MessageChannel = Channel;
+  const sent = (record, args) => {
+    if (!record) return;
+    if (advancing) record.owes = true;
+    const list = Array.isArray(args[1]) ? args[1] : args[1]?.transfer;
+    if (Array.isArray(list)) for (const item of list) if (pairs.has(item)) links.set(pairs.get(item), record);
+  };
+  const before = (proto, record) => {
+    const post = proto.postMessage;
+    proto.postMessage = function syzygyPost(...args) {
+      if (advancing) started(true);
+      try {
+        sent(record(this), args);
+      } catch { /* never break the app */ }
+      return post.apply(this, args);
+    };
+  };
+  before(Worker.prototype, workerRecord);
+  before(MessagePort.prototype, (port) => links.get(port));
+  const emit = Worker.prototype.emit;
+  Worker.prototype.emit = function syzygyEmit(name, ...rest) {
+    if (name === 'message') answered(workers.get(this));
+    return emit.call(this, name, ...rest);
+  };
+  // Node hands a message to a port's listeners through this, not dispatchEvent.
+  const kDispatch = Symbol.for('nodejs.internal.kHybridDispatch');
+  const dispatch = MessagePort.prototype[kDispatch];
+  if (typeof dispatch === 'function') {
+    MessagePort.prototype[kDispatch] = function syzygyDispatch(...args) {
+      if (args[1] === 'message') answered(links.get(this));
+      return dispatch.apply(this, args);
+    };
+  }
+  const receive = workerThreads.receiveMessageOnPort;
+  workerThreads.receiveMessageOnPort = function syzygyReceive(port) {
+    const message = receive(port);
+    if (message) answered(links.get(port));
+    return message;
+  };
+}
+
+// A WebSocket ping, pong, close, or a message of two bytes at most (socket.io's
+// heartbeat): sent as a single small frame, and nothing anyone waits for.
+function heartbeat(first, size) {
+  if (!Buffer.isBuffer(first) || first.length < 2) return false;
+  const opcode = first[0] & 0x0f;
+  const length = first[1] & 0x7f;
+  if (!(first[0] & 0x80) || length > 125 || size !== 2 + (first[1] & 0x80 ? 4 : 0) + length) return false;
+  return opcode >= 8 || ((opcode === 1 || opcode === 2) && length <= 2);
+}
+
+// Has every ping been answered? A peer that stays silent is not asked again.
+function awaitingPong() {
+  const now = realNow();
+  for (const [socket, at] of pinged) {
+    if (!socket.destroyed && now - at <= 100) continue;
+    pinged.delete(socket);
+    socket[kDeaf] = true;
+  }
+  return pinged.size > 0;
+}
+
+const upgrades = (chunk) => chunk?.length >= 12 && String(chunk.slice(0, 12)) === 'HTTP/1.1 101';
 
 // Follow an HTTP request until its response is complete.
 function follow(request, entry) {
@@ -140,10 +250,38 @@ function install() {
     return connect.apply(this, args);
   };
 
-  const onWrite = (socket) => {
+  const onWrite = (socket, args) => {
     try {
       if (!tracked(socket)) return;
       sockets.add(socket);
+      const [data] = args;
+      const many = Array.isArray(data);
+      const first = many ? data[0]?.chunk : data;
+      const size = many ? data.reduce((sum, part) => sum + part.chunk.length, 0) : data?.length ?? 0;
+      const local = LOOPBACK.test(socket.remoteAddress ?? '');
+      if (upgrades(first)) socket[kUpgraded] = true;
+      if (socket[kUpgraded] && heartbeat(first, size)) {
+        // A ping (socket.io's is a tiny message from the server). Another process
+        // of ours must get its turn and answer before the next timer runs, or it
+        // is dropped as dead.
+        const asks = (first[0] & 0x0f) === 9 || (!socket[kClient] && (first[0] & 0x0f) < 8);
+        if (advancing && asks && company && local && !socket[kDeaf]) {
+          pinged.set(socket, realNow());
+          started(false);
+        } else touch();
+        return;
+      }
+      if (advancing && socket[kBeat] === size) {
+        // Left alone since an earlier time: each summary still says so.
+        if (!reminded.has(socket)) {
+          reminded.add(socket);
+          notes.push(`a connection to port ${socket.remotePort ?? socket[kPort]} that was open before the advance sends messages nothing answers; no longer waiting for them`);
+        }
+        return void touch();
+      }
+      // Something else pushed to another process of ours: the same.
+      if (socket[kUpgraded] && !socket[kClient] && company && local) started(true);
+      socket[kSize] = size;
       // It answered after all, or speaks for the first time: not one-way.
       if (!socket[kClient] || socket[kLast] === 'connect') socket[kOneWay] = false;
       // A new question on a connection that answers questions is waited for.
@@ -155,7 +293,7 @@ function install() {
     } catch { /* never break the app */ }
   };
   const wrap = (original) => function syzygyWrite(...args) {
-    onWrite(this);
+    onWrite(this, args);
     let ready = null;
     try {
       if (this[kClient]) ready = gate(this.remotePort ?? this[kPort]);
@@ -168,8 +306,13 @@ function install() {
   const push = proto.push;
   proto.push = function syzygyPush(chunk, ...rest) {
     try {
-      if (tracked(this)) {
+      if (pinged.size && chunk && pinged.delete(this)) touch();
+      if (chunk) this[kDeaf] = false;
+      if (tracked(this) && this[kUpgraded] && chunk && heartbeat(chunk, chunk.length)) {
+        touch();
+      } else if (tracked(this)) {
         sockets.add(this);
+        if (upgrades(chunk)) this[kUpgraded] = true;
         if (this[kClient]) {
           this[kOneWay] = this[kStale] = false;
           if (this[kLast] === 'w') this[kAnswered] = true;
@@ -320,8 +463,6 @@ function install() {
       return original.apply(this, args);
     };
   };
-  wrapSend(workerThreads.MessagePort?.prototype, 'postMessage');
-  wrapSend(workerThreads.Worker?.prototype, 'postMessage');
   wrapSend(childProcess.ChildProcess?.prototype, 'send');
   if (process.send) wrapSend(process, 'send');
 
@@ -346,6 +487,7 @@ function install() {
     }
     return result;
   };
+  trackWorkers();
   syncBuiltinESMExports();
 }
 
@@ -447,6 +589,7 @@ function begin() {
   advancing = true;
   children.clear();
   notes.length = 0;
+  reminded = new WeakSet();
   // What was already open and unanswered now may never be answered.
   for (const s of sockets) {
     if (!s[kClient]) continue;
@@ -497,7 +640,10 @@ const isDatabase = (s) => DB_PORTS.has(s[kPort]) || (databasePort && s[kPort] ==
 function mayGiveUp(s) {
   if (!s[kClient]) return true;
   if (!s[kBefore]) return false;
-  return s[kStale] || (!s[kAnswered] && !isHttp(s) && !isDatabase(s));
+  if (s[kStale]) return true;
+  if (isHttp(s) || isDatabase(s)) return false;
+  // A few bytes on a connection from before is a heartbeat (AMQP, STOMP).
+  return !s[kAnswered] || s[kSize] <= 8;
 }
 
 function waitingSockets() {
@@ -516,7 +662,14 @@ function waitingSockets() {
       const which = s[kClient]
         ? `a connection to port ${s.remotePort ?? s[kPort] ?? '?'} that was open before the advance`
         : `a caller on port ${s.localPort ?? '?'}`;
-      notes.push(`${which} got no answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
+      const text = `${which} got no answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`;
+      // The controller drops the note about a caller that is one of ours and is
+      // still being waited for at its own end.
+      notes.push(s[kClient] ? text : { caller: s.remotePort, text });
+      if (s[kClient] && s[kSize] <= 8 && !isHttp(s) && !isDatabase(s)) {
+        s[kBeat] = s[kSize];
+        reminded.add(s);
+      }
       continue;
     }
     list.push(s);
@@ -589,6 +742,7 @@ function snapshot() {
   const immediates = process.getActiveResourcesInfo().filter((t) => t === 'Immediate').length;
   const list = busy();
   if (immediates) list.push('setImmediate');
+  if (awaitingPong()) list.push('a heartbeat reply');
   const cpu = process.cpuUsage();
   const opaque = blind || addonCalled;
   const quiet = realNow() - lastActivity;
@@ -600,6 +754,7 @@ function snapshot() {
     nativeDatabase,
     listening: listening(),
     children: runningChildren(),
+    workers: [...workers.values()].filter((w) => w.owes),
     cpu: (cpu.user + cpu.system) / 1000,
     dbPorts: [...dbPorts],
     notes: notes.splice(0),
@@ -613,6 +768,7 @@ function idle() {
     openRequests().length === 0 &&
     busy().length === 0 &&
     runningChildren().length === 0 &&
+    !awaitingPong() &&
     addonsQuiet()
   );
 }
@@ -630,6 +786,7 @@ module.exports = {
   startedOutside: () => outside,
   needsOthers: () => needsOthers,
   setPeers: (ports) => { peers = new Set(ports); },
+  setCompany: (value) => { company = value; },
   setGate: (fn) => { gate = fn; },
   setDatabasePort: (port) => { databasePort = port; },
   usesNative: () => native,

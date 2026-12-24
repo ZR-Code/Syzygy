@@ -32,6 +32,9 @@ export function clockLine(offsetMs) {
   return `+${(offsetMs / 1000).toFixed(6).padStart(17, '0')}\n`;
 }
 
+// Python runs our sitecustomize.py, with or without the library: it reports itself there.
+export const pythonPath = (base = {}) => [PYTHON, base.PYTHONPATH].filter(Boolean).join(':');
+
 export function faketimeEnv(lib, clockFile, base = {}) {
   const env = {
     FAKETIME_TIMESTAMP_FILE: clockFile,
@@ -42,7 +45,7 @@ export function faketimeEnv(lib, clockFile, base = {}) {
     // Its shared memory is only for features we don't use, and a child running
     // as another user can hang on it.
     FAKETIME_DISABLE_SHM: '1',
-    PYTHONPATH: [PYTHON, base.PYTHONPATH].filter(Boolean).join(':'),
+    PYTHONPATH: pythonPath(base),
   };
   if (process.platform === 'darwin') {
     env.DYLD_INSERT_LIBRARIES = [lib, base.DYLD_INSERT_LIBRARIES].filter(Boolean).join(':');

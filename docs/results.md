@@ -5,7 +5,7 @@
 Run on 2026-12-24, with commit `db30671`. Each cell is one run by a fresh Claude Sonnet 5.6 agent, up to 20 minutes, inside an isolated Linux (arm64) container. The three setups of one app ran side by side. A separate script judged the app's data; the agents' own claims were not used. One run per cell, so small time differences mean little.
 
 - **A:** Syzygy
-- **B:** ChronoStack v0.1.0-alpha.10
+- **B:** [ChronoStack](https://github.com/Asmodeus14/ChronoStack) v0.1.0-alpha.10
 - **C:** neither tool, any method allowed
 
 ## Correct result
@@ -63,6 +63,23 @@ Most common first:
 
 1. **Too slow with many jobs** (kutt, tududi failed; kaneo and pingvin-share-x needed a second attempt or a workaround). Syzygy runs every timer in between, one by one. When an app had loaded a native add-on, even an unused one, Syzygy also waited 25 ms after every job.
 2. **False alarm** (kutt, enclosed). The parent process of `node --watch` and `tsx --watch` was reported as not on the clock.
+
+## After the fixes
+
+We fixed both causes, and the mistakes two rounds of adversarial review found, then ran Syzygy again on six of the apps with commit `3f99d9e`. **This does not change the verdict.** Only Syzygy was run again, we already knew these apps, and the machine was busier than the first time.
+
+| App | Correct | Clocks | Jobs | Setup | Total | First run |
+|---|---|---|---|---|---|---|
+| kutt | ✅ | ✅ | ✅ | 202 | 347 | ❌ 1049 |
+| tududi | ✅ | ✅ | ✅ | 83 | 1152 | ❌ 1068 |
+| kaneo | ✅ | ✅ | ✅ | 79 | 1149 | ✅ 844 |
+| zipline | ✅ | ✅ | ✅ | 60 | 100 | ✅ 369 |
+| pingvin-share-x | ✅ | ✅ | ✅ | 57 | 86 | ✅ 733 |
+| enclosed | ✅ | ✅ | ✅ ³ | 23 | 89 | ✅ 92 |
+
+- **tududi and kaneo are still slow.** Both used nearly the whole 20 minutes and stopped just short of the planned end (day 13.8 of 14, day 14.0 of 15), after the events being tested. In kaneo the agent also switched off a timer that queries the database every second.
+- ³ One of 192 hourly clean-ups was skipped. The cause is node-cron 3, which the app uses: it checks the time about every 1.001 seconds and does nothing if it steps over the exact second. We measured the same drift, a little larger, with plain Node on a real clock, so this can happen in real life too.
+- spliit and uptime-kuma were not run again.
 
 ## Things to know about this test
 

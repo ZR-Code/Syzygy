@@ -28,15 +28,20 @@ The block is a guard against accidents (a job that mails real customers or charg
 - **Allowed hosts.** `--allow` trusts the host for any protocol. Once an allowed name has been looked up, its addresses are allowed too, so other sites on the same shared address (a CDN) can be reached by address.
 - **The machine's other addresses.** Only loopback is local: the machine's own LAN address is treated as outside.
 
-## Python and other programs on the virtual clock
+## Programs that can't follow the virtual clock
 
-Python's `time.sleep` fails with `OSError` under libfaketime 0.9.10. A `sitecustomize` module on `PYTHONPATH` notices this and restarts that Python without libfaketime: it keeps working, runs on real time, prints a line saying so, and the clock check reports it (exit 3). Python started with `-I`, `-E` or `-S` directly from Node is started without libfaketime instead. Perl, Ruby, Bash, `sleep`, `date`, git and curl did not have the problem.
+- **Python.** `time.sleep` fails with `OSError` under libfaketime 0.9.10, so Python runs on real time: Node starts it without the library (following `PATH` and shebang lines, with or without `-I`, `-E`, `-S`), and a `sitecustomize` module restarts a Python started by a shell. Either way it is written down, and an advance during which it ran ends with exit 3 and names it, also when it has already exited.
+- **Static, Go and setuid programs** never see the library. Started by Node during an advance, one that is still running at the end fails it (exit 3); one that has exited is a warning with its name, because many never read the date. `esbuild` is not mentioned. Without libfaketime, any native program Node starts is treated the same way.
 
-Not covered:
+Perl, Ruby, Bash, `sleep`, `date`, git and curl work under the library.
 
-- Python with `-I`, `-E` or `-S` started by a shell script, or as the dev command itself: it keeps libfaketime and `time.sleep` may fail. The same applies where something replaces `PYTHONPATH`, and to Python embedded in another program.
-- A Python process that has already exited when the clocks are compared is not in that comparison. Only its own line on stderr says it ran on real time.
-- Other programs that sleep until an absolute monotonic time could break the same way. Only the ones listed above were tried.
+Not noticed, so an advance can say the clocks agree although something read real time:
+
+- A static, Go or setuid program that exits again and was started by anything but Node: by a shell script, `make`, Python or another program. Of a `sh -c` command line only the program names written in it are looked at, not variables, substitutions or scripts it calls.
+- The same for a child of a Python that was started with `-I`, `-E` or `-S`: it gets no library.
+- Python that does not load our `sitecustomize` when a shell starts it: embedded in another program, or run with `PYTHONPATH` replaced or the environment cleared. A shell starting Python with `-I`, `-E` or `-S` keeps the library; it is on the virtual clock but `time.sleep` may fail, and without libfaketime it is on real time unnoticed.
+- Programs whose capabilities (not a setuid bit) make the system drop the library, big-endian binaries, and a Go program whose build-id note was stripped.
+- Other programs that sleep until an absolute monotonic time could break as Python does. Only the ones listed above were tried.
 
 ## Managed Postgres
 

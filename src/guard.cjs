@@ -13,6 +13,7 @@ const workerThreads = require('node:worker_threads');
 const { fileURLToPath } = require('node:url');
 const { syncBuiltinESMExports } = require('node:module');
 const { canonicalHost, isLocalHost, parseAllow } = require('./scan.cjs');
+const programs = require('./programs.cjs');
 
 const UNREACH = -os.constants.errno.ENETUNREACH;
 const PYTHON = path.join(__dirname, 'python'); // see python/sitecustomize.py
@@ -79,37 +80,43 @@ function mergeEnv(env, keep) {
     else if (k === 'LD_PRELOAD' || k === 'DYLD_INSERT_LIBRARIES') out[k] = mergeList(out[k], v);
     else out[k] = String(v);
   }
-  // Wherever libfaketime goes, the file that keeps Python working under it goes too.
-  if (keep?.FAKETIME_TIMESTAMP_FILE && !String(out.PYTHONPATH || '').split(':').includes(PYTHON)) {
+  // The file that keeps Python working under libfaketime, and makes it say when it is not on the clock.
+  if ((keep?.FAKETIME_TIMESTAMP_FILE || keep?.SYZYGY_CLOCK) && !String(out.PYTHONPATH || '').split(':').includes(PYTHON)) {
     out.PYTHONPATH = [PYTHON, out.PYTHONPATH].filter(Boolean).join(':');
   }
   return out;
 }
 
-// Python told to ignore its environment or site files never runs our sitecustomize.py, so it
-// is started without libfaketime at once: it works, on real time, and the clock check says so.
-function isolatedPython(file, args) {
-  if (!/^(python|pypy)[\d.]*$/.test(path.basename(String(file)))) return false;
-  for (const arg of (args || []).slice(1)) {
-    if (!/^-./.test(arg) || arg.startsWith('-c') || arg.startsWith('-m')) return false;
-    if (/^-[A-Za-z]*[IES]/.test(arg)) return true;
-  }
-  return false;
-}
-
-function mergePairs(options, keep) {
+// Sets the child's environment, and returns what to write down about it once it has a pid:
+// the programs that will run on real time.
+function prepare(options, keep) {
   const env = {};
   for (const pair of options.envPairs || []) {
     const at = pair.indexOf('=', 1);
     if (at > 0) env[pair.slice(0, at)] = pair.slice(at + 1);
   }
   const out = mergeEnv(env, keep);
-  if (keep?.FAKETIME_TIMESTAMP_FILE && isolatedPython(options.file, options.args)) {
-    for (const k of ['LD_PRELOAD', 'DYLD_INSERT_LIBRARIES']) {
-      if (out[k] !== undefined) out[k] = out[k].split(/[:\s]+/).filter((p) => !path.basename(p).includes('faketime')).join(':');
+  let notes = [];
+  try {
+    const found = programs.inspect(options.file, options.args, out, options.cwd);
+    const preloaded = Boolean(keep?.FAKETIME_TIMESTAMP_FILE);
+    notes = [...programs.realTime(found, preloaded),
+      ...programs.shellPrograms(options.file, options.args, out, options.cwd).flatMap((f) => programs.realTime(f, preloaded))];
+    // Python can't be relied on under libfaketime, so it is started without it.
+    if (found?.python && preloaded) {
+      for (const k of ['LD_PRELOAD', 'DYLD_INSERT_LIBRARIES']) {
+        if (out[k] === undefined) continue;
+        // sitecustomize.py gives the programs this Python starts the library back.
+        if (!found.isolated && out[k].includes('faketime')) out.SYZYGY_PYTHON_PRELOAD = `${k}=${out[k]}`;
+        out[k] = out[k].split(/[:\s]+/).filter((p) => !path.basename(p).includes('faketime')).join(':');
+      }
     }
-  }
-  return Object.entries(out).map(([k, v]) => `${k}=${v}`);
+  } catch { /* never stop a child from starting */ }
+  options.envPairs = Object.entries(out).map(([k, v]) => `${k}=${v}`);
+  return (pid) => {
+    if (!keep?.SYZYGY_CLOCK || !(pid > 0)) return;
+    for (const n of notes) programs.report(keep.SYZYGY_CLOCK, pid, n.kind, n.name);
+  };
 }
 
 function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
@@ -420,15 +427,20 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
 
   // ---- Children and workers keep our preload, proxy and clock settings.
   replace(childProcess.ChildProcess.prototype, 'spawn', (original) => function spawn(options) {
-    if (options && typeof options === 'object') options.envPairs = mergePairs(options, childEnv());
-    return original.apply(this, arguments);
+    if (!options || typeof options !== 'object') return original.apply(this, arguments);
+    const started = prepare(options, childEnv());
+    const result = original.apply(this, arguments);
+    started(this.pid);
+    return result;
   });
   // spawnSync, execSync and execFileSync all end here.
   const sync = binding('spawn_sync');
   if (sync) {
     replace(sync, 'spawn', (original) => function spawn(options) {
-      options.envPairs = mergePairs(options, childEnv());
-      return original.apply(this, arguments);
+      const started = prepare(options, childEnv());
+      const result = original.apply(this, arguments);
+      started(result?.pid);
+      return result;
     });
   }
   // process.execve (Node 23.11+) replaces this process, with an env of the caller's choosing.

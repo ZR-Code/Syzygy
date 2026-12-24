@@ -48,7 +48,7 @@ syzygy exec -- npx prisma migrate deploy      # it starts empty: run your migrat
 
 If your app reads separate settings such as `DB_HOST`, `DB_USER` and `DB_NAME` instead of one address, start the database with the values your app already expects, for example `--pg-port 5432 --pg-user app --pg-password app --pg-database app`. Stop your normal Postgres first if it uses the same port.
 
-It is a new, empty database every time and is deleted on `stop`. Options: `--pg-image postgres:16`, `--pg-port`, `--pg-user`, `--pg-password`, `--pg-database`, and `--pg-env NAME` if your app reads its address from a variable other than `DATABASE_URL`. If the app needs its tables before it can start, put both in one command: `syzygy run --postgres -- sh -c "npm run migrate && npm run dev"`.
+It is a new, empty database every time and is deleted on `stop`. Options: `--pg-image postgres:16`, `--pg-port`, `--pg-user`, `--pg-password` (or the variable `SYZYGY_PG_PASSWORD`), `--pg-database`, and `--pg-env NAME` if your app reads its address from a variable other than `DATABASE_URL`. If the app needs its tables before it can start, put both in one command: `syzygy run --postgres -- sh -c "npm run migrate && npm run dev"`.
 
 ### For agents (MCP)
 
@@ -65,10 +65,10 @@ After every move Syzygy asks each clock it knows for the time. The exit code say
 | Code | Meaning |
 |---|---|
 | 0 | Arrived, work finished, all clocks agree |
-| 1 | An error |
+| 1 | An error, or the app stopped during the move |
 | 2 | Refused, or waiting for your confirmation |
 | 3 | **Clocks disagree**: something your app uses stayed on real time |
-| 4 | A limit was reached, or a job didn't finish |
+| 4 | A limit was reached, or a job didn't finish. The message says how far it got; run `advance` again to continue |
 
 ## Supported
 
@@ -79,7 +79,9 @@ After every move Syzygy asks each clock it knows for the time. The exit code say
 
 Known gaps: files written after a move keep real modification times, so a clean-up job that goes by file age sees them as too old; and a program that switches to another user can't read the clock.
 
-**Not supported in v0.1:** Redis, Python, Bun, clocks inside a browser, and hosted databases. A page open in your browser keeps real time. Apps running inside their own Docker containers are not moved.
+**Not supported in v0.1:** Redis, Python, Bun, clocks inside a browser, and hosted databases. A Python helper keeps working, but on real time, so a move that runs one ends with exit code 3. A page open in your browser keeps real time. Apps running inside their own Docker containers are not moved.
+
+**Speed:** every timer in between really runs. An app with a few jobs moves two weeks in seconds. One that queries Postgres every second can need 10 minutes or more; switch such a timer off, or move in smaller steps.
 
 ## Safety
 
@@ -91,6 +93,35 @@ Moving time runs real jobs. A reminder job sends real reminders.
 - **Limits** stop a runaway timer: 5 million callbacks or 10 minutes per move (`--max-callbacks`, `--max-minutes`). A move that hits one says how far it got, and you can carry on from there.
 
 The network block guards against accidents. It is **not a sandbox**: native add-ons and programs that aren't Node can get around it, and anything on `localhost`, such as a mail relay or tunnel, is allowed and may pass data on. The full list is in [src/guard-limits.md](src/guard-limits.md).
+
+## Test results
+
+We chose eight open-source apps, one time-based task for each, and the rules for the verdict [before writing any code](docs/test-list.md). Fresh Claude Sonnet 5.6 agents then did each task with Syzygy, with [ChronoStack](https://github.com/Asmodeus14/ChronoStack), or with neither.
+
+| | Syzygy | ChronoStack | No tool |
+|---|---|---|---|
+| Correct result | 6 of 8 | **8 of 8** | **8 of 8** |
+| App and database clocks agree | 7 of 8 | **8 of 8** | 5 of 8 |
+| Total setup time | 566 s | 993 s | **519 s** |
+| Total time | 4409 s | 3047 s | **3017 s** |
+
+**By our own rules, Syzygy's result was WEAK:** a good agent without any tool did better. Syzygy was too slow on two apps with many jobs (kutt, tududi). After fixing that we ran six of the apps again and all six came out right, but two were still slow, and the reruns don't count towards the verdict. [Full results](docs/results.md), including every failure.
+
+## Syzygy or ChronoStack?
+
+[ChronoStack](https://github.com/Asmodeus14/ChronoStack) (alpha, open source) solves the same problem for Docker Compose projects, and did better in our test. Choose by your app:
+
+| | Syzygy | ChronoStack |
+|---|---|---|
+| Runs | your normal dev command | a copy of your Docker Compose stack |
+| Languages and services | Node, optional Postgres | Node, Python, JVM, Postgres, Redis and more |
+| Jobs inside the app (`setTimeout`, node-cron) | each one runs at its own time, nothing to set up | need a trigger you declare |
+| Queues (BullMQ, Celery beat, pg_cron) | not supported | supported |
+| Long moves | slow with many jobs | quick: it jumps |
+| Your data | your real local data, except with `--postgres` | works on a copy |
+| Also has | a network block | scenarios, simulated outages and users, browser tests |
+
+If you use Docker Compose, Redis or more than one language, use ChronoStack. Syzygy is for a plain `npm run dev` app where you want every job in between to really run. If you only need to see one expiry, asking your agent to do it by hand may be enough.
 
 ## License
 
