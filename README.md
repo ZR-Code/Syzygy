@@ -46,6 +46,8 @@ syzygy run --detach --postgres -- npm run dev
 syzygy exec -- npx prisma migrate deploy      # it starts empty: run your migrations and seed
 ```
 
+If your app reads separate settings such as `DB_HOST`, `DB_USER` and `DB_NAME` instead of one address, start the database with the values your app already expects, for example `--pg-port 5432 --pg-user app --pg-password app --pg-database app`. Stop your normal Postgres first if it uses the same port.
+
 It is a new, empty database every time and is deleted on `stop`. Options: `--pg-image postgres:16`, `--pg-port`, `--pg-user`, `--pg-password`, `--pg-database`, and `--pg-env NAME` if your app reads its address from a variable other than `DATABASE_URL`. If the app needs its tables before it can start, put both in one command: `syzygy run --postgres -- sh -c "npm run migrate && npm run dev"`.
 
 ### For agents (MCP)
