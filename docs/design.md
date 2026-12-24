@@ -40,11 +40,11 @@ The preload decides by measuring, not by trusting a variable: it writes nothing,
 
 `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval` (global, `node:timers`, `node:timers/promises`, `util.promisify`, ESM named imports through `module.syncBuiltinESMExports()`) are replaced by virtual timers kept in a heap by virtual due time, then creation order. `setImmediate`, `queueMicrotask`, `process.nextTick` stay native.
 
-- Normal running: one native timer is armed for the earliest due time, so behaviour between advances matches Node (including `ref`/`unref`/`hasRef`/`refresh`/`close`/`Symbol.toPrimitive`/`Symbol.dispose`, clearing by number, delays over 2^31-1 becoming 1 ms, delay below 1 becoming 1, and keeping the process alive only for ref'd timers).
+- Normal running: each virtual timer has its own native timer, so behaviour between advances matches Node (including `ref`/`unref`/`hasRef`/`refresh`/`close`/`Symbol.toPrimitive`/`Symbol.dispose`, clearing by number, delays over 2^31-1 becoming 1 ms, delay below 1 becoming 1, and keeping the process alive only for ref'd timers).
 - During an advance an interval's next due time is its previous due time plus its period, so counts are exact.
 - An exception in a callback behaves as in Node (reaches `uncaughtException`), and is also put in the timeline.
 
-Node's own internal timers (HTTP keep-alive, sockets) stay real.
+Node's own internal timers (HTTP keep-alive, sockets) stay real. One difference: when two timers are due at the same moment, a `setImmediate` set by the first runs before the second.
 
 ## Advance
 
@@ -61,11 +61,21 @@ Node's own internal timers (HTTP keep-alive, sockets) stay real.
 
 New connections and processes that appear during an advance join at once: they read the same clock file.
 
+If a request between the app's own processes is still open at the target, the advance may run up to 60 s past it to let the request finish.
+
 **Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). When reached: stop, say at which virtual time, name the busiest timers, exit code 4. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the timeline says so.
 
 ## Clock checks
 
 Before and after each advance: every client reports its `Date.now()`; managed Postgres reports `clock_timestamp()`; and running child processes are listed (`ps`). More than 2 s apart from the expected time = **clocks disagree**. A Node process in the app's process tree that never connected, a local Postgres that isn't ours, MySQL, Mongo and Redis connections, are listed as "not on the clock". Any of these gives a clear warning, `ok: false`, and exit code 3, and never the word success.
+
+## Managed Postgres
+
+The official image plus libfaketime and a small C library of ours (`wait.so`, built in the image). libfaketime stops faking while a thread sits in one of its wrapped waits, so a signal handler that runs then reads real time, and Postgres's own timeouts would fire late by the whole offset; the library sends relative waits straight to the kernel. `FAKETIME_DISABLE_SHM=1` avoids a hang when the image switches user. The offset is written over one long-lived `docker exec`, so no bind mount is needed; if Syzygy dies, the container shuts itself down. Tested with Postgres 16 and 17 on arm64. The Alpine variant of the build has never been run.
+
+## Network block
+
+See `src/guard-limits.md` for what it covers and what gets around it. Repeated attempts to one destination are reported at 1, 10, 100, ... Children and workers given their own `env` still get our variables merged in.
 
 ## Timeline
 

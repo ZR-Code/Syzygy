@@ -5,6 +5,7 @@
 const net = require('node:net');
 const asyncHooks = require('node:async_hooks');
 const childProcess = require('node:child_process');
+const diagnostics = require('node:diagnostics_channel');
 const workerThreads = require('node:worker_threads');
 const { syncBuiltinESMExports } = require('node:module');
 
@@ -29,11 +30,15 @@ const servers = new Set();
 const children = new Set();
 const threadPool = new Set();
 const dbPorts = new Set();
+const requests = new Map(); // fetch requests whose response has not ended
 const notes = [];
 
 let lastActivity = realNow();
 let advancing = false;
-let native = false;
+let native = false; // some addon is loaded, which may talk to a database itself
+let opaque = false; // and may be working where we cannot see it
+let nativeQueries = 0;
+let nativeDatabase = null;
 // What the timer callback that just ran started.
 let outside = false;
 let needsOthers = false;
@@ -86,13 +91,19 @@ function install() {
         this[kLocalPipe] = Boolean(pipe) && !database;
         this[kClient] = true;
         this[kPort] = port;
-        this[kLast] = undefined;
+        // Waiting from the start: with SMTP or MySQL the server speaks first.
+        this[kLast] = 'connect';
+        this[kAt] = realNow();
         this[kOneWay] = false;
         if (!this[kLocalPipe]) sockets.add(this);
         if (DB_PORTS.has(port)) dbPorts.add(port);
         // The first request follows the connect a moment later.
-        this.once('connect', touch);
-        this.once('secureConnect', touch);
+        const connected = () => {
+          this[kAt] = realNow();
+          touch();
+        };
+        this.once('connect', connected);
+        this.once('secureConnect', connected);
         started(toPeer(port, typeof host === 'string' ? host : undefined));
       }
     } catch { /* never break the app */ }
@@ -103,6 +114,8 @@ function install() {
     try {
       if (!tracked(socket)) return;
       sockets.add(socket);
+      // It answered after all, or speaks for the first time: not one-way.
+      if (!socket[kClient] || socket[kLast] === 'connect') socket[kOneWay] = false;
       socket[kLast] = 'w';
       socket[kAt] = realNow();
       if (socket[kClient]) started(toPeer(socket.remotePort ?? socket[kPort], socket.remoteAddress));
@@ -125,6 +138,7 @@ function install() {
     try {
       if (tracked(this)) {
         sockets.add(this);
+        if (this[kClient]) this[kOneWay] = false;
         this[kLast] = chunk === null ? 'end' : 'r';
         this[kAt] = realNow();
         touch();
@@ -132,6 +146,46 @@ function install() {
     } catch { /* never break the app */ }
     return push.call(this, chunk, ...rest);
   };
+
+  // fetch on a reused connection writes its request a turn or two later, so the
+  // call itself counts as the start of outside work.
+  const fetch = globalThis.fetch;
+  if (typeof fetch === 'function') {
+    globalThis.fetch = function syzygyFetch(input, init) {
+      if (advancing) {
+        let others = false;
+        try {
+          const url = new URL(typeof input === 'string' ? input : input?.url ?? String(input));
+          others = toPeer(Number(url.port), url.hostname.replace(/^\[|\]$/g, ''));
+        } catch { /* fetch reports a bad address itself */ }
+        started(others);
+      }
+      return fetch.apply(this, arguments);
+    };
+  }
+
+  // A streamed response has not ended just because its first bytes arrived.
+  diagnostics.subscribe('undici:request:create', ({ request }) => {
+    try {
+      const url = new URL(String(request.origin));
+      requests.set(request, {
+        remote: Number(url.port) || (url.protocol === 'https:' ? 443 : 80),
+        loopback: LOOPBACK.test(url.hostname.replace(/^\[|\]$/g, '')),
+        at: realNow(),
+      });
+    } catch { /* never break the app */ }
+  });
+  const heard = ({ request }) => {
+    const open = requests.get(request);
+    if (open) open.at = realNow();
+    touch();
+  };
+  const over = ({ request }) => {
+    if (requests.delete(request)) touch();
+  };
+  diagnostics.subscribe('undici:request:headers', heard);
+  diagnostics.subscribe('undici:request:trailers', over);
+  diagnostics.subscribe('undici:request:error', over);
 
   const listen = net.Server.prototype.listen;
   net.Server.prototype.listen = function syzygyListen(...args) {
@@ -174,17 +228,69 @@ function install() {
 
   const dlopen = process.dlopen;
   process.dlopen = function syzygyDlopen(...args) {
+    const result = dlopen.apply(this, args);
     native = true;
-    return dlopen.apply(this, args);
+    try {
+      const file = String(args[1]);
+      const database = /query_engine|sqlite|libsql|duckdb/i.exec(file);
+      if (database) nativeDatabase = database[0] === 'query_engine' ? 'Prisma engine' : database[0];
+      // sqlite3 reports its queries to async_hooks; better-sqlite3 is synchronous.
+      const visible = /(better_sqlite3|node_sqlite3)[^\\/]*\.node$/.test(file) || (database?.[0] === 'query_engine' && trackEngine(args[0]));
+      if (!visible) opaque = true;
+    } catch {
+      opaque = true;
+    }
+    return result;
   };
   syncBuiltinESMExports();
+}
+
+// Prisma's library engine answers from its own threads, which nothing in Node
+// lists. Its methods return promises, so count those instead of waiting longer.
+function trackEngine(module) {
+  const exported = module.exports;
+  const Engine = exported?.QueryEngine;
+  if (typeof Engine !== 'function') return false;
+  class Tracked extends Engine {}
+  const done = () => {
+    nativeQueries -= 1;
+    touch();
+  };
+  for (const name of Object.getOwnPropertyNames(Engine.prototype)) {
+    const method = Object.getOwnPropertyDescriptor(Engine.prototype, name).value;
+    if (name === 'constructor' || typeof method !== 'function') continue;
+    Object.defineProperty(Tracked.prototype, name, {
+      configurable: true,
+      writable: true,
+      value(...args) {
+        const result = method.apply(this, args);
+        if (typeof result?.then !== 'function') return result;
+        nativeQueries += 1;
+        if (advancing) started(false);
+        return result.then(
+          (value) => {
+            done();
+            return value;
+          },
+          (error) => {
+            done();
+            throw error;
+          },
+        );
+      },
+    });
+  }
+  const properties = Object.getOwnPropertyDescriptors(exported);
+  properties.QueryEngine = { value: Tracked, enumerable: true, writable: true, configurable: true };
+  module.exports = Object.create(Object.getPrototypeOf(exported), properties);
+  return true;
 }
 
 const hook = asyncHooks.createHook({
   init(id, type) {
     if (NOT_OUTSIDE.has(type)) return;
     // Crypto and other thread-pool jobs are not listed by getActiveResourcesInfo.
-    if (type.endsWith('REQUEST')) threadPool.add(id);
+    if (type.endsWith('REQUEST') || type.startsWith('sqlite3.')) threadPool.add(id);
     started(type === 'WORKER' || type === 'PROCESSWRAP');
   },
   before(id) {
@@ -214,6 +320,18 @@ function mark() {
   needsOthers = false;
 }
 
+function openRequests() {
+  const list = [];
+  const now = realNow();
+  for (const [request, open] of requests) {
+    if (advancing && now - open.at > ONE_WAY_AFTER) {
+      requests.delete(request); // an event stream, or a body nobody reads
+      notes.push(`a response from port ${open.remote} did not end for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
+    } else list.push(open);
+  }
+  return list;
+}
+
 function waitingSockets() {
   const list = [];
   const now = realNow();
@@ -223,9 +341,9 @@ function waitingSockets() {
       continue;
     }
     if (s.connecting || s[kOneWay]) continue;
-    const waiting = s[kClient] ? s[kLast] === 'w' && !s.readableEnded : s[kLast] === 'r' && !s.writableEnded;
+    const waiting = s[kClient] ? (s[kLast] === 'w' || s[kLast] === 'connect') && !s.readableEnded : s[kLast] === 'r' && !s.writableEnded;
     if (!waiting) continue;
-    if (now - s[kAt] > ONE_WAY_AFTER) {
+    if (advancing && now - s[kAt] > ONE_WAY_AFTER) {
       s[kOneWay] = true;
       notes.push(`a connection ${s[kClient] ? `to port ${s.remotePort ?? s[kPort] ?? '?'}` : 'from a caller'} got no answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
       continue;
@@ -240,6 +358,7 @@ function busy() {
   const list = [];
   for (const type of process.getActiveResourcesInfo()) if (REQUESTS.test(type)) list.push(type);
   if (threadPool.size) list.push('thread-pool work');
+  if (nativeQueries) list.push('a database query');
   for (const s of sockets) if (s.connecting && !s.destroyed) list.push('connecting');
   if (!list.length) {
     stuck.key = '';
@@ -281,6 +400,7 @@ function snapshot() {
     remote: s.remotePort ?? s[kPort] ?? 0,
     loopback: LOOPBACK.test(s.remoteAddress ?? ''),
   }));
+  for (const open of openRequests()) waiting.push({ server: false, local: 0, remote: open.remote, loopback: open.loopback });
   const immediates = process.getActiveResourcesInfo().filter((t) => t === 'Immediate').length;
   const list = busy();
   if (immediates) list.push('setImmediate');
@@ -289,7 +409,8 @@ function snapshot() {
     busy: list,
     waiting,
     quiet: realNow() - lastActivity,
-    native,
+    opaque,
+    nativeDatabase,
     listening: listening(),
     children: runningChildren(),
     cpu: (cpu.user + cpu.system) / 1000,
@@ -302,9 +423,10 @@ function snapshot() {
 function idle() {
   return (
     waitingSockets().length === 0 &&
+    openRequests().length === 0 &&
     busy().length === 0 &&
     runningChildren().length === 0 &&
-    (!native || realNow() - lastActivity >= 25)
+    (!opaque || realNow() - lastActivity >= 25)
   );
 }
 

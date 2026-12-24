@@ -707,8 +707,9 @@ function step() {
   try {
     fire(timer);
   } finally {
-    // Runs after the callback's microtasks and next ticks, even if it threw.
-    nativeSetImmediate(afterStep);
+    // Runs after the callback's microtasks, next ticks and immediates (some
+    // clients batch their writes there), even if it threw.
+    nativeSetImmediate(nativeSetImmediate, afterStep);
   }
 }
 

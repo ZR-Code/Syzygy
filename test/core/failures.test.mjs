@@ -109,3 +109,21 @@ fs.writeFileSync('pids', process.pid + ' ' + child.pid);`,
     await app.close();
   }
 });
+
+test('a job that never settles stops the advance, is named, and exits 4', async () => {
+  const app = project({
+    'app.js': `setTimeout(() => require('node:child_process').execFile('sleep', ['60'], () => {}), 3600000);
+setTimeout(() => console.log('must not run'), 7200000);
+require('node:http').createServer().listen(0);`,
+  }, { env: { SYZYGY_SETTLE_MS: '3000' } });
+  try {
+    await app.start();
+    const result = await app.advance('1d');
+    assert.equal(result.exitCode, 4, result.message);
+    assert.match(result.message, /^FAILED: did not settle: .*app\.js:1.*child process/);
+    assert.equal(result.targetReached, false);
+    assert.doesNotMatch(JSON.stringify(result.events), /must not run/);
+  } finally {
+    await app.close();
+  }
+});

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { test } from 'node:test';
 import { HOUR, LAYERS, project } from './helpers.mjs';
 
@@ -126,6 +127,119 @@ require('node:http').createServer().listen(0);
     assert.match(JSON.stringify(result.events), /short child done at/);
     assert.equal(app.read('child.txt'), app.read('expected.txt'), 'child with its own env is on the clock');
     assert.equal(app.read('sync.txt'), app.read('expected.txt'), 'execFileSync child is on the clock');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a server that speaks first, slowly, is waited for (SMTP, MySQL)', async () => {
+  // Outside the app, and slower than the quiet time.
+  const mail = net.createServer((socket) => {
+    setTimeout(() => socket.write('220 hello\r\n'), 150);
+    socket.on('data', () => setTimeout(() => socket.end('250 queued\r\n'), 150));
+  });
+  await new Promise((r) => mail.listen(0, '127.0.0.1', r));
+  const app = project({
+    'app.js': `const net = require('node:net');
+setTimeout(() => {
+  const due = Date.now();
+  const socket = net.connect(${mail.address().port}, '127.0.0.1');
+  socket.on('data', (d) => {
+    if (String(d).startsWith('220')) socket.write('MAIL\\r\\n');
+    else console.log('mail sent after', Math.round((Date.now() - due) / 60000), 'minutes');
+  });
+}, 3600000);
+setTimeout(() => console.log('next day'), 86400000);`,
+  });
+  try {
+    await app.start();
+    const result = await app.advance('2d');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(JSON.stringify(result.events), /mail sent after 0 minutes/);
+  } finally {
+    await app.close();
+    mail.close();
+  }
+});
+
+test('fetch on a kept-alive connection is finished before time moves on', async () => {
+  const app = project({
+    'app.js': `const http = require('node:http');
+const server = http.createServer((req, res) => res.end(new Date().toISOString().slice(0, 10))).listen(0);
+setInterval(async () => {
+  const asked = new Date().toISOString().slice(0, 10);
+  for (let i = 0; i < 2; i += 1) {
+    const r = await fetch('http://127.0.0.1:' + server.address().port);
+    console.log('answer', (await r.text()) === asked && new Date().toISOString().slice(0, 10) === asked);
+  }
+}, 86400000);`,
+  });
+  try {
+    await app.start();
+    const result = await app.advance('5d');
+    assert.equal(result.exitCode, 0, result.message);
+    const lines = result.events.flatMap((e) => e.lines ?? [e.detail]).filter((l) => /answer/.test(l));
+    assert.deepEqual(lines, Array(10).fill('answer true'));
+  } finally {
+    await app.close();
+  }
+});
+
+test('a streamed response is waited for to its end, in another process', async () => {
+  const app = project({
+    'app.js': `const fs = require('node:fs');
+require('node:child_process').spawn(process.execPath, ['server.js'], { stdio: 'inherit' });
+setInterval(async () => {
+  const asked = new Date().toISOString().slice(0, 10);
+  const r = await fetch('http://127.0.0.1:' + fs.readFileSync('port', 'utf8'));
+  const body = await r.text();
+  console.log('body', body, new Date().toISOString().slice(0, 10) === asked);
+}, 86400000);`,
+    'server.js': `const fs = require('node:fs');
+const { execFile } = require('node:child_process');
+require('node:http').createServer((req, res) => {
+  res.flushHeaders();
+  res.write('first ');
+  execFile('sleep', ['0.2'], () => res.end('last'));
+}).listen(0, function () { fs.writeFileSync('port', String(this.address().port)); });`,
+  });
+  try {
+    await app.start();
+    await new Promise((r) => setTimeout(r, 500));
+    const result = await app.advance('4d');
+    assert.equal(result.exitCode, 0, result.message);
+    const lines = result.events.flatMap((e) => e.lines ?? [e.detail]).filter((l) => /^body/.test(l));
+    assert.deepEqual(lines, Array(4).fill('body first last true'));
+  } finally {
+    await app.close();
+  }
+});
+
+test('a timeout does not fire because of a jump while another process works on the reply', async () => {
+  const app = project({
+    'app.js': `const fs = require('node:fs');
+require('node:child_process').spawn(process.execPath, ['server.js'], { stdio: 'inherit' });
+setTimeout(async () => {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
+  try {
+    const r = await fetch('http://127.0.0.1:' + fs.readFileSync('port', 'utf8'), { signal: abort.signal });
+    console.log('reply', await r.text());
+  } catch (e) { console.log('gave up', e.name); }
+  clearTimeout(timer);
+}, 3600000);`,
+    'server.js': `const fs = require('node:fs');
+const { execFile } = require('node:child_process');
+require('node:http').createServer((req, res) => execFile('sleep', ['0.4'], () => res.end('in time')))
+  .listen(0, function () { fs.writeFileSync('port', String(this.address().port)); });`,
+  });
+  try {
+    await app.start();
+    await new Promise((r) => setTimeout(r, 500));
+    const result = await app.advance('1d');
+    assert.equal(result.exitCode, 0, result.message);
+    assert.match(JSON.stringify(result.events), /reply in time/);
+    assert.doesNotMatch(JSON.stringify(result.events), /gave up/);
   } finally {
     await app.close();
   }

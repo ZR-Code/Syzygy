@@ -21,6 +21,9 @@
     const { isMainThread, threadId } = require('node:worker_threads');
     const immediate = setImmediate;
     const root = process.env.SYZYGY_ROOT || process.cwd();
+    // libfaketime puts the names of its own shared memory here. A child that
+    // inherits them depends on this process still being alive and readable.
+    delete process.env.FAKETIME_SHARED;
     const childEnv = keptEnvironment();
 
     // Connected before anything is patched, and never keeps the app alive.

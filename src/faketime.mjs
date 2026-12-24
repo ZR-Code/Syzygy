@@ -35,6 +35,9 @@ export function faketimeEnv(lib, clockFile, base = {}) {
     FAKETIME_DONT_FAKE_MONOTONIC: '1',
     DONT_FAKE_MONOTONIC: '1',
     NO_FAKE_STAT: '1',
+    // Its shared memory is only for features we don't use, and a child running
+    // as another user can hang on it.
+    FAKETIME_DISABLE_SHM: '1',
   };
   if (process.platform === 'darwin') {
     env.DYLD_INSERT_LIBRARIES = [lib, base.DYLD_INSERT_LIBRARIES].filter(Boolean).join(':');

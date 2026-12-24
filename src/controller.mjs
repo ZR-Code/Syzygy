@@ -256,6 +256,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
         client.nextDue = reply.nextDue;
         client.listening = reply.listening;
         for (const port of reply.dbPorts) seenDbPorts.add(port);
+        if (reply.nativeDatabase && !faketimeLib) nativeDbs.add(reply.nativeDatabase);
         for (const note of reply.notes) record({ kind: 'warn', detail: note }, client);
       }
       return { client, reply };
@@ -264,6 +265,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
   }
 
   const seenDbPorts = new Set();
+  const nativeDbs = new Set();
 
   // Managed Postgres reads a clock file of its own, which we write for it.
   let pushedOffset = 0;
@@ -314,7 +316,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
           if (known && child.age > 10_000) continue;
           reasons.push(`${who} is waiting for a child process (pid ${child.pid})`);
         }
-        const need = internal ? 30 : reply.native ? 25 : 3;
+        const need = internal ? 30 : reply.opaque ? 25 : 3;
         if (reply.quiet < need) reasons.push(`${who} was active a moment ago`);
         const now = performance.now();
         const wall = now - (client.cpuAt ?? now);
@@ -353,7 +355,9 @@ export async function runController({ projectDir = process.cwd(), command, optio
       client.scan = reply.scan;
     }
     for (const client of clients.values()) {
-      if (client.scan?.nodeEnv === 'production') refusals.push('NODE_ENV is "production" in a process of the app');
+      if (client.scan?.nodeEnv ?.trim().toLowerCase() === 'production') {
+        refusals.push(`NODE_ENV is "production" in ${client.script} (pid ${client.pid}). Start the app with its development command (for Next.js \`next dev\`, not \`next start\`)`);
+      }
       for (const db of client.scan?.remoteDbs ?? []) refusals.push(`${db.variable} points at a database that is not on this machine (${db.host})`);
     }
     if (postgres) {
@@ -545,6 +549,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       if (exitCode !== 2 && clocks.length) {
         const after = await checkClocks();
         clocks = after.entries;
+        if (after.refusals.length) fail(2, `during the advance a process appeared that Syzygy refuses to move: ${after.refusals.join('; ')}`);
       }
     } catch (error) {
       fail(1, `could not check the clocks: ${error.message}`);
@@ -564,6 +569,9 @@ export async function runController({ projectDir = process.cwd(), command, optio
     }
     if (errors) fail(1, `${errors} error${errors > 1 ? 's' : ''} in the app during the advance`);
     if (appExit !== null && appExit !== 0) fail(1, `the app exited with code ${appExit}`);
+    for (const name of nativeDbs) {
+      warnings.push(`${name} is native code and libfaketime is not installed: times it makes itself (now(), CURRENT_TIMESTAMP, column defaults) stay on real time`);
+    }
     const wrong = clocks.filter((c) => !c.ok);
     if (wrong.length) {
       const text = `clocks disagree: ${wrong.map((c) => `${c.name} ${c.offBy === null ? c.note : `is off by ${formatDuration(Math.abs(c.offBy))}`}`).join(', ')}`;
@@ -572,7 +580,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
         stopped = stopped ? `${text}; also ${stopped}` : text;
       }
     }
-    const targetReached = exitCode !== 2 && to >= from + ms - 50;
+    const targetReached = clocks.length > 0 && to >= from + ms - 50;
     const realSeconds = (performance.now() - realStart) / 1000;
     const message = exitCode
       ? `FAILED: ${stopped}${targetReached ? '' : ` (the clock is at ${new Date(to).toISOString()}, target not reached)`}`
