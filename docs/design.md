@@ -1,0 +1,76 @@
+# How Syzygy works
+
+Plain Node 22+ (ESM CLI, CommonJS preload), **zero npm dependencies**, macOS and Linux. Our own code only.
+
+## Words
+
+- **Offset:** how far virtual time is ahead of real time, in ms. It only grows. Virtual now = real now + offset. Between advances, time flows normally.
+- **Client:** one Node thread (main or worker) that loaded the preload.
+- **Controller:** the `syzygy run` process. It starts the app, owns the clock, and answers the other commands.
+
+## Files
+
+| File | Job |
+|---|---|
+| `bin/syzygy.mjs` | command line |
+| `src/preload.cjs` | loaded into every Node process and worker by `NODE_OPTIONS=--require`. Loads the parts below |
+| `src/clock.cjs` | Date, timers, performance, settle, timeline events (client side) |
+| `src/guard.cjs` | outside-network block, child-process environment (client side) |
+| `src/controller.mjs` | clock owner, step loop, control socket, timeline |
+| `src/safety.mjs` | refusals: production, non-local database |
+| `src/postgres.mjs` | disposable Postgres on the same clock |
+| `src/faketime.mjs` | finds libfaketime on the machine, builds its environment |
+| `src/proxy.mjs` | refusing/allowlist HTTP proxy for non-Node children |
+| `src/mcp.mjs` | MCP server over stdio |
+
+State lives in `<project>/.syzygy/` (mode 0700, with its own `.gitignore` containing `*`): `state.json` (pid, socket path, start time, command), `clock` (the clock file), `timeline.jsonl`, `app.log`. The Unix socket goes in the OS temp folder under a random 0700 directory, because socket paths have a length limit.
+
+## The clock file
+
+One line in libfaketime's relative format, fixed width, rewritten in place with one `write` at position 0 (never renamed, so a bind mount keeps working): `+0001209600.123456\n` (seconds ahead). It is the only truth. Every reader reads it again each time (`fs.readSync` at position 0 on a kept-open descriptor); nobody caches the offset.
+
+## Two clock layers
+
+1. **libfaketime, when it is found** (Linux; macOS if Node accepts it): `LD_PRELOAD` (`DYLD_INSERT_LIBRARIES`) plus `FAKETIME_TIMESTAMP_FILE=<clock file>`, `FAKETIME_NO_CACHE=1`, `FAKETIME_DONT_FAKE_MONOTONIC=1` (and `DONT_FAKE_MONOTONIC=1`), `NO_FAKE_STAT=1`. This moves native code, SQLite's `datetime('now')`, Rust engines, `vm` contexts and non-Node children. Then `Date` must **not** be patched again.
+2. **JavaScript layer otherwise:** patch `Date` (constructor without arguments, call without `new`, `Date.now`; `instanceof`, `Date.prototype.constructor`, subclassing and `Date.length` keep working), `Intl.DateTimeFormat.prototype.format/formatToParts` without an argument, `Temporal.Now` if present, and `Date` inside new `vm` contexts.
+
+The preload decides by measuring, not by trusting a variable: it writes nothing, compares native `Date.now()` with real time given by the controller at handshake, and picks the layer. `performance.now()`, `performance.timeOrigin`-based time, `process.hrtime` and `process.hrtime.bigint` are patched in both cases, because the monotonic clock is left real for native code.
+
+## Timers
+
+`setTimeout`, `setInterval`, `clearTimeout`, `clearInterval` (global, `node:timers`, `node:timers/promises`, `util.promisify`, ESM named imports through `module.syncBuiltinESMExports()`) are replaced by virtual timers kept in a heap by virtual due time, then creation order. `setImmediate`, `queueMicrotask`, `process.nextTick` stay native.
+
+- Normal running: one native timer is armed for the earliest due time, so behaviour between advances matches Node (including `ref`/`unref`/`hasRef`/`refresh`/`close`/`Symbol.toPrimitive`/`Symbol.dispose`, clearing by number, delays over 2^31-1 becoming 1 ms, delay below 1 becoming 1, and keeping the process alive only for ref'd timers).
+- During an advance an interval's next due time is its previous due time plus its period, so counts are exact.
+- An exception in a callback behaves as in Node (reaches `uncaughtException`), and is also put in the timeline.
+
+Node's own internal timers (HTTP keep-alive, sockets) stay real.
+
+## Advance
+
+`advance(ms)`: target = virtual now + ms. The controller:
+
+1. checks safety, and that every known clock agrees;
+2. asks each client for its earliest due time; `t` = the smallest;
+3. if `t` > target: set the offset so that now = target, verify all clocks, report;
+4. sets the clock file so that now = `t` (never backwards: if now is already past `t`, leave it), and waits for clocks that need a push (Postgres off Linux);
+5. gives the client that owns `t` a **window** up to the earliest due time of any *other* client (or target). Inside its window the client runs its own timers in order and moves the clock file itself. It gives the window back as soon as a callback starts outside work (I/O), so other processes get their turn;
+6. waits until everything is **settled**, then goes to 2.
+
+**Settled** = in every client: no microtasks or immediates left; no file, DNS, connect, HTTP-client, fetch, child-process or native database work we started still running; and no socket waiting for a reply (a socket whose last event was our write to a server, or a request we received and haven't answered), and no such event for a short quiet time (3 ms if all work is of a tracked kind, 25 ms if a native addon could be working in the background). A socket that stays "waiting" for over 2 s of real time is treated as one-way from then on and noted. If a step can't settle within 30 s, the advance stops, says which job is still running, and does not report success.
+
+New connections and processes that appear during an advance join at once: they read the same clock file.
+
+**Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). When reached: stop, say at which virtual time, name the busiest timers, exit code 4. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the timeline says so.
+
+## Clock checks
+
+Before and after each advance: every client reports its `Date.now()`; managed Postgres reports `clock_timestamp()`; and running child processes are listed (`ps`). More than 2 s apart from the expected time = **clocks disagree**. A Node process in the app's process tree that never connected, a local Postgres that isn't ours, MySQL, Mongo and Redis connections, are listed as "not on the clock". Any of these gives a clear warning, `ok: false`, and exit code 3, and never the word success.
+
+## Timeline
+
+`timeline.jsonl`, one JSON object per line: `{vt, kind, client, name, ...}`, `kind` = `timer` | `log` | `error` | `blocked` | `clock` | `warn` | `process`. A timer's name is the first frame outside Node and Syzygy where it was created, project files before `node_modules` (`src/jobs.js:12`, or `node-cron (…)`), kept cheap. A run "did something" if it started outside work, wrote output or threw. Runs that did nothing are only counted: `node-cron ticks: 1,209,600`. The app's output lines written during an advance are included with their virtual time. Secrets: never print environment values or connection strings.
+
+## Exit codes
+
+0 done and all clocks agree. 1 error. 2 refused (safety or missing confirmation). 3 clocks disagree. 4 a limit was reached or work didn't settle.

@@ -1,0 +1,825 @@
+// The `syzygy run` process: starts the app, owns the clock, and answers the
+// other commands over its socket.
+import { execFile, spawn } from 'node:child_process';
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findRun } from './control.mjs';
+import { formatDuration } from './duration.mjs';
+import { clockLine, faketimeEnv, findFaketime } from './faketime.mjs';
+
+const PRELOAD = fileURLToPath(new URL('./preload.cjs', import.meta.url));
+const AGREE_WITHIN = 2000;
+const SETTLE_LIMIT = Number(process.env.SYZYGY_SETTLE_MS) || 30_000;
+const DB_NAMES = { 5432: 'Postgres', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis' };
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const say = (text) => process.stderr.write(`syzygy: ${text}\n`);
+
+// Parts written separately; Syzygy still runs if one of them is absent.
+async function optional(file) {
+  try {
+    return await import(file);
+  } catch (error) {
+    if (error.code === 'ERR_MODULE_NOT_FOUND' && String(error.message).includes(file.slice(2))) return null;
+    throw error;
+  }
+}
+
+function nodeOptionsWith(preload, existing) {
+  const quoted = /[\s"\\]/.test(preload) ? `"${preload.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : preload;
+  return [`--require=${quoted}`, existing].filter(Boolean).join(' ');
+}
+
+function processList() {
+  return new Promise((resolve) => {
+    execFile('ps', ['-A', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve([]);
+      resolve(stdout.split('\n').map((line) => {
+        const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+        return m ? { pid: Number(m[1]), ppid: Number(m[2]), args: m[3] } : null;
+      }).filter(Boolean));
+    });
+  });
+}
+
+function descendants(list, root) {
+  const found = [];
+  const queue = [root];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const p of list) {
+      if (p.ppid === parent) {
+        found.push(p);
+        queue.push(p.pid);
+      }
+    }
+  }
+  return found;
+}
+
+// The environment the safety check should judge: with --postgres the app gets
+// our local database in place of whatever its own settings say.
+export function startEnv(env, options) {
+  if (!options.postgres) return env;
+  const port = String(options.pgPort || 5432);
+  const url = `postgresql://127.0.0.1:${port}/app`;
+  return {
+    ...env,
+    DATABASE_URL: url,
+    PGHOST: '127.0.0.1',
+    PGPORT: port,
+    PGUSER: options.pgUser || 'postgres',
+    PGPASSWORD: 'managed',
+    PGDATABASE: options.pgDatabase || 'app',
+    ...(options.pgEnv ? { [options.pgEnv]: url } : {}),
+  };
+}
+
+export async function runController({ projectDir = process.cwd(), command, options = {} }) {
+  projectDir = path.resolve(projectDir);
+  const running = findRun(projectDir);
+  if (running && running.projectDir === projectDir) {
+    say('already running in this project (stop it with: syzygy stop)');
+    return 1;
+  }
+
+  const safety = await optional('./safety.mjs');
+  if (safety) {
+    const { refusals, warnings } = await safety.checkStart({ env: startEnv(process.env, options), cwd: projectDir, command });
+    for (const w of warnings) say(`warning: ${w}`);
+    if (refusals.length) {
+      for (const r of refusals) say(`refusing to start: ${r}`);
+      return 2;
+    }
+  } else say('warning: safety checks are not installed');
+
+  const stateDir = path.join(projectDir, '.syzygy');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(stateDir, '.gitignore'), '*\n');
+  const clockFile = path.join(stateDir, 'clock');
+  const timelineFile = path.join(stateDir, 'timeline.jsonl');
+  writeFileSync(clockFile, clockLine(0), { mode: 0o644 });
+  writeFileSync(timelineFile, '', { mode: 0o600 });
+  const clockFd = openSync(clockFile, 'r+');
+  const socketDir = mkdtempSync(path.join(os.tmpdir(), 'syzygy-'));
+  const socketPath = path.join(socketDir, 'c.sock');
+
+  const maxCallbacks = Number(options.maxCallbacks) || 5_000_000;
+  const maxMinutes = Number(options.maxMinutes) || 10;
+  const startedAt = new Date().toISOString();
+
+  // ---- the clock -----------------------------------------------------------
+
+  const offsetBuffer = Buffer.alloc(32);
+  const readOffset = () => Math.round(parseFloat(readFileSync(clockFile, 'latin1')) * 1000) || 0;
+  const writeOffset = (ms) => {
+    const n = offsetBuffer.write(clockLine(ms), 0, 'latin1');
+    writeSync(clockFd, offsetBuffer, 0, n, 0);
+  };
+  const vnow = () => Date.now() + readOffset();
+  const moveTo = (time) => {
+    const want = Math.ceil(time - Date.now());
+    if (want > readOffset()) writeOffset(want);
+  };
+
+  let postgres = null;
+  let proxy = null;
+  let app = null;
+  let appStarted = false;
+  let appExit = null;
+  let advancing = false;
+  let resetting = false;
+  let stopping = false;
+  let confirmed = false;
+  let finished;
+  const done = new Promise((resolve) => { finished = resolve; });
+
+  // ---- timeline ------------------------------------------------------------
+
+  let eventSeq = 0;
+  let collected = null; // rows of the advance in progress
+  let totals = null; // per timer name
+  const rowsByName = new Map();
+  const recentLines = [];
+
+  function record(event, client) {
+    const row = { vt: Math.round(event.vt ?? vnow()), seq: ++eventSeq, ...event };
+    row.vt = Math.round(row.vt);
+    if (client) row.client = client.thread ? `${client.pid}:${client.thread}` : String(client.pid);
+    if (row.kind === 'log') {
+      // A parent that forwards its child's output must not list it twice.
+      const twin = recentLines.find((r) => r.detail === row.detail && r.client !== row.client && Math.abs(r.vt - row.vt) < 5000);
+      if (twin) return;
+      recentLines.push(row);
+      if (recentLines.length > 50) recentLines.shift();
+    }
+    const key = `${row.kind} ${row.name ?? ''}`;
+    const seen = (rowsByName.get(key) ?? 0) + 1;
+    rowsByName.set(key, seen);
+    if (seen <= 200) {
+      try {
+        appendFileSync(timelineFile, `${JSON.stringify(row)}\n`);
+      } catch { /* the project folder went away */ }
+    }
+    if (collected && collected.length < 5000) collected.push(row);
+    if (collected && row.kind === 'error') collected.errors += 1;
+  }
+
+  // ---- clients -------------------------------------------------------------
+
+  const clients = new Map();
+  let nextClient = 0;
+  let nextRequest = 0;
+
+  function ask(client, t, extra = {}, timeout = SETTLE_LIMIT) {
+    if (!clients.has(client.id)) return Promise.resolve({ gone: true });
+    const id = ++nextRequest;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        client.pending.delete(id);
+        resolve({ timedOut: true });
+      }, timeout);
+      client.pending.set(id, (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+      client.socket.write(`${JSON.stringify({ t, id, postgres: pgInfo(), ...extra })}\n`);
+    });
+  }
+
+  const onClock = () => [...clients.values()].filter((c) => !c.failed);
+
+  function addClient(socket, hello) {
+    const client = {
+      id: ++nextClient,
+      socket,
+      pending: new Map(),
+      pid: hello.pid,
+      thread: hello.thread,
+      script: hello.script,
+      layer: hello.layer,
+      passive: hello.passive,
+      failed: hello.failed,
+      scan: hello.scan,
+      listening: [],
+      nextDue: null,
+    };
+    clients.set(client.id, client);
+    socket.write(`${JSON.stringify({ t: 'welcome', advancing, postgres: pgInfo() })}\n`);
+    if (hello.failed) say(`warning: process ${hello.pid} (${hello.script}) is not on the clock: ${hello.failed}`);
+    if (hello.guardError) say(`warning: outside network is not blocked in process ${hello.pid}: ${hello.guardError}`);
+    if (advancing) record({ kind: 'process', name: client.script, detail: `started (pid ${client.pid}${client.thread ? `, worker ${client.thread}` : ''})` }, client);
+    return client;
+  }
+
+  function dropClient(client) {
+    clients.delete(client.id);
+    for (const resolve of client.pending.values()) resolve({ gone: true });
+    client.pending.clear();
+    if (advancing) record({ kind: 'process', name: client.script, detail: `exited (pid ${client.pid}${client.thread ? `, worker ${client.thread}` : ''})` }, client);
+  }
+
+  function clientMessage(client, message) {
+    if (message.t === 'res') {
+      const resolve = client.pending.get(message.id);
+      client.pending.delete(message.id);
+      resolve?.(message);
+    } else if (message.t === 'push') {
+      pushClock()
+        .catch((error) => record({ kind: 'warn', detail: `could not set the Postgres clock: ${error.message}` }))
+        .then(() => client.socket.write(`${JSON.stringify({ t: 'pushed', offset: pushedOffset })}\n`));
+    } else if (message.t === 'event') {
+      record(message.event, client);
+    } else if (message.t === 'counts' && totals) {
+      for (const c of message.counts) {
+        const t = totals.get(c.name);
+        if (!t) totals.set(c.name, { ...c });
+        else {
+          t.runs += c.runs;
+          t.didSomething += c.didSomething;
+          t.first = Math.min(t.first, c.first);
+          t.last = Math.max(t.last, c.last);
+        }
+      }
+    }
+  }
+
+  // ---- settled -------------------------------------------------------------
+
+  async function poll(list) {
+    const replies = await Promise.all(list.map(async (client) => {
+      const reply = await ask(client, 'status');
+      if (!reply.gone && !reply.timedOut) {
+        client.nextDue = reply.nextDue;
+        client.listening = reply.listening;
+        for (const port of reply.dbPorts) seenDbPorts.add(port);
+        for (const note of reply.notes) record({ kind: 'warn', detail: note }, client);
+      }
+      return { client, reply };
+    }));
+    return replies.filter((r) => !r.reply.gone);
+  }
+
+  const seenDbPorts = new Set();
+
+  // Managed Postgres reads a clock file of its own, which we write for it.
+  let pushedOffset = 0;
+  const needsPush = () => Boolean(postgres) && postgres.needsPush !== false;
+  async function pushClock() {
+    if (!postgres) return;
+    const offset = readOffset();
+    await postgres.setOffset(offset);
+    pushedOffset = offset;
+  }
+  const pgInfo = () => (needsPush() ? { port: postgres.port, offset: pushedOffset } : null);
+
+  let inFlight = false; // at the last look, something was still going on somewhere
+
+  // Waits until no client has outside work in flight. Returns why not, if not.
+  async function settle() {
+    const started = performance.now();
+    let pause = 1;
+    for (;;) {
+      const list = onClock();
+      const replies = await poll(list);
+      const ports = new Set(list.flatMap((c) => c.listening));
+      const asking = new Set();
+      for (const { reply } of replies) for (const s of reply.waiting ?? []) if (!s.server) asking.add(s.local);
+      const byPid = new Map(list.map((c) => [c.pid, c]));
+      const reasons = [];
+      let blocked = false; // a request between our own processes is unanswered
+      inFlight = replies.some(({ reply }) => reply.waiting?.length || reply.busy?.length || reply.children?.length);
+      // A request between our own processes may be waiting for a timer. Time may
+      // move for that only when one is close: a sleep inside the request.
+      const soon = list.some((c) => c.nextDue !== null && c.nextDue - vnow() <= 60_000);
+      for (const { client, reply } of replies) {
+        const who = `${client.script} (pid ${client.pid})${reply.job ? `, job ${reply.job}` : ''}`;
+        if (reply.timedOut) {
+          reasons.push(`${who} does not answer: it is busy running code`);
+          continue;
+        }
+        let internal = 0;
+        for (const s of reply.waiting) {
+          // Two of our own processes waiting on each other: only time can move them.
+          if (soon && s.loopback && (s.server ? asking.has(s.remote) : ports.has(s.remote))) internal += 1, blocked = true;
+          else reasons.push(`${who} is waiting for ${s.server ? 'its answer to a caller to go out' : `a reply from port ${s.remote}`}`);
+        }
+        if (reply.busy.length) reasons.push(`${who} still has ${[...new Set(reply.busy)].join(', ')} running`);
+        for (const child of reply.children) {
+          const known = byPid.get(child.pid);
+          if (known && (known.listening.length || known.nextDue !== null)) continue;
+          if (known && child.age > 10_000) continue;
+          reasons.push(`${who} is waiting for a child process (pid ${child.pid})`);
+        }
+        const need = internal ? 30 : reply.native ? 25 : 3;
+        if (reply.quiet < need) reasons.push(`${who} was active a moment ago`);
+        const now = performance.now();
+        const wall = now - (client.cpuAt ?? now);
+        if (wall >= 4 && wall < 1000 && reply.cpu - client.cpu > wall * 0.7) reasons.push(`${who} is still computing`);
+        client.cpu = reply.cpu;
+        client.cpuAt = now;
+      }
+      if (!reasons.length) return { ok: true, blocked };
+      if (performance.now() - started > SETTLE_LIMIT) return { ok: false, reasons: [...new Set(reasons)] };
+      await sleep(pause);
+      pause = Math.min(pause * 2, 10);
+    }
+  }
+
+  // ---- clock checks --------------------------------------------------------
+
+  async function checkClocks() {
+    const entries = [];
+    const refusals = [];
+    for (const client of [...clients.values()]) {
+      const name = client.thread ? `${client.script} worker ${client.thread}` : client.script;
+      if (client.failed) {
+        entries.push({ name, kind: 'node', pid: client.pid, offBy: null, ok: false, note: 'not on the clock' });
+        continue;
+      }
+      const sent = vnow();
+      const reply = await ask(client, 'clock', {}, 10_000);
+      if (reply.gone) continue;
+      if (reply.timedOut) {
+        entries.push({ name, kind: 'node', pid: client.pid, offBy: null, ok: false, note: 'did not report its time' });
+        continue;
+      }
+      const got = vnow();
+      const offBy = reply.date < sent ? reply.date - sent : reply.date > got ? reply.date - got : 0;
+      entries.push({ name, kind: 'node', pid: client.pid, offBy: Math.round(offBy), ok: Math.abs(offBy) <= AGREE_WITHIN, note: client.layer === 'faketime' ? 'libfaketime' : 'JavaScript layer' });
+      client.scan = reply.scan;
+    }
+    for (const client of clients.values()) {
+      if (client.scan?.nodeEnv === 'production') refusals.push('NODE_ENV is "production" in a process of the app');
+      for (const db of client.scan?.remoteDbs ?? []) refusals.push(`${db.variable} points at a database that is not on this machine (${db.host})`);
+    }
+    if (postgres) {
+      try {
+        const sent = vnow();
+        const time = await postgres.now();
+        const got = vnow();
+        const offBy = time < sent ? time - sent : time > got ? time - got : 0;
+        entries.push({ name: 'postgres', kind: 'postgres', offBy: Math.round(offBy), ok: Math.abs(offBy) <= AGREE_WITHIN, note: 'managed' });
+      } catch (error) {
+        entries.push({ name: 'postgres', kind: 'postgres', offBy: null, ok: false, note: `no answer: ${error.message}` });
+      }
+    }
+    for (const port of seenDbPorts) {
+      if (DB_NAMES[port] && port !== postgres?.port) {
+        entries.push({ name: `${DB_NAMES[port]} on port ${port}`, kind: 'database', offBy: null, ok: false, note: 'not on the clock' });
+      }
+    }
+    entries.push(...(await strays()));
+    return { entries, refusals: [...new Set(refusals)] };
+  }
+
+  // Processes of the app that never joined the clock.
+  async function strays() {
+    if (!app || appExit !== null) return [];
+    const find = async () => {
+      const known = new Set([...clients.values()].map((c) => c.pid));
+      const list = await processList();
+      return [...list.filter((p) => p.pid === app.pid), ...descendants(list, app.pid)].filter((p) => !known.has(p.pid));
+    };
+    let unknown = await find();
+    if (unknown.length) {
+      await sleep(300);
+      unknown = await find();
+    }
+    const out = [];
+    for (const p of unknown) {
+      let program = path.basename(p.args.split(' ')[0]);
+      let mapped = false;
+      try {
+        program = path.basename(readlinkSync(`/proc/${p.pid}/exe`));
+        mapped = readFileSync(`/proc/${p.pid}/maps`, 'latin1').includes('faketime');
+      } catch { /* not Linux, or gone */ }
+      // Shells only wait; compilers such as esbuild never look at the date.
+      if (/^(sh|bash|dash|zsh|env|sleep|cat|tee|esbuild|ps)$/.test(program) || /esbuild|<defunct>/.test(p.args)) continue;
+      const isNode = /^node(js)?$/.test(program);
+      if (!isNode && (mapped || (faketimeLib && process.platform === 'darwin'))) continue;
+      out.push({ name: `${program} (pid ${p.pid})`, kind: isNode ? 'node' : 'process', pid: p.pid, offBy: null, ok: false, note: 'not on the clock' });
+    }
+    return out;
+  }
+
+  // ---- advance -------------------------------------------------------------
+
+  async function advance({ ms, yes }) {
+    if (advancing || resetting) return { ok: false, exitCode: 1, message: 'another advance or reset is in progress' };
+    if (!(ms > 0)) return { ok: false, exitCode: 1, message: 'nothing to advance' };
+    if (!confirmed && !yes) {
+      return {
+        ok: false,
+        exitCode: 2,
+        needsConfirm: true,
+        message: `Moving ${formatDuration(ms)} ahead runs every job that falls due. Jobs may change or delete data in your local database and files, and that is not undone by reset. Confirm with --yes.`,
+      };
+    }
+    confirmed = true;
+    advancing = true;
+    collected = [];
+    collected.errors = 0;
+    totals = new Map();
+    rowsByName.clear();
+    recentLines.length = 0;
+    const warnings = [];
+    const realStart = performance.now();
+    let fired = 0;
+    let from = vnow();
+    let exitCode = 0;
+    let stopped = '';
+    let clocks = [];
+    const fail = (code, text) => {
+      exitCode ||= code;
+      stopped ||= text;
+    };
+
+    try {
+      for (let i = 0; !onClock().length && i < 100 && appExit === null; i += 1) await sleep(100);
+      if (!onClock().length) {
+        fail(appExit === null ? 3 : 1, appExit === null ? 'no Node process of the app is on the clock' : 'the app is not running');
+      } else {
+        await Promise.all(onClock().map((c) => ask(c, 'advanceStart')));
+        const before = await checkClocks();
+        clocks = before.entries;
+        if (before.refusals.length) fail(2, `refused: ${before.refusals.join('; ')}`);
+        else if (before.entries.some((e) => !e.ok && (e.kind === 'node' || e.kind === 'postgres') && e.offBy !== null)) fail(3, 'clocks disagree before the advance, so nothing was moved');
+      }
+
+      if (!exitCode) {
+        const first = await settle();
+        if (!first.ok) fail(4, `did not settle before moving: ${first.reasons.join('; ')}`);
+      }
+
+      if (!exitCode) {
+        from = vnow();
+        let target = from + ms;
+        let pushedUpTo = 0;
+        let refreshed = performance.now();
+        await pushClock();
+        for (;;) {
+          if (fired >= maxCallbacks) {
+            fail(4, `stopped at the limit of ${maxCallbacks.toLocaleString('en-US')} timer callbacks`);
+            break;
+          }
+          if (performance.now() - realStart > maxMinutes * 60_000) {
+            fail(4, `stopped after ${maxMinutes} minutes of real time`);
+            break;
+          }
+          let owner = null;
+          let others = Infinity;
+          for (const c of onClock()) {
+            if (c.nextDue === null) continue;
+            if (!owner || c.nextDue < owner.nextDue) {
+              if (owner) others = Math.min(others, owner.nextDue);
+              owner = c;
+            } else others = Math.min(others, c.nextDue);
+          }
+          if (!owner || owner.nextDue > target) {
+            // Look once more: something outside may have added a timer.
+            const last = await settle();
+            if (!last.ok) {
+              fail(4, `did not settle: ${last.reasons.join('; ')}`);
+              break;
+            }
+            if (onClock().some((c) => c.nextDue !== null && c.nextDue <= target)) continue;
+            // A job due right at the end may still need a moment more to finish.
+            const later = Math.min(...onClock().map((c) => c.nextDue ?? Infinity));
+            if (last.blocked && later <= from + ms + 60_000) {
+              target = later;
+              continue;
+            }
+            moveTo(target);
+            await pushClock();
+            break;
+          }
+          if (needsPush()) {
+            moveTo(owner.nextDue);
+            await pushClock();
+            pushedUpTo = vnow();
+          }
+          const reply = await ask(owner, 'window', {
+            limit: Math.min(others, target),
+            max: maxCallbacks - fired,
+            slice: 200,
+            push: needsPush(),
+            pushedUpTo,
+            peers: onClock().filter((c) => c !== owner).flatMap((c) => c.listening),
+          });
+          if (reply.gone) {
+            const next = await settle();
+            if (!next.ok) {
+              fail(4, `did not settle: ${next.reasons.join('; ')}`);
+              break;
+            }
+            continue;
+          }
+          if (reply.timedOut) {
+            fail(4, `${owner.script} (pid ${owner.pid}) has been busy in one callback for ${SETTLE_LIMIT / 1000} s`);
+            break;
+          }
+          fired += reply.fired;
+          owner.nextDue = reply.nextDue;
+          if (reply.reason === 'push') {
+            moveTo(owner.nextDue);
+          } else if (reply.reason === 'outside' || (inFlight && onClock().length > 1) || performance.now() - refreshed > 500) {
+            const next = await settle();
+            refreshed = performance.now();
+            if (!next.ok) {
+              fail(4, `did not settle: ${next.reasons.join('; ')}`);
+              break;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      fail(1, `internal error: ${error.message}`);
+    }
+
+    const to = vnow();
+    try {
+      if (exitCode !== 2 && clocks.length) {
+        const after = await checkClocks();
+        clocks = after.entries;
+      }
+    } catch (error) {
+      fail(1, `could not check the clocks: ${error.message}`);
+    }
+    advancing = false;
+    // Each client flushes its events and totals before it answers.
+    await Promise.all(onClock().map((c) => ask(c, 'advanceEnd', {}, 5000)));
+
+    const counts = [...totals.values()].sort((a, b) => b.runs - a.runs);
+    const events = collected.sort((a, b) => a.vt - b.vt || a.seq - b.seq);
+    const errors = collected.errors;
+    collected = null;
+    totals = null;
+
+    if (exitCode === 4 && counts.length) {
+      stopped += `. Busiest: ${counts.slice(0, 3).map((c) => `${c.name} (${c.runs.toLocaleString('en-US')} runs)`).join(', ')}`;
+    }
+    if (errors) fail(1, `${errors} error${errors > 1 ? 's' : ''} in the app during the advance`);
+    if (appExit !== null && appExit !== 0) fail(1, `the app exited with code ${appExit}`);
+    const wrong = clocks.filter((c) => !c.ok);
+    if (wrong.length) {
+      const text = `clocks disagree: ${wrong.map((c) => `${c.name} ${c.offBy === null ? c.note : `is off by ${formatDuration(Math.abs(c.offBy))}`}`).join(', ')}`;
+      if (exitCode === 0 || exitCode === 1) {
+        exitCode = 3;
+        stopped = stopped ? `${text}; also ${stopped}` : text;
+      }
+    }
+    const targetReached = exitCode !== 2 && to >= from + ms - 50;
+    const realSeconds = (performance.now() - realStart) / 1000;
+    const message = exitCode
+      ? `FAILED: ${stopped}${targetReached ? '' : ` (the clock is at ${new Date(to).toISOString()}, target not reached)`}`
+      : `Done: ${fired.toLocaleString('en-US')} timer run${fired === 1 ? '' : 's'} in ${realSeconds.toFixed(1)} s, all clocks agree.`;
+    record({ vt: to, kind: 'clock', detail: message });
+    if (appExit !== null && !stopping) setTimeout(() => shutdown(appExit), 300);
+    return { ok: exitCode === 0, exitCode, from, to, targetReached, fired, counts, events, clocks, warnings, message };
+  }
+
+  // ---- the app -------------------------------------------------------------
+
+  let faketimeLib = null;
+  let added = {}; // variables Syzygy adds to the app's environment
+
+  function startApp() {
+    appExit = null;
+    appStarted = false;
+    const env = { ...process.env, ...added };
+    delete env.FAKETIME;
+    const child = spawn(command[0], command.slice(1), {
+      cwd: projectDir,
+      env,
+      stdio: 'inherit',
+      // Its own process group only without a terminal, so Ctrl-C and stdin keep working.
+      detached: !process.stdin.isTTY,
+    });
+    app = child;
+    child.on('spawn', () => { appStarted = true; });
+    child.on('error', (error) => {
+      say(`could not start "${command[0]}": ${error.message}`);
+      appExit = 127;
+      shutdown(127);
+    });
+    child.on('exit', (code, signal) => {
+      if (child !== app) return;
+      appExit = code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1);
+      if (!advancing && !resetting && !stopping) shutdown(appExit);
+    });
+  }
+
+  async function killApp() {
+    if (!app?.pid) return;
+    const root = app.pid;
+    const found = new Set([root]);
+    const collect = async () => {
+      for (const p of descendants(await processList(), root)) found.add(p.pid);
+      for (const c of clients.values()) if (c.pid !== process.pid) found.add(c.pid);
+    };
+    const signal = (name) => {
+      for (const pid of found) {
+        try {
+          process.kill(pid, name);
+        } catch { /* gone */ }
+      }
+      if (!process.stdin.isTTY) {
+        try {
+          process.kill(-root, name);
+        } catch { /* gone */ }
+      }
+    };
+    const alive = () => [...found].some((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    await collect();
+    signal('SIGTERM');
+    for (let i = 0; i < 30 && alive(); i += 1) await sleep(100);
+    await collect();
+    if (alive()) signal('SIGKILL');
+    for (let i = 0; i < 20 && alive(); i += 1) await sleep(50);
+  }
+
+  async function shutdown(code, answer) {
+    if (stopping) return;
+    stopping = true;
+    await killApp();
+    try {
+      await proxy?.close();
+    } catch { /* closing */ }
+    try {
+      await postgres?.stop();
+    } catch (error) {
+      say(`could not stop Postgres: ${error.message}`);
+    }
+    rmSync(path.join(stateDir, 'state.json'), { force: true });
+    answer?.();
+    server.close();
+    closeSync(clockFd);
+    rmSync(socketDir, { recursive: true, force: true });
+    setTimeout(() => finished(code), 100);
+  }
+
+  async function reset() {
+    if (advancing || resetting) return { ok: false, message: 'another advance or reset is in progress' };
+    resetting = true;
+    try {
+      await killApp();
+      clients.clear();
+      seenDbPorts.clear();
+      writeOffset(0);
+      pushedOffset = 0;
+      await postgres?.reset();
+      record({ kind: 'clock', detail: 'reset: clock back to real time, app restarted' });
+      startApp();
+    } finally {
+      resetting = false;
+    }
+    return { ok: true, message: 'Clock is back to real time and the app was restarted. Data changes made while time was ahead are NOT undone.' };
+  }
+
+  function status() {
+    return {
+      running: true,
+      projectDir,
+      command,
+      startedAt,
+      now: vnow(),
+      realNow: Date.now(),
+      offsetMs: readOffset(),
+      advancing,
+      confirmed,
+      appStarted,
+      appPid: app?.pid ?? null,
+      libfaketime: Boolean(faketimeLib),
+      postgres: postgres ? { port: postgres.port, container: postgres.container } : null,
+      clients: [...clients.values()].map((c) => ({ pid: c.pid, thread: c.thread, script: c.script, layer: c.layer ?? null, listening: c.listening, onClock: !c.failed })),
+    };
+  }
+
+  // ---- commands ------------------------------------------------------------
+
+  async function commandMessage(socket, message) {
+    const answer = (value) => !socket.destroyed && socket.write(`${JSON.stringify(value)}\n`);
+    try {
+      switch (message.cmd) {
+        case 'status': {
+          // Ports are only known once asked.
+          if (!advancing) await poll(onClock().filter((c) => !c.passive));
+          answer({ t: 'result', result: status() });
+          break;
+        }
+        case 'advance':
+          answer({ t: 'result', result: await advance(message) });
+          break;
+        case 'timeline': {
+          const since = Number(message.since) || 0;
+          const rows = readFileSync(timelineFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((r) => r.vt >= since);
+          answer({ t: 'result', result: { rows: rows.sort((a, b) => a.vt - b.vt || a.seq - b.seq) } });
+          break;
+        }
+        case 'env':
+          answer({ t: 'result', result: { env: added } });
+          break;
+        case 'reset':
+          answer({ t: 'result', result: await reset() });
+          break;
+        case 'stop':
+          if (advancing) say('stopping during an advance');
+          // Answer only when the app and Postgres are really gone.
+          await shutdown(0, () => answer({ t: 'result', result: { ok: true, message: 'Stopped the app and Syzygy.' } }));
+          break;
+        default:
+          answer({ t: 'error', message: `unknown command: ${message.cmd}` });
+      }
+    } catch (error) {
+      answer({ t: 'error', message: error.message });
+    }
+  }
+
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let client = null;
+    socket.setEncoding('utf8');
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (message.t === 'hello') client = addClient(socket, message);
+        else if (client) clientMessage(client, message);
+        else if (message.cmd) commandMessage(socket, message);
+      }
+    });
+    socket.on('close', () => client && clients.has(client.id) && dropClient(client));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+
+  try {
+    faketimeLib = await findFaketime(process.env);
+    added = {
+      NODE_OPTIONS: nodeOptionsWith(PRELOAD, process.env.NODE_OPTIONS),
+      SYZYGY_SOCKET: socketPath,
+      SYZYGY_CLOCK: clockFile,
+      SYZYGY_ROOT: projectDir,
+      SYZYGY_EPOCH: `${Date.now()}:${process.hrtime.bigint()}`,
+      SYZYGY_ALLOW: JSON.stringify(options.allow ?? []),
+      ...(faketimeLib ? faketimeEnv(faketimeLib, clockFile, process.env) : {}),
+    };
+    if (options.postgres) {
+      const module = await optional('./postgres.mjs');
+      if (!module) throw new Error('--postgres is not available in this build');
+      postgres = await module.startPostgres({
+        projectDir,
+        image: options.pgImage,
+        port: options.pgPort ? Number(options.pgPort) : undefined,
+        user: options.pgUser,
+        password: options.pgPassword,
+        database: options.pgDatabase,
+        clockFile,
+        log: say,
+      });
+      Object.assign(added, postgres.env);
+      if (options.pgEnv) added[options.pgEnv] = postgres.url;
+    }
+    const proxyModule = await optional('./proxy.mjs');
+    if (proxyModule) {
+      proxy = await proxyModule.startProxy({
+        allow: options.allow ?? [],
+        onBlocked: (target) => record({ kind: 'blocked', name: typeof target === 'string' ? target : `${target.host}:${target.port}`, detail: 'blocked by the proxy' }),
+      });
+      for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) added[name] = proxy.url;
+      added.NO_PROXY = added.no_proxy = 'localhost,127.0.0.1,::1';
+    }
+  } catch (error) {
+    say(error.message);
+    await shutdown(1);
+    return done;
+  }
+
+  writeFileSync(path.join(stateDir, 'state.json'), JSON.stringify({ pid: process.pid, socket: socketPath, startedAt, command }), { mode: 0o600 });
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => shutdown(name === 'SIGINT' ? 130 : 143));
+  say(`app runs on a virtual clock (${faketimeLib ? 'libfaketime' : 'JavaScript layer'}). Move it with: syzygy advance 1d`);
+  startApp();
+  return done;
+}

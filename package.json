@@ -1,0 +1,17 @@
+{
+  "name": "syzygy",
+  "version": "0.1.0",
+  "description": "Fast-forward your app: run a Node app on a virtual clock and move it ahead in time.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "syzygy": "bin/syzygy.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}
