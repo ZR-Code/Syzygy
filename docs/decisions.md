@@ -9,6 +9,12 @@
 - 2026-12-23: Case 5 changed before freezing: better-auth's rate limiter replaces Hono's ETags, so that three cases do not come from one donor (project owner's request).
 - 2026-12-23: If a hidden test fails, the whole test file runs once more, and a test counts as passed if it passed in either run. This guards against timing luck, applies to every arm, and was set before any run.
 - 2026-12-23: Incident, before any porting run. An agent writing tests ran one donor app's setup script on the Mac instead of in the container. It installed `esbuild` 0.28.2 from npm, whose install script ran, and then stopped. No donor code ran. The leftovers were removed, and setup scripts now refuse to run outside a container. A search of the agent logs for similar commands found no other case.
+- 2026-12-23: Haiku 5.5 reviewed the hidden tests of cases 7 and 11 instead of GPT-6 Luna, which had reached its usage limit (project owner's decision). Luna drafted them, Opus 5.6 revised them, and separate Haiku reviewers checked the final files against the donor source. No Luna review is claimed for those final versions.
+- 2026-12-23: Cases 7 and 11 were also tested by breaking the donor on purpose, 29 and 30 ways. The tests catch every break except two in case 7: one only delays an effect by 200 ms, and one is the check described next.
+- 2026-12-23: One check was removed from case 7 before freezing, because our request and the donor disagree on it and a graft that follows either is right. Details follow after the runs.
+- 2026-12-23: The donor copy in every run now includes its git history, for all arms. The port-features skill reads it, and withholding it would have handicapped arm B.
+- 2026-12-23: Each finished graft is hashed and made read-only when its run ends. Grading starts only after all runs are saved, two at a time, so that other runs do not slow the browser tests.
+- 2026-12-23: All 12 cases frozen before any porting run. No case was dropped, so the gates stay at 10 of 12 (baseline) and 3 more cases than the better baseline (prototype). Hashes are in phase-0-cases.md.
 
 ## Phase 0 isolation setup (2026-12-23, written and proven before any porting run)
 
