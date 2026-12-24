@@ -6,6 +6,8 @@ A syzygy is when planets line up. This lines up every clock in your app. It is m
 
 > **v0.1, experimental.** Not on npm. Tested on Linux (in containers); running directly on macOS is untested.
 
+<p align="center"><img src="assets/demo.gif" alt="A sample app with a 14-day trial. After syzygy advance 14d, the nightly job has run 14 times, the reminder went out on day 12 and the trial has ended." width="860"></p>
+
 ## Quick start
 
 You need Node 22 or newer. Installing `libfaketime` (`apt install libfaketime`) is recommended: with it, native code and other programs your app starts follow the clock too. No packages to install and no changes to your app.
@@ -36,6 +38,19 @@ Without `--detach`, `run` stays in the foreground and you use the other commands
 | `syzygy exec -- <command>` | Runs a command (a seed script, a migration) on the same clock and with the same database settings. |
 | `syzygy reset` | Goes back to real time and restarts the app. **Changes to your data are not undone.** |
 | `syzygy stop` | Stops the app and removes the managed Postgres. |
+
+### Try the demo
+
+The app in the GIF is in this repo and needs nothing installed except Node:
+
+```sh
+cd Syzygy/examples/trial-demo
+node ../../bin/syzygy.mjs run --detach -- node server.js
+curl -X POST localhost:3000/signup          # starts a 14-day trial
+node ../../bin/syzygy.mjs advance 14d --yes
+curl localhost:3000/account                 # "trial":"expired", reminder sent
+node ../../bin/syzygy.mjs stop
+```
 
 ### Postgres
 
@@ -77,7 +92,7 @@ After every move Syzygy asks each clock it knows for the time. The exit code say
 - Postgres through `--postgres` (needs Docker)
 - SQLite and other native code, when `libfaketime` is installed
 
-Known gaps: files written after a move keep real modification times, so a clean-up job that goes by file age sees them as too old; and a program that switches to another user can't read the clock.
+Known gaps: files written after a move keep real modification times, so a clean-up job that goes by file age sees them as too old; a program that switches to another user can't read the clock; and a job that waits for an answer over UDP isn't waited for.
 
 **Not supported in v0.1:** Redis, Python, Bun, clocks inside a browser, and hosted databases. A Python helper keeps working, but on real time, so a move that runs one ends with exit code 3. A page open in your browser keeps real time. Apps running inside their own Docker containers are not moved.
 

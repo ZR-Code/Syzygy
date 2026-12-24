@@ -662,3 +662,29 @@ for (const [name, talk] of Object.entries(TALK)) {
     }
   });
 }
+
+// One late job in a few is enough to matter, so this runs many.
+const FILES = {
+  readFile: "await f.readFile('x', 'utf8')",
+  'a FileHandle': "const h = await f.open('x'); await h.read(Buffer.alloc(1), 0, 1, 0); await h.close()",
+  'write, stat, rename and remove': "await f.writeFile('y', 'y'); await f.stat('y'); await f.rename('y', 'z'); await f.rm('z')",
+  'fs.readFile with a callback': "await new Promise((ok) => require('node:fs').readFile('x', ok))",
+  'a chain of setImmediate': 'for (let i = 0; i < 20; i++) await new Promise((ok) => setImmediate(ok))',
+  'opendir and copy': "for await (const e of await f.opendir('.')) void e; await f.cp('x', 'w'); await f.appendFile('w', 'w')",
+};
+for (const [name, work] of Object.entries(FILES)) {
+  test(`short work (${name}): every job is finished before the next second`, async () => {
+    await advanceApp({
+      x: 'x',
+      'app.js': `${LISTEN}const f = require('node:fs/promises');
+        let jobs = 0, late = 0;
+        const tick = () => setTimeout(tick, 1000);
+        tick();
+        setInterval(async () => { const at = Date.now(); ${work}; jobs += 1; if (Date.now() - at > 900) late += 1; }, 60_000);
+        setTimeout(() => console.log(\`late \${late} of \${jobs}\`), ${12 * HOUR} + 30_000);`,
+    }, '13h', (result) => {
+      assert.equal(result.exitCode, 0, result.message);
+      assert.match(JSON.stringify(result.events), /late 0 of 720/);
+    });
+  });
+}

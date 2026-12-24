@@ -26,12 +26,13 @@ const kBeat = Symbol('syzygy.beat'); // size of a message seen to get no reply
 const kDatabase = Symbol('syzygy.database'); // which one it talks to, if any
 const kDeaf = Symbol('syzygy.deaf'); // did not answer a ping in time
 
+const nativeSetImmediate = setImmediate;
 const realNow = performance.now.bind(performance);
 const ONE_WAY_AFTER = 2000;
 const STUCK_AFTER = 5000;
 const ADDON_QUIET = 25; // also in the controller
 const DB_PORTS = new Map([[5432, 'Postgres'], [3306, 'MySQL'], [27017, 'MongoDB'], [6379, 'Redis']]);
-const REQUESTS = /^(FSReqCallback|FSReqPromise|GetAddrInfoReqWrap|GetNameInfoReqWrap|QueryWrap|TCPConnectWrap|PipeConnectWrap|ConnectWrap|WriteWrap|ShutdownWrap|FileHandleCloseReq|SendWrap)$/;
+const REQUESTS = /^(FSReqCallback|FSReqPromise|GetAddrInfoReqWrap|GetNameInfoReqWrap|QueryWrap|TCPConnectWrap|PipeConnectWrap|ConnectWrap|WriteWrap|ShutdownWrap|SendWrap|\w*Req(Wrap)?)$/; // CloseReq: a FileHandle closing
 const NOT_OUTSIDE = new Set(['PROMISE', 'Timeout', 'Immediate', 'TickObject', 'Microtask', 'TIMERWRAP']);
 const LOOPBACK = /^(localhost|127\.|::1|::ffff:127\.|0\.0\.0\.0|::$)/;
 
@@ -39,6 +40,9 @@ const sockets = new Set();
 const servers = new Set();
 const children = new Set();
 const threadPool = new Set();
+const fileJobs = new Set(); // whole reads and writes in Node 26, which does not list them
+const immediates = new Set(); // the app's, not ours
+let ownImmediate = false;
 const addonWork = new Map(); // async work a native addon started -> when
 const dbPorts = new Map(); // port -> which database
 const requests = new Map(); // HTTP requests whose response has not ended
@@ -655,7 +659,14 @@ function trackEngine(module) {
 }
 
 const hook = asyncHooks.createHook({
-  init(id, type) {
+  init(id, type, trigger, resource) {
+    if (type === 'Immediate') {
+      if (!ownImmediate) {
+        immediates.add(id);
+        outside = true; // but no sign of life: Node uses them for our messages too
+      }
+      return;
+    }
     if (NOT_OUTSIDE.has(type)) return;
     // Node's own types are in capitals; an addon names its work otherwise.
     if (inAddon && !/^[A-Z0-9_]+$/.test(type)) {
@@ -665,14 +676,19 @@ const hook = asyncHooks.createHook({
     // Crypto and other thread-pool jobs are not listed by getActiveResourcesInfo.
     // An HTTP request is not one of them, whatever its name: it is followed by itself.
     if ((type.endsWith('REQUEST') && type !== 'HTTPCLIENTREQUEST') || type.startsWith('sqlite3.')) threadPool.add(id);
+    if (type === 'FSREQCALLBACK' && /Job$/.test(resource?.constructor?.name)) fileJobs.add(id);
     started(type === 'WORKER' || type === 'PROCESSWRAP');
   },
   before(id) {
     if (threadPool.size) threadPool.delete(id);
+    if (fileJobs.size) fileJobs.delete(id);
+    if (immediates.size) immediates.delete(id);
     if (addonWork.size) addonWork.delete(id);
   },
   destroy(id) {
     if (threadPool.size) threadPool.delete(id);
+    if (fileJobs.size) fileJobs.delete(id);
+    if (immediates.size) immediates.delete(id);
     if (addonWork.size) addonWork.delete(id);
   },
 });
@@ -691,6 +707,8 @@ function begin() {
   }
   for (const open of requests.values()) open.before = true;
   threadPool.clear();
+  fileJobs.clear();
+  immediates.clear();
   addonWork.clear();
   hook.enable();
 }
@@ -773,6 +791,7 @@ function waitingSockets() {
 function busy() {
   const list = [];
   for (const type of process.getActiveResourcesInfo()) if (REQUESTS.test(type)) list.push(type);
+  if (fileJobs.size && !list.some((item) => item.startsWith('FS'))) list.push('FSJob');
   if (threadPool.size) list.push('thread-pool work');
   if (nativeQueries) list.push('a database query');
   if (compiling) list.push('WebAssembly or blob work');
@@ -860,6 +879,7 @@ function idle() {
     waitingSockets().length === 0 &&
     openRequests().length === 0 &&
     busy().length === 0 &&
+    immediates.size === 0 &&
     runningChildren().length === 0 &&
     !awaitingPong() &&
     addonsQuiet()
@@ -879,6 +899,15 @@ module.exports = {
   startedOutside: () => outside,
   needsOthers: () => needsOthers,
   setPeers: (ports) => { peers = new Set(ports); },
+  // For our own waiting, which is not something the app started.
+  setImmediate: (...args) => {
+    ownImmediate = true;
+    try {
+      return nativeSetImmediate(...args);
+    } finally {
+      ownImmediate = false;
+    }
+  },
   setCompany: (value) => { company = value; },
   setGate: (fn) => { gate = fn; },
   databases: () => [...dbPorts],

@@ -17,7 +17,6 @@ const realDateNow = Date.now.bind(Date);
 const nativeSetTimeout = setTimeout;
 const nativeSetInterval = setInterval;
 const nativeClearTimeout = clearTimeout;
-const nativeSetImmediate = setImmediate;
 const perfNow = performance.now.bind(performance);
 const nativeHrtime = process.hrtime.bind(process);
 const nativeHrtimeBig = process.hrtime.bigint.bind(process.hrtime);
@@ -736,7 +735,7 @@ function step() {
   } finally {
     // Runs after the callback's microtasks, next ticks and immediates (some
     // clients batch their writes there), even if it threw.
-    nativeSetImmediate(nativeSetImmediate, afterStep);
+    activity.setImmediate(activity.setImmediate, afterStep);
   }
 }
 
@@ -760,7 +759,7 @@ function settleHere(w, since, turns) {
   const waited = perfNow() - since;
   if (waited > 100) return endWindow('outside');
   if (waited > 20) nativeSetTimeout(settleHere, 1, w, since, quiet);
-  else nativeSetImmediate(settleHere, w, since, quiet);
+  else activity.setImmediate(settleHere, w, since, quiet);
 }
 
 function runWindow(message, reply) {
@@ -778,7 +777,7 @@ function runWindow(message, reply) {
     started: perfNow(),
     reply,
   };
-  nativeSetImmediate(step);
+  activity.setImmediate(step);
 }
 
 // ---- entering and leaving an advance -------------------------------------

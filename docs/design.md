@@ -67,6 +67,8 @@ New connections and processes that appear during an advance join at once: they r
 
 If a request between the app's own processes is still open at the target, the advance may run up to 60 s past it to let the request finish.
 
+**Not seen:** a reply expected over UDP. Nothing says one is due, so time may move on before it comes.
+
 **Workers** (and forked children) owe an answer once started or sent something during the advance (messages on the worker, or on a `MessageChannel` port handed to it), until they send anything back. One that owes and does not report its state is work in progress: exit 4 after the settle limit, by name. A worker in an `Atomics.wait` with no timeout says so first (and closes its step), so an idle pool (piscina, tinypool) costs nothing and fails nothing. A process that is blocked is simply waited for.
 
 **Heartbeats** are not requests: WebSocket ping, pong, close and messages of up to 2 bytes (socket.io) are never waited for, and after a ping to another process of the app the next timer waits for the pong (up to 100 ms; a peer that stays silent is not asked again), so it is not dropped as dead. A write of up to 8 bytes on a connection from before the advance that gets no reply in 2 s is given up with a warning, and the same size on that connection is not waited for again.
