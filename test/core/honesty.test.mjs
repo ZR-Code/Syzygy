@@ -596,3 +596,69 @@ test('the watchdog fires when nothing moves, and only then', async () => {
   assert.equal(await busy.fired, 'max');
   busy.stop();
 });
+
+// Work in the thread pool that Node lists nowhere, or lists under a misleading name.
+const HIDDEN = {
+  'zlib.gzip': "zlib.gzip(big, { level: 9 }, () => done())",
+  'a gzip stream': "pipeline(fs.createReadStream('big'), zlib.createGzip({ level: 9 }), fs.createWriteStream('big.gz')).then(done)",
+  'a brotli stream': "pipeline(fs.createReadStream('big'), zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }), fs.createWriteStream('big.br')).then(done)",
+  'a file blob': "fs.openAsBlob('big').then((b) => b.arrayBuffer()).then(done)",
+};
+for (const [name, start] of Object.entries(HIDDEN)) {
+  test(`${name} is finished before the next timer runs`, async () => {
+    await advanceApp({
+      'app.js': `${LISTEN}const fs = require('node:fs'), zlib = require('node:zlib'), { pipeline } = require('node:stream/promises');
+        const big = Buffer.alloc(6e7, 'abcdefg' + Math.random());
+        fs.writeFileSync('big', big);
+        const done = () => console.log('job finished');
+        setTimeout(() => { ${start}; }, ${HOUR});
+        setTimeout(() => console.log('next timer'), ${HOUR + 1000});`,
+    }, '1d', (result) => {
+      assert.equal(result.exitCode, 0, result.message);
+      const lines = result.events.flatMap((e) => e.lines ?? []);
+      assert.deepEqual(lines.filter((l) => /job finished|next timer/.test(l)), ['job finished', 'next timer']);
+    });
+  });
+}
+
+test('a cluster: the primary calls a server its worker runs', async () => {
+  await advanceApp({
+    'app.js': `const cluster = require('node:cluster'), http = require('node:http');
+      if (cluster.isPrimary) {
+        cluster.fork();
+        setInterval(() => http.get('http://localhost:3057', (res) => { res.resume(); res.on('end', () => console.log('answered')); }), ${HOUR});
+      } else http.createServer((req, res) => setTimeout(() => res.end('ok'), 50)).listen(3057);`,
+  }, '12h', (result) => {
+    assert.equal(result.exitCode, 0, result.message);
+    assert.equal(result.events.flatMap((e) => e.lines ?? []).filter((l) => l === 'answered').length, 12);
+  });
+});
+
+// What each client (or, for MySQL, the server) says first.
+const TALK = {
+  Postgres: "const b = Buffer.alloc(8); b.writeUInt32BE(8, 0); b.writeUInt32BE(80877103, 4); s.write(b)",
+  MongoDB: "const b = Buffer.alloc(26); b.writeUInt32LE(26, 0); b.writeUInt32LE(2013, 12); s.write(b)",
+  Redis: "s.write('*1\\r\\n$4\\r\\nPING\\r\\n')",
+  MySQL: '',
+};
+for (const [name, talk] of Object.entries(TALK)) {
+  test(`${name} on an unusual port is recognised, even when the connection is closed again`, async () => {
+    const server = net.createServer((s) => {
+      s.on('error', () => {});
+      if (name === 'MySQL') s.write(Buffer.concat([Buffer.from([20, 0, 0, 0, 10]), Buffer.from('8.4.0\0............')]));
+      else s.on('data', () => s.write('N'));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+      await advanceApp({
+        'app.js': `${LISTEN}setTimeout(() => { const s = require('node:net').connect(${port}, '127.0.0.1', () => { ${talk} }); s.on('data', () => s.destroy()); }, ${HOUR});`,
+      }, '1d', (result) => {
+        assert.equal(result.exitCode, 3, result.message);
+        assert.match(result.message, new RegExp(`${name} on port ${port}`));
+      });
+    } finally {
+      server.close();
+    }
+  });
+}

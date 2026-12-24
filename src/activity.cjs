@@ -23,13 +23,14 @@ const kAnswered = Symbol('syzygy.answered'); // it has replied to something we s
 const kUpgraded = Symbol('syzygy.upgraded'); // speaks WebSocket now
 const kSize = Symbol('syzygy.size'); // of the last write
 const kBeat = Symbol('syzygy.beat'); // size of a message seen to get no reply
+const kDatabase = Symbol('syzygy.database'); // which one it talks to, if any
 const kDeaf = Symbol('syzygy.deaf'); // did not answer a ping in time
 
 const realNow = performance.now.bind(performance);
 const ONE_WAY_AFTER = 2000;
 const STUCK_AFTER = 5000;
 const ADDON_QUIET = 25; // also in the controller
-const DB_PORTS = new Set([5432, 3306, 27017, 6379]);
+const DB_PORTS = new Map([[5432, 'Postgres'], [3306, 'MySQL'], [27017, 'MongoDB'], [6379, 'Redis']]);
 const REQUESTS = /^(FSReqCallback|FSReqPromise|GetAddrInfoReqWrap|GetNameInfoReqWrap|QueryWrap|TCPConnectWrap|PipeConnectWrap|ConnectWrap|WriteWrap|ShutdownWrap|FileHandleCloseReq|SendWrap)$/;
 const NOT_OUTSIDE = new Set(['PROMISE', 'Timeout', 'Immediate', 'TickObject', 'Microtask', 'TIMERWRAP']);
 const LOOPBACK = /^(localhost|127\.|::1|::ffff:127\.|0\.0\.0\.0|::$)/;
@@ -39,7 +40,7 @@ const servers = new Set();
 const children = new Set();
 const threadPool = new Set();
 const addonWork = new Map(); // async work a native addon started -> when
-const dbPorts = new Set();
+const dbPorts = new Map(); // port -> which database
 const requests = new Map(); // HTTP requests whose response has not ended
 let databasePort = 0; // of managed Postgres
 let company = false; // other processes or threads of the app are on the clock
@@ -61,6 +62,7 @@ let covered = 0; // async work started from inside addon calls, ever
 let addonIdle = 0; // quiet seen since the last activity
 let addonSeen = 0; // when we last looked
 let nativeQueries = 0;
+let compiling = 0; // promises of work Node does not list at all
 let nativeDatabase = null;
 // What the timer callback that just ran started.
 let outside = false;
@@ -197,6 +199,44 @@ function awaitingPong() {
   return pinged.size > 0;
 }
 
+// Which database a connection is to, by its first bytes: it can be on any port.
+function clientSays(chunk) {
+  if (typeof chunk === 'string') chunk = Buffer.from(chunk.slice(0, 24), 'latin1');
+  if (!Buffer.isBuffer(chunk) || chunk.length < 8) return '';
+  // Start-up, or the request to encrypt that may come before it.
+  if ([196608, 196610, 80877103, 80877104].includes(chunk.readUInt32BE(4)) && chunk.readUInt32BE(0) >= 8 && chunk.readUInt32BE(0) <= 10_000) return 'Postgres';
+  if (chunk.length >= 16 && [2004, 2012, 2013].includes(chunk.readUInt32LE(12)) && chunk.readUInt32LE(0) >= 16) return 'MongoDB';
+  if (/^\*\d+\r\n\$\d+\r\n/.test(chunk.toString('latin1', 0, 24))) return 'Redis';
+  return '';
+}
+
+function serverSays(chunk) {
+  if (!Buffer.isBuffer(chunk) || chunk.length < 10) return '';
+  // A greeting for protocol 10: its length, packet 0, then the version as text.
+  return chunk[3] === 0 && chunk[4] === 10 && chunk.readUIntLE(0, 3) <= 1000 && /^\d+\.\d/.test(chunk.toString('latin1', 5, 12)) ? 'MySQL' : '';
+}
+
+function isTalkingTo(socket, database) {
+  if (!database || socket[kDatabase]) return;
+  socket[kDatabase] = database;
+  dbPorts.set(socket[kPort], database);
+}
+
+// Prisma's own engine connects from native code, unseen here: go by its address.
+function engineDatabases() {
+  const found = [];
+  for (const [name, value] of Object.entries(process.env)) {
+    if (/shadow|direct|unpooled|non_?pooling/i.test(name)) continue;
+    const kind = /^(postgres|mysql|mongodb)(ql)?:\/\//i.exec(value ?? '')?.[1].toLowerCase();
+    if (!kind) continue;
+    const [port, database] = { postgres: [5432, 'Postgres'], mysql: [3306, 'MySQL'], mongodb: [27017, 'MongoDB'] }[kind];
+    const at = Number(/^[^/]*\/\/(?:[^/]*@)?(?:\[[^\]]*\]|[^:/?,]*):(\d+)/.exec(value)?.[1]) || port;
+    if (at === databasePort) return; // the managed one
+    found.push([at, database]);
+  }
+  for (const [port, database] of found) dbPorts.set(port, database);
+}
+
 const upgrades = (chunk) => chunk?.length >= 12 && String(chunk.slice(0, 12)) === 'HTTP/1.1 101';
 
 // Follow an HTTP request until its response is complete.
@@ -236,7 +276,8 @@ function install() {
         this[kStale] = false;
         this[kAnswered] = false;
         if (!this[kLocalPipe]) sockets.add(this);
-        if (DB_PORTS.has(port)) dbPorts.add(port);
+        this[kDatabase] = DB_PORTS.get(port) ?? '';
+        if (this[kDatabase]) dbPorts.set(port, this[kDatabase]);
         // The first request follows the connect a moment later.
         const connected = () => {
           this[kAt] = realNow();
@@ -259,6 +300,7 @@ function install() {
       const first = many ? data[0]?.chunk : data;
       const size = many ? data.reduce((sum, part) => sum + part.chunk.length, 0) : data?.length ?? 0;
       const local = LOOPBACK.test(socket.remoteAddress ?? '');
+      if (socket[kClient] && socket[kLast] === 'connect') isTalkingTo(socket, clientSays(first));
       if (upgrades(first)) socket[kUpgraded] = true;
       if (socket[kUpgraded] && heartbeat(first, size)) {
         // A ping (socket.io's is a tiny message from the server). Another process
@@ -314,6 +356,7 @@ function install() {
         sockets.add(this);
         if (upgrades(chunk)) this[kUpgraded] = true;
         if (this[kClient]) {
+          if (this[kLast] === 'connect') isTalkingTo(this, serverSays(chunk));
           this[kOneWay] = this[kStale] = false;
           if (this[kLast] === 'w') this[kAnswered] = true;
         }
@@ -350,7 +393,7 @@ function install() {
     try {
       const under = args.find((a) => a && typeof a === 'object' && a.socket)?.socket;
       if (under?.[kClient] && !under[kIgnore]) {
-        for (const key of [kClient, kPort, kBefore, kAnswered]) socket[key] = under[key];
+        for (const key of [kClient, kPort, kBefore, kAnswered, kDatabase]) socket[key] = under[key];
         socket[kLocalPipe] = under[kLocalPipe];
         socket[kStale] = socket[kOneWay] = false;
         socket[kLast] = 'r';
@@ -488,7 +531,54 @@ function install() {
     return result;
   };
   trackWorkers();
+  trackZlib();
+  trackPromises(WebAssembly, ['compile', 'instantiate', 'compileStreaming', 'instantiateStreaming']);
+  trackPromises(globalThis.Blob?.prototype, ['arrayBuffer', 'bytes', 'text']);
   syncBuiltinESMExports();
+}
+
+// A compression stream works in the thread pool under one id for its whole life,
+// so each write counts as a new piece of work; `before` in the hook ends it.
+function trackZlib() {
+  const zlib = require('node:zlib');
+  const seen = new Set();
+  for (const make of ['createGzip', 'createBrotliCompress', 'createBrotliDecompress', 'createZstdCompress', 'createZstdDecompress']) {
+    try {
+      const stream = zlib[make]();
+      const proto = Object.getPrototypeOf(stream._handle);
+      stream.close();
+      if (seen.has(proto)) continue;
+      seen.add(proto);
+      const write = proto.write;
+      proto.write = function syzygyZlibWrite(...args) {
+        if (advancing) {
+          threadPool.add(this.getAsyncId());
+          started(false);
+        }
+        return write.apply(this, args);
+      };
+    } catch { /* not in this Node */ }
+  }
+}
+
+function trackPromises(owner, names) {
+  for (const name of names) {
+    const original = owner?.[name];
+    if (typeof original !== 'function') continue;
+    const wrapped = { [name](...args) {
+      const result = original.apply(this, args);
+      if (typeof result?.then !== 'function') return result;
+      compiling += 1;
+      if (advancing) started(false);
+      const over = () => {
+        compiling -= 1;
+        touch();
+      };
+      result.then(over, over);
+      return result;
+    } }[name];
+    Object.defineProperty(owner, name, { ...Object.getOwnPropertyDescriptor(owner, name), value: wrapped });
+  }
 }
 
 // A call that started async work Node knows about is followed until that work
@@ -540,6 +630,7 @@ function trackEngine(module) {
       configurable: true,
       writable: true,
       value(...args) {
+        if (name === 'connect' || name === 'query') engineDatabases();
         const result = method.apply(this, args);
         if (typeof result?.then !== 'function') return result;
         nativeQueries += 1;
@@ -572,7 +663,8 @@ const hook = asyncHooks.createHook({
       covered += 1;
     }
     // Crypto and other thread-pool jobs are not listed by getActiveResourcesInfo.
-    if (type.endsWith('REQUEST') || type.startsWith('sqlite3.')) threadPool.add(id);
+    // An HTTP request is not one of them, whatever its name: it is followed by itself.
+    if ((type.endsWith('REQUEST') && type !== 'HTTPCLIENTREQUEST') || type.startsWith('sqlite3.')) threadPool.add(id);
     started(type === 'WORKER' || type === 'PROCESSWRAP');
   },
   before(id) {
@@ -632,7 +724,7 @@ function openRequests() {
 }
 
 const isHttp = (s) => Boolean(s._httpMessage);
-const isDatabase = (s) => DB_PORTS.has(s[kPort]) || (databasePort && s[kPort] === databasePort);
+const isDatabase = (s) => Boolean(s[kDatabase]) || (databasePort && s[kPort] === databasePort);
 
 // Only for what began before the advance, and for callers from outside: a
 // request the app makes now is waited for until it is answered or the advance
@@ -683,6 +775,7 @@ function busy() {
   for (const type of process.getActiveResourcesInfo()) if (REQUESTS.test(type)) list.push(type);
   if (threadPool.size) list.push('thread-pool work');
   if (nativeQueries) list.push('a database query');
+  if (compiling) list.push('WebAssembly or blob work');
   if (addonWork.size) {
     const now = realNow();
     // A listener that stays open is not work in progress; stop waiting for it, once.
@@ -788,6 +881,7 @@ module.exports = {
   setPeers: (ports) => { peers = new Set(ports); },
   setCompany: (value) => { company = value; },
   setGate: (fn) => { gate = fn; },
+  databases: () => [...dbPorts],
   setDatabasePort: (port) => { databasePort = port; },
   usesNative: () => native,
 };

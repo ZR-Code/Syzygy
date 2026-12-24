@@ -239,7 +239,7 @@
       try {
         const fired = clock.windowFired();
         clock.flush();
-        send({ t: 'bye', code, drained, fired, vt: clock.vnow() });
+        send({ t: 'bye', code, drained, fired, vt: clock.vnow(), dbPorts: activity.databases() });
       } catch { /* never break the app */ }
     });
   }

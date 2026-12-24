@@ -92,8 +92,8 @@ export function formatAdvance(result) {
     if (s.count > 16) out.push(`Working quietly: ${name} ran ${n(s.count)} times with no output (database, files or network), ${stamp(s.first)} to ${stamp(s.last)}`);
   }
   const quiet = result.counts.map((c) => ({ name: c.name, count: c.runs - c.didSomething })).filter((c) => c.count > 0).sort((a, b) => b.count - a.count);
-  for (const c of quiet.slice(0, 5)) out.push(`Quiet polling: ${c.name} ran ${n(c.count)} time${c.count === 1 ? '' : 's'} without doing anything`);
-  if (quiet.length > 5) out.push(`Quiet polling: ${quiet.length - 5} other timers ran ${n(quiet.slice(5).reduce((a, c) => a + c.count, 0))} times`);
+  for (const c of quiet.slice(0, 5)) out.push(`Quiet: ${c.name} ran ${n(c.count)} time${c.count === 1 ? '' : 's'}, no output or async work seen`);
+  if (quiet.length > 5) out.push(`Quiet: ${quiet.length - 5} other timers ran ${n(quiet.slice(5).reduce((a, c) => a + c.count, 0))} times`);
   for (const w of result.warnings ?? []) if (w !== DATA_WARNING) out.push(`Warning: ${w}`);
   if (result.clocks.length) out.push(clockLine(result.clocks));
   out.push(result.message);

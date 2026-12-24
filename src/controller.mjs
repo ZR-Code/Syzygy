@@ -19,7 +19,6 @@ const AGREE_WITHIN = 2000;
 // A worker that has not said it is blocked gets this long to answer.
 const SILENT_AFTER = 100;
 const SETTLE_LIMIT = Number(process.env.SYZYGY_SETTLE_MS) || 30_000;
-const DB_NAMES = { 5432: 'Postgres', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis' };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const say = (text) => process.stderr.write(`syzygy: ${text}\n`);
@@ -375,6 +374,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       client.blocked = message.on;
     } else if (message.t === 'bye') {
       client.bye = message;
+      for (const [port, database] of message.dbPorts ?? []) seenDbPorts.set(port, database);
     } else if (message.t === 'production') {
       client.scan = { ...client.scan, nodeEnv: 'production' };
       sawProduction(client);
@@ -402,7 +402,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       if (!reply.gone && !reply.timedOut && !reply.silent) {
         client.nextDue = reply.nextDue;
         client.listening = reply.listening;
-        for (const port of reply.dbPorts) seenDbPorts.add(port);
+        for (const [port, database] of reply.dbPorts) seenDbPorts.set(port, database);
         if (reply.nativeDatabase && !faketimeLib) nativeDbs.add(reply.nativeDatabase);
       }
       return { client, reply };
@@ -420,7 +420,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
     return replies.filter((r) => !r.reply.gone);
   }
 
-  const seenDbPorts = new Set();
+  const seenDbPorts = new Map(); // port -> which database
   const nativeDbs = new Set();
 
   // Managed Postgres reads a clock file of its own, which we write for it.
@@ -550,9 +550,9 @@ export async function runController({ projectDir = process.cwd(), command, optio
         entries.push({ name: 'postgres', kind: 'postgres', offBy: null, ok: false, note: `no answer: ${error.message}` });
       }
     }
-    for (const port of seenDbPorts) {
-      if (DB_NAMES[port] && port !== postgres?.port) {
-        entries.push({ name: `${DB_NAMES[port]} on port ${port}`, kind: 'database', offBy: null, ok: false, note: 'not on the clock' });
+    for (const [port, database] of seenDbPorts) {
+      if (port !== postgres?.port) {
+        entries.push({ name: `${database} on port ${port}`, kind: 'database', offBy: null, ok: false, note: 'not on the clock' });
       }
     }
     entries.push(...(await strays()));
