@@ -15,6 +15,8 @@
 - 2026-12-23: The donor copy in every run now includes its git history, for all arms. The port-features skill reads it, and withholding it would have handicapped arm B.
 - 2026-12-23: Each finished graft is hashed and made read-only when its run ends. Grading starts only after all runs are saved, two at a time, so that other runs do not slow the browser tests.
 - 2026-12-23: All 12 cases frozen before any porting run. No case was dropped, so the gates stay at 10 of 12 (baseline) and 3 more cases than the better baseline (prototype). Hashes are in phase-0-cases.md.
+- 2026-12-23: Baseline gate applied: STOP. Arm A passed 11 of 12 and arm B 10 of 12, so arm C was not built. See phase-0.md.
+- 2026-12-23: Case 7 is recorded as broken and dropped for both arms. One static check rejects the donor's own code. The frozen files were not edited, and the gate result is the same with or without the case.
 
 ## Phase 0 isolation setup (2026-12-23, written and proven before any porting run)
 
