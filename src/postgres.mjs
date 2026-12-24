@@ -13,6 +13,19 @@ export const DEFAULT_IMAGE = 'postgres:17';
 const CLOCK = '/syzygy/clock';
 const LIB = '/syzygy/libfaketime.so.1';
 const WAIT = '/syzygy/wait.so';
+const CLAIM = '/syzygy/claimed';
+const CLAIM_SECONDS = 30;
+
+// The container's first process. Postgres starts only once Syzygy has attached the session whose
+// end shuts it down; a run that is killed before that leaves a container that just exits.
+const WAIT_FOR_OWNER = `trap 'exit 1' INT TERM
+i=0
+while [ ! -e ${CLAIM} ]; do
+  i=$((i+1))
+  [ "$i" -le ${CLAIM_SECONDS * 10} ] || exit 1
+  sleep 0.1
+done
+exec "$@"`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const clockLine = (ms) => `+${(ms / 1000).toFixed(6).padStart(17, '0')}`;
@@ -217,7 +230,8 @@ export async function startPostgres({
     throw new Error(/was not found/.test(e.message) ? e.message
       : `Docker is needed for --postgres, but it is not reachable. Is it running? (${e.message.split('\n').pop()})`);
   }
-  const secret = password || randomBytes(18).toString('hex');
+  // The variable keeps a chosen password out of the process list.
+  const secret = password || process.env.SYZYGY_PG_PASSWORD || randomBytes(18).toString('hex');
   let real = path.resolve(projectDir);
   try { real = realpathSync(real); } catch { /* keep */ }
   const project = createHash('sha256').update(real).digest('hex').slice(0, 16);
@@ -242,6 +256,8 @@ export async function startPostgres({
     // Without this the server hangs: the root entrypoint's shared memory can't be opened by user postgres.
     FAKETIME_DISABLE_SHM: '1',
   };
+  const [entrypoint, cmd] = (await docker(['image', 'inspect', '--format', '{{json .Config.Entrypoint}}\n{{json .Config.Cmd}}', tag]))
+    .split('\n').map((line) => JSON.parse(line) || []);
   const container = `syzygy-pg-${project.slice(0, 8)}-${randomBytes(4).toString('hex')}`;
   // --rm and rm -v: no container or anonymous volume is left behind.
   await docker(['run', '-d', '--rm', '--name', container,
@@ -250,7 +266,7 @@ export async function startPostgres({
     '-p', `127.0.0.1:${port ? Number(port) : ''}:5432`,
     '-e', 'POSTGRES_USER', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB',
     ...Object.entries(faketime).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
-    tag], { env: { POSTGRES_USER: user, POSTGRES_PASSWORD: secret, POSTGRES_DB: database } });
+    '--entrypoint', 'sh', tag, '-c', WAIT_FOR_OWNER, 'sh', ...entrypoint, ...cmd], { env: { POSTGRES_USER: user, POSTGRES_PASSWORD: secret, POSTGRES_DB: database } });
 
   mine.add(container);
   let writer;
@@ -272,9 +288,10 @@ export async function startPostgres({
   };
 
   // Writes in place at position 0 (1<>): a reader never sees an empty or half file.
-  // If Syzygy dies, stdin closes and the container shuts itself down.
+  // It claims the container; if Syzygy dies, stdin closes and the container shuts itself down.
+  // The signal is repeated because a process 1 still starting up may ignore the first.
   const openWriter = () => lineSession(['exec', '-i', '-u', 'root', container, 'sh', '-c',
-    `while IFS= read -r l; do printf '%s\\n' "$l" 1<> ${CLOCK} && echo ok; done; kill -INT 1`]);
+    `: > ${CLAIM}; while IFS= read -r l; do printf '%s\\n' "$l" 1<> ${CLOCK} && echo ok; done; while kill -INT 1 2>/dev/null; do sleep 1; done`]);
   // Connected to `postgres`, so the app can still drop and recreate its own database.
   const openReader = () => lineSession(['exec', '-i', '-e', 'PGPASSWORD', container,
     'psql', '-X', '-q', '-A', '-t', '-h', '127.0.0.1', '-U', user, '-d', 'postgres'], { PGPASSWORD: secret });
@@ -312,6 +329,8 @@ export async function startPostgres({
 
   let mapped;
   try {
+    // Claim it before anything else (this also sets the clock Postgres will start on).
+    await serial(() => write(offset));
     mapped = Number((await docker(['port', container, '5432/tcp'])).split('\n')[0].split(':').pop());
     // TCP only answers once first-time setup is over.
     const deadline = Date.now() + 90_000;
@@ -327,8 +346,6 @@ export async function startPostgres({
         await sleep(200);
       }
     }
-    if (offset) await serial(() => write(offset));
-    else writer = openWriter();
     await serial(query);
   } catch (e) {
     await remove().catch(() => {});

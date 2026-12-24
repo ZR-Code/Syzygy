@@ -21,7 +21,8 @@ const nativeSetImmediate = setImmediate;
 const perfNow = performance.now.bind(performance);
 const nativeHrtime = process.hrtime.bind(process);
 const nativeHrtimeBig = process.hrtime.bigint.bind(process.hrtime);
-const { openSync, readSync, writeSync } = fs;
+const { openSync, readSync, closeSync, fstatSync, writeFileSync, renameSync } = fs;
+const { threadId } = require('node:worker_threads');
 
 const SRC_DIR = __dirname + path.sep;
 const TIMEOUT_MAX = 2 ** 31 - 1;
@@ -31,6 +32,7 @@ const MAX_ROWS = 100;
 const MAX_SILENT_ROWS = 20;
 
 let fd = -1;
+let clockFile = '';
 let layer = 'js';
 let send = () => {};
 let root = process.cwd();
@@ -40,14 +42,22 @@ let advancing = false;
 
 const readBuffer = Buffer.alloc(32);
 
+// The file is never rewritten, only replaced whole, so no reader (libfaketime
+// included) can see old and new digits mixed and read a time that never was.
 function readOffset() {
+  if (fstatSync(fd).nlink === 0) {
+    closeSync(fd);
+    fd = openSync(clockFile, 'r');
+  }
   const n = readSync(fd, readBuffer, 0, 31, 0);
   const seconds = parseFloat(readBuffer.toString('latin1', 0, n));
   return Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0;
 }
 
 function writeOffset(ms) {
-  writeSync(fd, `+${(ms / 1000).toFixed(6).padStart(17, '0')}\n`, 0, 'latin1');
+  const next = `${clockFile}.${process.pid}.${threadId}`;
+  writeFileSync(next, `+${(ms / 1000).toFixed(6).padStart(17, '0')}\n`);
+  renameSync(next, clockFile);
 }
 
 // Under libfaketime every native Date.now() reopens the clock file, so inside a
@@ -544,7 +554,24 @@ function patchTimers() {
   timerPromises.setTimeout = sleep;
   timerPromises.setInterval = every;
   if (timerPromises.scheduler) timerPromises.scheduler.wait = (delay, options) => sleep(delay, undefined, options);
+  patchAbortTimeout();
   syncBuiltinESMExports();
+}
+
+// AbortSignal.timeout uses a timer inside Node, which would stay on real time:
+// a job sleeping on it would never wake during an advance. It also keeps the
+// real one, so a request that hangs is still given up as the app intends.
+function patchAbortTimeout() {
+  const real = globalThis.AbortSignal?.timeout;
+  if (typeof real !== 'function') return;
+  AbortSignal.timeout = function timeout(delay) {
+    if (!Number.isInteger(delay) || delay < 0 || delay > TIMEOUT_MAX) return real.call(AbortSignal, delay);
+    const controller = new AbortController();
+    const outer = real.call(AbortSignal, delay);
+    outer.addEventListener('abort', () => controller.abort(outer.reason), { once: true });
+    setTimeoutV(() => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), delay).unref();
+    return controller.signal;
+  };
 }
 
 // ---- the timeline --------------------------------------------------------
@@ -662,7 +689,7 @@ function paced(name, delay) {
   if (delay >= 1000 || (stats.get(name) ?? 0) < 1000) return delay;
   if (!warned.has(name)) {
     warned.add(name);
-    emit({ kind: 'warn', name, detail: `${name} repeats every ${delay} ms without doing anything; now run once per virtual second` });
+    emit({ kind: 'warn', summary: true, name, detail: `${name} repeats every ${delay} ms without doing anything; now run once per virtual second, so it ran fewer times than it would have` });
   }
   return 1000;
 }
@@ -779,7 +806,8 @@ function leaveAdvance() {
 }
 
 function install(options) {
-  fd = openSync(options.clockPath, 'r+');
+  clockFile = options.clockPath;
+  fd = openSync(clockFile, 'r');
   layer = options.layer;
   send = options.send;
   root = options.root ?? root;
@@ -802,5 +830,6 @@ module.exports = {
   nextDue: () => heap[0]?.due ?? null,
   isAdvancing: () => advancing,
   job: () => current?.name ?? null,
+  windowFired: () => win?.fired ?? 0,
   layer: () => layer,
 };

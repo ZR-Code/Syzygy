@@ -1,7 +1,7 @@
 // The `syzygy run` process: starts the app, owns the clock, and answers the
 // other commands over its socket.
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { findRun } from './control.mjs';
 import { formatDuration } from './duration.mjs';
 import { clockLine, faketimeEnv, findFaketime } from './faketime.mjs';
+import scan from './scan.cjs';
+import { DATA_WARNING } from './report.mjs';
 
 const PRELOAD = fileURLToPath(new URL('./preload.cjs', import.meta.url));
 const AGREE_WITHIN = 2000;
@@ -105,12 +107,23 @@ export function startEnv(env, options) {
   };
 }
 
+const isProduction = (value) => String(value).trim().toLowerCase() === 'production';
+
 export async function runController({ projectDir = process.cwd(), command, options = {} }) {
   projectDir = path.resolve(projectDir);
   const running = findRun(projectDir);
   if (running && running.projectDir === projectDir) {
     say('already running in this project (stop it with: syzygy stop)');
     return 1;
+  }
+
+  for (const value of options.allow ?? []) {
+    try {
+      scan.parseAllow(value);
+    } catch (error) {
+      say(`refusing to start: ${error.message}`);
+      return 2;
+    }
   }
 
   const safety = await optional('./safety.mjs');
@@ -126,11 +139,18 @@ export async function runController({ projectDir = process.cwd(), command, optio
   const stateDir = path.join(projectDir, '.syzygy');
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   writeFileSync(path.join(stateDir, '.gitignore'), '*\n');
-  const clockFile = path.join(stateDir, 'clock');
+  // The clock file is replaced for every timer that fires: on Linux, in memory.
+  let clockDir = stateDir;
+  if (process.platform === 'linux') {
+    try {
+      clockDir = mkdtempSync('/dev/shm/syzygy-');
+      chmodSync(clockDir, 0o755);
+    } catch { /* no /dev/shm: the project folder will do */ }
+  }
+  const clockFile = path.join(clockDir, 'clock');
   const timelineFile = path.join(stateDir, 'timeline.jsonl');
   writeFileSync(clockFile, clockLine(0), { mode: 0o644 });
   writeFileSync(timelineFile, '', { mode: 0o600 });
-  const clockFd = openSync(clockFile, 'r+');
   const socketDir = mkdtempSync(path.join(os.tmpdir(), 'syzygy-'));
   const socketPath = path.join(socketDir, 'c.sock');
 
@@ -140,11 +160,12 @@ export async function runController({ projectDir = process.cwd(), command, optio
 
   // ---- the clock -----------------------------------------------------------
 
-  const offsetBuffer = Buffer.alloc(32);
   const readOffset = () => Math.round(parseFloat(readFileSync(clockFile, 'latin1')) * 1000) || 0;
+  // Replaced, never rewritten: no reader can see half of each value.
   const writeOffset = (ms) => {
-    const n = offsetBuffer.write(clockLine(ms), 0, 'latin1');
-    writeSync(clockFd, offsetBuffer, 0, n, 0);
+    const next = `${clockFile}.controller`;
+    writeFileSync(next, clockLine(ms), { mode: 0o644 });
+    renameSync(next, clockFile);
   };
   const vnow = () => Date.now() + readOffset();
   const moveTo = (time) => {
@@ -161,6 +182,12 @@ export async function runController({ projectDir = process.cwd(), command, optio
   let resetting = false;
   let stopping = false;
   let confirmed = false;
+  let refused = ''; // why the run is being stopped, if it is
+  // About the advance in progress.
+  let died = null; // the app, or part of it, is gone: { why, at }
+  let summary = null; // notes that belong in the result
+  let appeared = null; // processes it would have refused
+  let runsApp = false; // there was a process that is more than a package manager
   let finished;
   const done = new Promise((resolve) => { finished = resolve; });
 
@@ -191,6 +218,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
         appendFileSync(timelineFile, `${JSON.stringify(row)}\n`);
       } catch { /* the project folder went away */ }
     }
+    if (summary && row.kind === 'warn' && row.summary) summary.add(row.detail);
     if (collected && collected.length < 5000) collected.push(row);
     if (collected && row.kind === 'error') collected.errors += 1;
   }
@@ -213,11 +241,28 @@ export async function runController({ projectDir = process.cwd(), command, optio
         clearTimeout(timer);
         resolve(value);
       });
-      client.socket.write(`${JSON.stringify({ t, id, postgres: pgInfo(), ...extra })}\n`);
+      tell(client.socket, { t, id, postgres: pgInfo(), ...extra });
     });
   }
 
   const onClock = () => [...clients.values()].filter((c) => !c.failed);
+
+  // To a process that may have just exited. A failed write through the stream
+  // would destroy it with that process's last messages (its counts, its exit
+  // code) still unread, so write the descriptor and let the read side end it.
+  function tell(socket, message) {
+    if (socket.destroyed) return;
+    const data = Buffer.from(`${JSON.stringify(message)}\n`);
+    const fd = socket._handle?.fd;
+    if (socket.writableLength || !(fd >= 0)) return void socket.write(data);
+    let at = 0;
+    try {
+      at = writeSync(fd, data);
+    } catch (error) {
+      if (error.code !== 'EAGAIN') return;
+    }
+    if (at < data.length) socket.write(data.subarray(at));
+  }
 
   function addClient(socket, hello) {
     const client = {
@@ -233,17 +278,48 @@ export async function runController({ projectDir = process.cwd(), command, optio
       scan: hello.scan,
       listening: [],
       nextDue: null,
+      main: false, // part of the app as it was when the advance began
+      bye: null,
     };
     clients.set(client.id, client);
-    socket.write(`${JSON.stringify({ t: 'welcome', advancing, postgres: pgInfo() })}\n`);
+    tell(socket, { t: 'welcome', advancing, postgres: pgInfo() });
     if (hello.failed) say(`warning: process ${hello.pid} (${hello.script}) is not on the clock: ${hello.failed}`);
     if (hello.guardError) say(`warning: outside network is not blocked in process ${hello.pid}: ${hello.guardError}`);
     if (advancing) record({ kind: 'process', name: client.script, detail: `started (pid ${client.pid}${client.thread ? `, worker ${client.thread}` : ''})` }, client);
+    if (isProduction(client.scan?.nodeEnv)) sawProduction(client);
     return client;
+  }
+
+  const productionText = (client) =>
+    `NODE_ENV is "production" in ${client.script} (pid ${client.pid}). Start the app with its development command (for Next.js \`next dev\`, not \`next start\`)`;
+
+  // Seen while the app is just running: it is not run at all. During an advance
+  // the advance fails, and says so.
+  function sawProduction(client) {
+    if (advancing) return void appeared?.add(productionText(client));
+    if (stopping || refused) return;
+    refused = productionText(client);
+    say(`refusing to run: ${refused}`);
+    shutdown(2);
+  }
+
+  // A process or worker is gone during an advance. Was it one the app needs?
+  function lost(client) {
+    if (!advancing || stopping || died) return;
+    const { bye, thread } = client;
+    const who = `${thread ? `worker ${thread} of ` : ''}${client.script} (pid ${client.pid})`;
+    let why = '';
+    if (bye && bye.code !== 0) why = `${who} exited with code ${bye.code}`;
+    else if (!thread && client.pid === app?.pid) why = bye ? 'the app exited with code 0' : 'the app was killed';
+    else if (client.main && !bye) why = `${who} was killed`;
+    else if (client.main && !bye.drained) why = `${who} called process.exit`;
+    else if (runsApp && !thread && !client.passive && !onClock().some((c) => !c.passive)) why = `no Node process of the app is left on the clock, ${who} exited`;
+    if (why) died = { why, at: bye?.vt ?? vnow() };
   }
 
   function dropClient(client) {
     clients.delete(client.id);
+    lost(client);
     for (const resolve of client.pending.values()) resolve({ gone: true });
     client.pending.clear();
     if (advancing) record({ kind: 'process', name: client.script, detail: `exited (pid ${client.pid}${client.thread ? `, worker ${client.thread}` : ''})` }, client);
@@ -257,7 +333,12 @@ export async function runController({ projectDir = process.cwd(), command, optio
     } else if (message.t === 'push') {
       pushClock()
         .catch((error) => record({ kind: 'warn', detail: `could not set the Postgres clock: ${error.message}` }))
-        .then(() => client.socket.write(`${JSON.stringify({ t: 'pushed', offset: pushedOffset })}\n`));
+        .then(() => tell(client.socket, { t: 'pushed', offset: pushedOffset }));
+    } else if (message.t === 'bye') {
+      client.bye = message;
+    } else if (message.t === 'production') {
+      client.scan = { ...client.scan, nodeEnv: 'production' };
+      sawProduction(client);
     } else if (message.t === 'event') {
       record(message.event, client);
     } else if (message.t === 'counts' && totals) {
@@ -284,7 +365,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
         client.listening = reply.listening;
         for (const port of reply.dbPorts) seenDbPorts.add(port);
         if (reply.nativeDatabase && !faketimeLib) nativeDbs.add(reply.nativeDatabase);
-        for (const note of reply.notes) record({ kind: 'warn', detail: note }, client);
+        for (const note of reply.notes) record({ kind: 'warn', summary: true, detail: note }, client);
       }
       return { client, reply };
     }));
@@ -308,10 +389,11 @@ export async function runController({ projectDir = process.cwd(), command, optio
   let inFlight = false; // at the last look, something was still going on somewhere
 
   // Waits until no client has outside work in flight. Returns why not, if not.
-  async function settle() {
+  async function settle(strict = false) {
     const started = performance.now();
     let pause = 1;
     for (;;) {
+      if (died) return { ok: true, blocked: false }; // nothing left worth waiting for
       const list = onClock();
       const replies = await poll(list);
       const ports = new Set(list.flatMap((c) => c.listening));
@@ -323,7 +405,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       inFlight = replies.some(({ reply }) => reply.waiting?.length || reply.busy?.length || reply.children?.length);
       // A request between our own processes may be waiting for a timer. Time may
       // move for that only when one is close: a sleep inside the request.
-      const soon = list.some((c) => c.nextDue !== null && c.nextDue - vnow() <= 60_000);
+      const soon = !strict && list.some((c) => c.nextDue !== null && c.nextDue - vnow() <= 60_000);
       for (const { client, reply } of replies) {
         const who = `${client.script} (pid ${client.pid})${reply.job ? `, job ${reply.job}` : ''}`;
         if (reply.timedOut) {
@@ -378,13 +460,11 @@ export async function runController({ projectDir = process.cwd(), command, optio
       }
       const got = vnow();
       const offBy = reply.date < sent ? reply.date - sent : reply.date > got ? reply.date - got : 0;
-      entries.push({ name, kind: 'node', pid: client.pid, offBy: Math.round(offBy), ok: Math.abs(offBy) <= AGREE_WITHIN, note: client.layer === 'faketime' ? 'libfaketime' : 'JavaScript layer' });
+      entries.push({ name, kind: 'node', pid: client.pid, passive: client.passive, offBy: Math.round(offBy), ok: Math.abs(offBy) <= AGREE_WITHIN, note: client.layer === 'faketime' ? 'libfaketime' : 'JavaScript layer' });
       client.scan = reply.scan;
     }
     for (const client of clients.values()) {
-      if (client.scan?.nodeEnv ?.trim().toLowerCase() === 'production') {
-        refusals.push(`NODE_ENV is "production" in ${client.script} (pid ${client.pid}). Start the app with its development command (for Next.js \`next dev\`, not \`next start\`)`);
-      }
+      if (isProduction(client.scan?.nodeEnv)) refusals.push(productionText(client));
       for (const db of client.scan?.remoteDbs ?? []) refusals.push(`${db.variable} points at a database that is not on this machine (${db.host})`);
     }
     if (postgres) {
@@ -455,14 +535,19 @@ export async function runController({ projectDir = process.cwd(), command, optio
         message: `Moving ${formatDuration(ms)} ahead runs every job that falls due. Jobs may change or delete data in your local database and files, and that is not undone by reset. Confirm with --yes.`,
       };
     }
+    // The first advance always says what it may do, confirmed in advance or not.
+    const warnings = confirmed ? [] : [DATA_WARNING];
     confirmed = true;
     advancing = true;
+    died = null;
+    summary = new Set();
+    appeared = new Set();
+    runsApp = onClock().some((c) => !c.passive);
     collected = [];
     collected.errors = 0;
     totals = new Map();
     rowsByName.clear();
     recentLines.length = 0;
-    const warnings = [];
     const realStart = performance.now();
     let fired = 0;
     let from = vnow();
@@ -489,6 +574,8 @@ export async function runController({ projectDir = process.cwd(), command, optio
       if (!exitCode) {
         const first = await settle();
         if (!first.ok) fail(4, `did not settle before moving: ${first.reasons.join('; ')}`);
+        for (const c of onClock()) c.main = !c.passive && !c.thread && (c.listening.length > 0 || c.nextDue !== null);
+        runsApp ||= onClock().some((c) => !c.passive);
       }
 
       if (!exitCode) {
@@ -498,6 +585,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
         let refreshed = performance.now();
         await pushClock();
         for (;;) {
+          if (died) break; // and time stays where it is
           if (fired >= mostCallbacks) {
             limit = '--max-callbacks';
             fail(4, `stopped at the limit of ${mostCallbacks.toLocaleString('en-US')} timer callbacks`);
@@ -524,12 +612,24 @@ export async function runController({ projectDir = process.cwd(), command, optio
               fail(4, `did not settle: ${last.reasons.join('; ')}`);
               break;
             }
+            if (died) break;
             if (onClock().some((c) => c.nextDue !== null && c.nextDue <= target)) continue;
             // A job due right at the end may still need a moment more to finish.
             const later = Math.min(...onClock().map((c) => c.nextDue ?? Infinity));
             if (last.blocked && later <= from + ms + 60_000) {
               target = later;
               continue;
+            }
+            // A request between our own processes that is still open now must
+            // get its answer too.
+            if (last.blocked) {
+              const strict = await settle(true);
+              if (!strict.ok) {
+                fail(4, `did not settle: ${strict.reasons.join('; ')}`);
+                break;
+              }
+              if (died) break;
+              if (onClock().some((c) => c.nextDue !== null && c.nextDue <= target)) continue;
             }
             moveTo(target);
             await pushClock();
@@ -549,6 +649,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
             peers: onClock().filter((c) => c !== owner).flatMap((c) => c.listening),
           });
           if (reply.gone) {
+            fired += owner.bye?.fired ?? 0; // what it ran before it went
             const next = await settle();
             if (!next.ok) {
               fail(4, `did not settle: ${next.reasons.join('; ')}`);
@@ -578,16 +679,21 @@ export async function runController({ projectDir = process.cwd(), command, optio
       fail(1, `internal error: ${error.message}`);
     }
 
+    await sleep(20); // let an exit that has happened be heard
     const to = vnow();
     try {
       if (exitCode !== 2 && clocks.length) {
         const after = await checkClocks();
         clocks = after.entries;
-        if (after.refusals.length) fail(2, `during the advance a process appeared that Syzygy refuses to move: ${after.refusals.join('; ')}`);
+        for (const text of after.refusals) appeared.add(text);
       }
+      if (exitCode !== 2 && appeared.size) fail(2, `during the advance a process appeared that Syzygy refuses to move: ${[...appeared].join('; ')}`);
     } catch (error) {
       fail(1, `could not check the clocks: ${error.message}`);
     }
+    if (died) fail(1, `${died.why} at ${new Date(died.at).toISOString()} (app time), during the advance; time stopped there`);
+    else if (appExit !== null) fail(1, `the app exited with code ${appExit} during the advance`);
+    else if (stopping) fail(1, 'Syzygy was stopped during the advance');
     advancing = false;
     // Each client flushes its events and totals before it answers.
     await Promise.all(onClock().map((c) => ask(c, 'advanceEnd', {}, 5000)));
@@ -608,19 +714,26 @@ export async function runController({ projectDir = process.cwd(), command, optio
       stopped += `. Busiest: ${counts.slice(0, 3).map((c) => `${c.name} (${c.runs.toLocaleString('en-US')} runs)`).join(', ')}`;
     }
     if (errors) fail(1, `${errors} error${errors > 1 ? 's' : ''} in the app during the advance`);
-    if (appExit !== null && appExit !== 0) fail(1, `the app exited with code ${appExit}`);
+    warnings.push(...summary);
+    summary = null;
     for (const name of nativeDbs) {
       warnings.push(`${name} is native code and libfaketime is not installed: times it makes itself (now(), CURRENT_TIMESTAMP, column defaults) stay on real time`);
     }
     const wrong = clocks.filter((c) => !c.ok);
     if (wrong.length) {
       const text = `clocks disagree: ${wrong.map((c) => `${c.name} ${c.offBy === null ? c.note : `is off by ${formatDuration(Math.abs(c.offBy))}`}`).join(', ')}`;
-      if (exitCode === 0 || exitCode === 1) {
+      if (exitCode === 0 || (exitCode === 1 && !died)) {
         exitCode = 3;
         stopped = stopped ? `${text}; also ${stopped}` : text;
       }
     }
     const targetReached = clocks.length > 0 && to >= from + ms - 50;
+    // Success is only ever said about a target that was reached and a clock that
+    // was looked at.
+    if (!exitCode && !(targetReached && clocks.some((c) => c.ok && c.offBy !== null && !c.passive))) {
+      exitCode = 3;
+      stopped = targetReached ? 'no clock of the app could be checked at the end' : 'the target time was not reached';
+    }
     const realSeconds = (performance.now() - realStart) / 1000;
     const message = exitCode
       ? `FAILED: ${stopped}${targetReached ? '' : ` (the clock is at ${new Date(to).toISOString()}, target not reached)`}`
@@ -657,6 +770,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
     child.on('exit', (code, signal) => {
       if (child !== app) return;
       appExit = code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1);
+      if (advancing && !stopping) died ??= { why: `the app exited with code ${appExit}`, at: vnow() };
       if (!advancing && !resetting && !stopping) shutdown(appExit);
     });
   }
@@ -697,7 +811,16 @@ export async function runController({ projectDir = process.cwd(), command, optio
     for (let i = 0; i < 20 && alive(); i += 1) await sleep(50);
   }
 
+  // A `stop` that arrives while something else is already shutting down (a
+  // refusal, a signal) still gets its answer: left waiting, its connection
+  // would keep both processes alive.
+  const unanswered = [];
+  let gone = false;
   async function shutdown(code, answer) {
+    if (answer) {
+      if (gone) return void answer();
+      unanswered.push(answer);
+    }
     if (stopping) return;
     stopping = true;
     await killApp();
@@ -710,9 +833,10 @@ export async function runController({ projectDir = process.cwd(), command, optio
       say(`could not stop Postgres: ${error.message}`);
     }
     rmSync(path.join(stateDir, 'state.json'), { force: true });
-    answer?.();
+    gone = true;
+    for (const reply of unanswered.splice(0)) reply();
     server.close();
-    closeSync(clockFd);
+    if (clockDir !== stateDir) rmSync(clockDir, { recursive: true, force: true });
     rmSync(socketDir, { recursive: true, force: true });
     setTimeout(() => finished(code), 100);
   }
@@ -727,6 +851,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       writeOffset(0);
       pushedOffset = 0;
       await postgres?.reset();
+      confirmed = false; // the next advance asks again
       record({ kind: 'clock', detail: 'reset: clock back to real time, app restarted' });
       startApp();
     } finally {
@@ -746,6 +871,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
       offsetMs: readOffset(),
       advancing,
       confirmed,
+      refused: refused || undefined,
       appStarted,
       appPid: app?.pid ?? null,
       libfaketime: Boolean(faketimeLib),

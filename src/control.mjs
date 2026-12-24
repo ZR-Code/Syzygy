@@ -74,7 +74,6 @@ export function runArgs(options = {}) {
   flag('--pg-image', options.pgImage);
   flag('--pg-port', options.pgPort);
   flag('--pg-user', options.pgUser);
-  flag('--pg-password', options.pgPassword);
   flag('--pg-database', options.pgDatabase);
   flag('--pg-env', options.pgEnv);
   for (const a of options.allow ?? []) args.push('--allow', a);
@@ -97,6 +96,8 @@ export async function startDetached({ projectDir = process.cwd(), command, optio
   const child = spawn(process.execPath, [BIN, 'run', ...runArgs(options), '--', ...command], {
     cwd: projectDir,
     detached: true,
+    // In the environment, not the arguments: the process list shows those.
+    env: options.pgPassword ? { ...process.env, SYZYGY_PG_PASSWORD: String(options.pgPassword) } : process.env,
     stdio: ['ignore', fd, fd],
   });
   closeSync(fd);
@@ -106,19 +107,29 @@ export async function startDetached({ projectDir = process.cwd(), command, optio
 
   const started = Date.now();
   let firstClient = 0;
+  let processes = 0;
+  let changed = 0;
   // Pulling a Postgres image can take minutes the first time.
   const limit = options.postgres ? 600_000 : 60_000;
   while (Date.now() - started < limit) {
     if (exit !== null) {
       const tail = readFileSync(logFile, 'utf8').trim().split('\n').slice(-20).join('\n');
-      throw new Error(`syzygy run stopped with code ${exit}:\n${tail}`);
+      throw Object.assign(new Error(`syzygy run stopped with code ${exit}:\n${tail}`), { exitCode: exit });
     }
     if (findRun(projectDir)) {
       try {
         const status = await request(projectDir, { cmd: 'status' });
         if (status.clients.length) firstClient ||= Date.now();
+        if (status.clients.length !== processes) {
+          processes = status.clients.length;
+          changed = Date.now();
+        }
         const listening = status.clients.some((c) => c.listening.length);
-        if (status.appStarted && (listening || (firstClient && Date.now() - firstClient > 2000))) return status;
+        // A refused run is on its way out: wait for that, and report it.
+        // Not while processes are still appearing: a child started with
+        // NODE_ENV=production may say so just after its parent listens.
+        const ready = listening || (firstClient && Date.now() - firstClient > 2000);
+        if (!status.refused && status.appStarted && ready && Date.now() - changed > 750) return status;
       } catch { /* not ready yet */ }
     }
     await new Promise((r) => setTimeout(r, 100));

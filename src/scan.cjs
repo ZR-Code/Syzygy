@@ -60,9 +60,55 @@ function isLocalHost(host) {
   return host === '0:0:0:0:0:0:0:1' || host === '0:0:0:0:0:0:0:0';
 }
 
+// An --allow value: host, host:port, a bare IPv6 address or [IPv6]:port. Throws on anything else.
+function parseAllow(text) {
+  const s = String(text).trim();
+  const bracket = s.match(/^\[([^\]]*)\](?::(.*))?$/);
+  let host = s;
+  let port;
+  let ok = true;
+  if (bracket) {
+    [, host, port] = bracket;
+    ok = net.isIP(host.split('%')[0]) === 6;
+  } else if (net.isIP(s.split('%')[0]) !== 6) {
+    const parts = s.split(':');
+    [host, port] = parts;
+    ok = parts.length <= 2 && /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i.test(host);
+  }
+  if (port !== undefined) ok = ok && /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+  if (!ok) {
+    const shown = JSON.stringify(s.replace(/[^/]*@/, '***@'));
+    throw new Error(`--allow ${shown} is not "host" or "host:port" (for example api.example.com, 10.0.0.5:5432, [2001:db8::1]:443)`);
+  }
+  return { host: canonicalHost(host), port: port === undefined ? undefined : Number(port) };
+}
+
 const SCHEMES = 'prisma\\+postgres|prisma|postgresql|postgres|postgis|cockroachdb|mysqlx|mysql2|mysql|mariadb|mongodb\\+srv|mongodb|rediss|redis|valkey|libsql|sqlserver|mssql';
 const URL_RE = new RegExp(`(?<![a-z0-9.-])(${SCHEMES})(\\+[a-z0-9_]+)?://(\\S*)`, 'i');
-const HOST_VAR = /^PGHOST(ADDR)?$|(^|_)(DB|DATABASE|POSTGRES|POSTGRESQL|PG|MYSQL|MARIADB|MONGO|MONGODB|REDIS|SQL|SQLSERVER|MSSQL|TYPEORM)_?(HOST|HOSTNAME|HOSTADDR|SERVER)S?$/i;
+const DB_WORD = '(DB|DATABASE|POSTGRES|POSTGRESQL|PG|MYSQL|MARIADB|MONGO|MONGODB|REDIS|VALKEY|PRISMA|SQL|SQLSERVER|MSSQL|TYPEORM|COCKROACH|CLICKHOUSE)';
+// DB_HOST, DB_READ_HOST_2, DATABASE_ADDRESS, POSTGRES_ENDPOINT, PGHOSTADDR: the value names a server.
+const HOST_VAR = new RegExp(`(^|_)${DB_WORD}(_[A-Z0-9]+)*?_?(HOST|HOSTNAME|HOSTADDR|SERVER|ADDR|ADDRESS|ENDPOINT|IP|NODE)(E?S)?(_?\\d+)?$`);
+// DATABASE_URL, REDIS_URI, DB_DSN, PRISMA_DB, REDIS: may name a server, or hold something else.
+const MAYBE_VAR = new RegExp(`(^|_)${DB_WORD}((_[A-Z0-9]+)*?_?(URL|URI|DSN)S?)?(_?\\d+)?$`);
+// POSTGRES_DB, MYSQL_DATABASE, PGDATABASE, DB_DATABASE: the name of a database, not of a machine.
+const DATABASE_NAME = /(^|_)(PG|POSTGRES|POSTGRESQL|MYSQL|MARIADB|MONGO|MONGODB|MONGO_INITDB|MSSQL|SQL|DB|SQLSERVER|COCKROACH|CLICKHOUSE)_?(DB|DATABASE)$/;
+
+// The host of a value that is nothing but host[:port], or null. A loosely named variable
+// needs a dot, a port or an address: DB=postgres and DB=sqlite name a kind, not a machine.
+function bareHost(item, loose) {
+  const s = item.trim();
+  if (net.isIP(s)) return s;
+  const bracket = s.match(/^\[([0-9a-f:.]+(%\w+)?)\](:\d+)?$/i);
+  if (bracket) return bracket[1];
+  const m = s.match(/^([a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?\.?)(:\d{1,5})?$/i);
+  if (!m) return null;
+  const [, host, , port] = m;
+  // numbers, versions, booleans and file names
+  if (!port && (/^\d+(\.\d+)?$/.test(host) || /^(true|false|yes|no|on|off|null|none|nil|undefined)$/i.test(host))) return null;
+  if (/\.(db3?|sqlite3?|s3db|mdb|json|sql|sock|pem|crt|key|env|log|ya?ml|conf|cnf|ini|txt|js|ts)$/i.test(host)) return null;
+  if (loose && !port && !host.includes('.')) return null;
+  return host;
+}
 
 function localAddress(host) {
   if (host === '' || host.startsWith('/') || host === '.' || host === '(local)' || host.startsWith('(localdb)')) return true;
@@ -144,13 +190,21 @@ function scanEnv(env) {
       for (const host of urlHosts(m[1], m[3].replace(/["'`,]+$/, ''))) add(variable, host);
     }
     if (sawUrl) continue;
-    if (HOST_VAR.test(variable)) {
-      for (const item of value.split(',')) add(variable, stripPort(item));
-    } else {
-      for (const host of pairHosts(variable, value)) add(variable, host);
+    const name = variable.replace(/([a-z])([A-Z])/g, '$1_$2').replace(/[.-]/g, '_').toUpperCase();
+    const named = HOST_VAR.test(name);
+    const pairs = pairHosts(variable, value);
+    for (const host of pairs) add(variable, host);
+    if (pairs.length || DATABASE_NAME.test(name) || !(named || MAYBE_VAR.test(name))) continue;
+    for (let item of value.split(',')) {
+      // tcp://db:5432 or https://x.example.com under a host variable: the host inside.
+      if (named) item = item.replace(/^\s*[a-z][a-z0-9+.-]*:\/\/([^@/]*@)?([^/?#]*).*$/i, '$2');
+      // Under a host variable, anything written as host[:port] counts; "/…" is a socket.
+      const host = bareHost(item, !named);
+      if (host !== null) add(variable, host);
+      else if (named && /[\\(]/.test(item)) add(variable, stripPort(item)); // host\instance
     }
   }
   return { nodeEnv: env.NODE_ENV, remoteDbs };
 }
 
-module.exports = { scanEnv, canonicalHost, isLocalHost };
+module.exports = { scanEnv, canonicalHost, isLocalHost, parseAllow };

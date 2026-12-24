@@ -69,21 +69,20 @@ for (const layer of LAYERS) {
   });
 }
 
-test('sockets that never answer, promises that never settle, and event streams', async () => {
+test('sockets and streams left open from before, promises that never settle, a request the app gives up', async () => {
   const app = project({
     'app.js': `
 const net = require('node:net');
 const http = require('node:http');
-const sleep = require('node:timers/promises').setTimeout;
 const silent = net.createServer(() => {}).listen(0);
 const web = http.createServer((req, res) => {
-  if (req.url === '/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: hi\\n\\n'); return; }
-}).listen(0);
+  if (req.url === '/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('data: hi\\n\\n'); }
+}).listen(0, () => {
+  net.connect(silent.address().port).write('anyone there?');
+  fetch('http://127.0.0.1:' + web.address().port + '/events').then((r) => r.body.getReader().read());
+});
 setTimeout(async () => {
   new Promise(() => {});
-  net.connect(silent.address().port).write('anyone there?');
-  const r = await fetch('http://127.0.0.1:' + web.address().port + '/events');
-  r.body.getReader().read().then(() => console.log('got an event'));
   const slow = await fetch('http://127.0.0.1:' + web.address().port + '/never', { signal: AbortSignal.timeout(4000) }).catch((e) => e.name);
   console.log('gave up:', slow);
 }, 3600000);
@@ -95,9 +94,9 @@ setTimeout(() => console.log('the next job ran'), 7200000);
     const result = await app.advance('1d');
     assert.equal(result.exitCode, 0, result.message);
     const text = JSON.stringify(result.events);
-    assert.match(text, /got an event/);
+    assert.match(text, /gave up: TimeoutError/);
     assert.match(text, /the next job ran/);
-    assert.match(text, /no longer waiting/);
+    assert.match(result.warnings.join(), /no longer waiting/);
   } finally {
     await app.close();
   }
@@ -150,7 +149,7 @@ setTimeout(() => {
     else console.log('mail sent after', Math.round((Date.now() - due) / 60000), 'minutes');
   });
 }, 3600000);
-setTimeout(() => console.log('next day'), 86400000);`,
+setInterval(() => console.log('next day'), 86400000);`,
   });
   try {
     await app.start();

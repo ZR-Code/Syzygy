@@ -5,17 +5,10 @@ import net from 'node:net';
 import { lookup } from 'node:dns';
 import scan from './scan.cjs';
 
-const { canonicalHost, isLocalHost } = scan;
-
-function parseRule(text) {
-  const s = String(text).trim();
-  const bracket = s.match(/^\[(.*)\](?::(\d+))?$/);
-  let [host, port] = bracket ? [bracket[1], bracket[2]] : s.split(':').length === 2 ? s.split(':') : [s];
-  return { host: canonicalHost(host), port: port === undefined ? undefined : Number(port) };
-}
+const { canonicalHost, isLocalHost, parseAllow } = scan;
 
 export async function startProxy({ allow = [], onBlocked = () => {} } = {}) {
-  const rules = allow.map(parseRule);
+  const rules = allow.map(parseAllow);
   const counts = new Map();
   const sockets = new Set();
   let ownPort = 0;

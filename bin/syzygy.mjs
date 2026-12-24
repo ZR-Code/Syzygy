@@ -12,6 +12,7 @@ const HELP = `Syzygy: fast-forward your app.
       --detach                            run in the background (log: .syzygy/app.log)
       --postgres [--pg-image postgres:16] [--pg-port N] [--pg-env NAME]
       [--pg-user U] [--pg-password P] [--pg-database D]
+      (SYZYGY_PG_PASSWORD=P sets the password without it showing in the process list)
       --allow host[:port]                 permit one outside address (repeatable)
       --max-callbacks N  --max-minutes N  limits for one advance
   syzygy advance <time> [--yes] [--json]  move ahead: 14d, 36h, 90m, 1d12h, "1 week"
@@ -103,6 +104,8 @@ async function main([name, ...args]) {
   switch (name) {
     case 'run': {
       const { options, command, detach } = parseRun(args);
+      // Take a password given as a flag out of the process list.
+      if (options.pgPassword) process.title = 'syzygy run';
       if (detach) {
         const status = await startDetached({ projectDir: process.cwd(), command, options });
         console.log(`Started in the background. Output goes to .syzygy/app.log\n${formatStatus(status)}`);
@@ -159,6 +162,6 @@ main(process.argv.slice(2)).then(
   },
   (error) => {
     console.error(`syzygy: ${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode || 1; // a refused start keeps its 2
   },
 );

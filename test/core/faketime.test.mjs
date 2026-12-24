@@ -82,6 +82,15 @@ if (!isMainThread) {
 for (const layer of LAYERS) {
   test(`no thread ever reads an earlier time (${layer})`, async (t) => {
     const app = project({ 'app.js': HAMMER }, { layer });
+    // The machine's clock can itself be set back (a VM syncing its time). Measure
+    // that here, against the monotonic clock, so that it is not held against us.
+    let peak = -Infinity;
+    let stepped = 0;
+    const watch = setInterval(() => {
+      const ahead = Date.now() - performance.now();
+      stepped = Math.max(stepped, peak - ahead);
+      peak = Math.max(peak, ahead);
+    }, 2);
     try {
       await app.start();
       const result = await app.advance('2d');
@@ -89,14 +98,39 @@ for (const layer of LAYERS) {
       for (let i = 0; i < 100 && !app.read('result.json'); i += 1) await new Promise((r) => setTimeout(r, 100));
       const all = JSON.parse(app.read('result.json'));
       const samples = all.reduce((a, r) => a + r.samples, 0);
-      t.diagnostic(`${samples} samples`);
+      t.diagnostic(`${samples} samples; the real clock went back by at most ${Math.round(stepped)} ms`);
       assert.ok(samples > 10_000, `${samples}`);
-      assert.deepEqual(all.filter((r) => r.behind), [], 'some samples were behind');
+      assert.deepEqual(all.filter((r) => r.behind && r.worst > stepped + 20), [], 'some samples were behind');
     } finally {
+      clearInterval(watch);
       await app.close();
     }
   });
 }
+
+// Rewriting the file in place lets a reader see old and new digits mixed, which
+// can be a time far in the future. A file that is replaced cannot.
+test('the clock file is replaced, never rewritten', async () => {
+  const app = project({
+    'app.js': `const fs = require('node:fs');
+const file = process.env.SYZYGY_CLOCK;
+const old = fs.openSync(file, 'r');
+const read = () => { const b = Buffer.alloc(32); return b.toString('latin1', 0, fs.readSync(old, b, 0, 31, 0)); };
+const before = read();
+setTimeout(() => fs.writeFileSync('seen.json', JSON.stringify({ before, held: read(), now: fs.readFileSync(file, 'latin1') })), 86400000);
+require('node:http').createServer().listen(0);`,
+  });
+  try {
+    await app.start();
+    const result = await app.advance('2d');
+    assert.equal(result.exitCode, 0, result.message);
+    const seen = JSON.parse(app.read('seen.json'));
+    assert.equal(seen.held, seen.before, 'the file a reader had open was written over');
+    assert.ok(parseFloat(seen.now) > 80_000, seen.now);
+  } finally {
+    await app.close();
+  }
+});
 
 test('children and grandchildren never hang on shared memory and share the clock', async () => {
   const app = project({

@@ -20,6 +20,7 @@
     const path = require('node:path');
     const { isMainThread, threadId } = require('node:worker_threads');
     const immediate = setImmediate;
+    const every = setInterval; // Node's own, whatever happens to the global later
     const root = process.env.SYZYGY_ROOT || process.cwd();
     // libfaketime puts the names of its own shared memory here. A child that
     // inherits them depends on this process still being alive and readable.
@@ -30,10 +31,28 @@
     const socket = net.connect(socketPath);
     socket.unref();
     socket.on('error', () => {});
+    let connected = false;
+    socket.once('connect', () => { connected = true; });
+    const { writeSync } = fs;
+    const pause = new Int32Array(new SharedArrayBuffer(4));
 
+    // Written at once where possible: what a process says on its way out would
+    // otherwise sit in Node's queue and be lost with it.
     const send = (message) => {
       try {
-        if (!socket.destroyed) socket.write(`${JSON.stringify(message)}\n`);
+        if (socket.destroyed) return;
+        const fd = socket._handle?.fd;
+        if (!connected || socket.writableLength || !(fd >= 0)) return void socket.write(`${JSON.stringify(message)}\n`);
+        const data = Buffer.from(`${JSON.stringify(message)}\n`);
+        for (let at = 0, tries = 0; at < data.length && tries < 5000; ) {
+          try {
+            at += writeSync(fd, data, at);
+          } catch (error) {
+            if (error.code !== 'EAGAIN') return;
+            tries += 1;
+            Atomics.wait(pause, 0, 0, 1);
+          }
+        }
       } catch { /* the controller is gone */ }
     };
 
@@ -77,6 +96,16 @@
     }
 
     send(hello);
+
+    // The controller refuses production. An app or a script may only say so
+    // after it has started, so keep looking.
+    let toldProduction = false;
+    const production = () => {
+      if (toldProduction || String(process.env.NODE_ENV).trim().toLowerCase() !== 'production') return;
+      toldProduction = true;
+      send({ t: 'production' });
+    };
+    every(production, 250).unref();
     if (hello.failed) return;
 
     // Managed Postgres only learns the time when it is told. A query must not
@@ -86,6 +115,7 @@
     let pushed = () => {};
     const learn = (value) => {
       if (value !== undefined) postgres = value;
+      if (value) activity.setDatabasePort(value.port);
     };
     activity.setGate((port) => {
       if (!postgres || port !== postgres.port || !clock.isAdvancing()) return null;
@@ -103,6 +133,7 @@
 
     const reply = (id, data) => send({ t: 'res', id, ...data });
     const status = (id) => immediate(() => {
+      production(); // before the answer that may say the app is up
       reply(id, { ...activity.snapshot(), nextDue: clock.nextDue(), job: clock.job() });
     });
     // An app's own handler hides rejected jobs from the monitor below. Listen
@@ -176,9 +207,14 @@
         if (process.listenerCount('uncaughtException') === 0) clock.flush();
       } catch { /* never break the app */ }
     });
-    process.on('exit', () => {
+    // Tells an ending by itself from process.exit() and from being killed.
+    let drained = false;
+    process.on('beforeExit', () => { drained = true; });
+    process.on('exit', (code) => {
       try {
+        const fired = clock.windowFired();
         clock.flush();
+        send({ t: 'bye', code, drained, fired, vt: clock.vnow() });
       } catch { /* never break the app */ }
     });
   }

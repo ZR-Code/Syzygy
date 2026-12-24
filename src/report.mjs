@@ -1,6 +1,8 @@
 // Turns results into the plain text people read.
 import { formatDuration } from './duration.mjs';
 
+export const DATA_WARNING = 'Jobs may change or delete data in your local database and files. Reset does not undo that.';
+
 const pad = (n) => String(n).padStart(2, '0');
 
 export function stamp(ms) {
@@ -76,7 +78,8 @@ function clockLine(clocks) {
 
 export function formatAdvance(result) {
   if (result.from === undefined) return result.message;
-  const out = [`Times in ${zone(result.from)}`];
+  const first = result.warnings?.includes(DATA_WARNING) ? [`Warning: ${DATA_WARNING}`] : [];
+  const out = [...first, `Times in ${zone(result.from)}`];
   out.push(`Now: ${stamp(result.from).slice(0, 16)} -> ${stamp(result.to).slice(0, 16)} (+${formatDuration(Math.round((result.to - result.from) / 1000) * 1000)})`);
   // Runs that worked without printing are listed only when there are few.
   const printed = new Map();
@@ -91,7 +94,7 @@ export function formatAdvance(result) {
   const quiet = result.counts.map((c) => ({ name: c.name, count: c.runs - c.didSomething })).filter((c) => c.count > 0).sort((a, b) => b.count - a.count);
   for (const c of quiet.slice(0, 5)) out.push(`Quiet polling: ${c.name} ran ${n(c.count)} time${c.count === 1 ? '' : 's'} without doing anything`);
   if (quiet.length > 5) out.push(`Quiet polling: ${quiet.length - 5} other timers ran ${n(quiet.slice(5).reduce((a, c) => a + c.count, 0))} times`);
-  for (const w of result.warnings ?? []) out.push(`Warning: ${w}`);
+  for (const w of result.warnings ?? []) if (w !== DATA_WARNING) out.push(`Warning: ${w}`);
   if (result.clocks.length) out.push(clockLine(result.clocks));
   out.push(result.message);
   return out.join('\n');

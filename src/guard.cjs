@@ -4,6 +4,7 @@
 
 const net = require('node:net');
 const dns = require('node:dns');
+const fs = require('node:fs');
 const dgram = require('node:dgram');
 const os = require('node:os');
 const path = require('node:path');
@@ -11,22 +12,12 @@ const childProcess = require('node:child_process');
 const workerThreads = require('node:worker_threads');
 const { fileURLToPath } = require('node:url');
 const { syncBuiltinESMExports } = require('node:module');
-const { canonicalHost, isLocalHost } = require('./scan.cjs');
+const { canonicalHost, isLocalHost, parseAllow } = require('./scan.cjs');
 
 const UNREACH = -os.constants.errno.ENETUNREACH;
+const PYTHON = path.join(__dirname, 'python'); // see python/sitecustomize.py
 const MAX_KEYS = 500;
 let installed = false;
-
-function parseRule(text) {
-  const s = String(text).trim();
-  if (!s) return null;
-  let host = s;
-  let port;
-  const bracket = s.match(/^\[(.*)\](?::(\d+))?$/);
-  if (bracket) [, host, port] = bracket;
-  else if (s.split(':').length === 2) [host, port] = s.split(':');
-  return { host: canonicalHost(host), port: port === undefined ? undefined : Number(port) };
-}
 
 // Keep name, length, promisify hints and other own properties of the function we replace.
 function replace(target, key, make) {
@@ -88,23 +79,47 @@ function mergeEnv(env, keep) {
     else if (k === 'LD_PRELOAD' || k === 'DYLD_INSERT_LIBRARIES') out[k] = mergeList(out[k], v);
     else out[k] = String(v);
   }
+  // Wherever libfaketime goes, the file that keeps Python working under it goes too.
+  if (keep?.FAKETIME_TIMESTAMP_FILE && !String(out.PYTHONPATH || '').split(':').includes(PYTHON)) {
+    out.PYTHONPATH = [PYTHON, out.PYTHONPATH].filter(Boolean).join(':');
+  }
   return out;
 }
 
-function mergePairs(pairs, keep) {
+// Python told to ignore its environment or site files never runs our sitecustomize.py, so it
+// is started without libfaketime at once: it works, on real time, and the clock check says so.
+function isolatedPython(file, args) {
+  if (!/^(python|pypy)[\d.]*$/.test(path.basename(String(file)))) return false;
+  for (const arg of (args || []).slice(1)) {
+    if (!/^-./.test(arg) || arg.startsWith('-c') || arg.startsWith('-m')) return false;
+    if (/^-[A-Za-z]*[IES]/.test(arg)) return true;
+  }
+  return false;
+}
+
+function mergePairs(options, keep) {
   const env = {};
-  for (const pair of pairs || []) {
+  for (const pair of options.envPairs || []) {
     const at = pair.indexOf('=', 1);
     if (at > 0) env[pair.slice(0, at)] = pair.slice(at + 1);
   }
-  return Object.entries(mergeEnv(env, keep)).map(([k, v]) => `${k}=${v}`);
+  const out = mergeEnv(env, keep);
+  if (keep?.FAKETIME_TIMESTAMP_FILE && isolatedPython(options.file, options.args)) {
+    for (const k of ['LD_PRELOAD', 'DYLD_INSERT_LIBRARIES']) {
+      if (out[k] !== undefined) out[k] = out[k].split(/[:\s]+/).filter((p) => !path.basename(p).includes('faketime')).join(':');
+    }
+  }
+  return Object.entries(out).map(([k, v]) => `${k}=${v}`);
 }
 
 function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
   if (installed) return;
   installed = true;
 
-  const rules = (allow || []).map(parseRule).filter(Boolean);
+  // Values are checked before the run starts; a bad one here just allows nothing.
+  const rules = (allow || []).flatMap((value) => {
+    try { return [parseAllow(value)]; } catch { return []; }
+  });
   const approved = new Map(); // address of an allowed name -> ports, or null for any
   const counts = new Map();
 
@@ -197,12 +212,15 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
       setImmediate(() => {
         if (this.destroyed) return;
         this.connecting = false;
-        // There is no handle yet, so Node would emit 'close' without its hadError flag.
+        // There is no handle yet, so Node would emit 'close' at once and without its hadError
+        // flag. A real socket closes a turn later, after HTTP has passed the error on; clients
+        // that give up on 'close' (got) would otherwise never see why.
         const emit = this.emit;
         this.emit = function (event, ...rest) {
           if (event !== 'close') return emit.call(this, event, ...rest);
           this.emit = emit;
-          return emit.call(this, event, true);
+          setImmediate(() => emit.call(this, event, true));
+          return true;
         };
         this.destroy(err);
       });
@@ -276,6 +294,21 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
 
   // ---- DNS: outside names are never sent to a resolver.
   const later = (err) => new Promise((_, reject) => setImmediate(reject, err));
+  // A *.localhost name the hosts file doesn't list would be sent to the DNS server.
+  function unlisted(name) {
+    if (!name.endsWith('.localhost')) return false;
+    try {
+      return !fs.readFileSync('/etc/hosts', 'utf8').split('\n')
+        .some((line) => line.split('#')[0].trim().toLowerCase().split(/\s+/).slice(1).includes(name));
+    } catch { return true; }
+  }
+  function loopbackAnswer(options) {
+    const family = typeof options === 'number' ? options : options?.family;
+    const six = family === 6 || family === 'IPv6';
+    const answer = { address: six ? '::1' : '127.0.0.1', family: six ? 6 : 4 };
+    return options?.all ? [answer] : answer;
+  }
+
   replace(dns, 'lookup', (original) => function lookup(hostname, options, callback) {
     const cb = typeof options === 'function' ? options : callback;
     if (!hostname || typeof hostname !== 'string' || typeof cb !== 'function' || net.isIP(hostname)) {
@@ -284,6 +317,12 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
     const name = canonicalHost(hostname);
     if (!permitted(name)) {
       setImmediate(cb, blocked(name, undefined, 'DNS lookup'));
+      return {};
+    }
+    if (unlisted(name)) {
+      const answer = loopbackAnswer(typeof options === 'function' ? undefined : options);
+      if (Array.isArray(answer)) setImmediate(cb, null, answer);
+      else setImmediate(cb, null, answer.address, answer.family);
       return {};
     }
     const done = function (err, address) {
@@ -299,12 +338,40 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
     if (!hostname || typeof hostname !== 'string' || net.isIP(hostname)) return original.apply(this, arguments);
     const name = canonicalHost(hostname);
     if (!permitted(name)) return later(blocked(name, undefined, 'DNS lookup'));
+    if (unlisted(name)) return new Promise((done) => setImmediate(done, loopbackAnswer(options)));
     return original.apply(this, arguments).then((result) => {
       const bad = badAnswer(name, result);
       if (bad) throw blocked(bad, undefined, 'DNS lookup');
       return result;
     });
   });
+
+  // c-ares sends its own packets, past every check above. So a resolver query is only made
+  // when the resolver's servers are the system's own, this machine, or allowed.
+  const SystemResolver = dns.Resolver; // before any wrapping: instances still read the system setup
+  const serverAddress = (text) => {
+    const m = String(text).match(/^\[(.*)\](?::(\d+))?$/) || String(text).match(/^([^:]*):(\d+)$/);
+    return { host: canonicalHost(m ? m[1] : text), port: Number(m?.[2] || 53) };
+  };
+  function outsideServer(resolver) {
+    let servers;
+    let system;
+    try {
+      servers = (typeof resolver?.getServers === 'function' ? resolver : dns).getServers();
+      system = new SystemResolver().getServers();
+    } catch { return null; }
+    return servers.filter((s) => !system.includes(s)).map(serverAddress)
+      .find((s) => !isLocalHost(s.host) && !allowed(s.host, s.port)) || null;
+  }
+
+  // What a local name (or a loopback address, reversed) answers, with no query at all.
+  function localAnswer(key, name, args) {
+    if (key === 'reverse') return ['localhost'];
+    const type = key === 'resolve4' ? 'A' : key === 'resolve6' ? 'AAAA' : key === 'resolve' ? (typeof args[1] === 'string' ? args[1] : 'A') : '';
+    const address = type === 'A' ? '127.0.0.1' : type === 'AAAA' ? '::1' : null;
+    if (!address) return null;
+    return [args[1]?.ttl ? { address, ttl: 0 } : address];
+  }
 
   function guardQuery(target, key, promised) {
     replace(target, key, (original) => function (...args) {
@@ -313,11 +380,26 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
       if (typeof query !== 'string' || (!promised && typeof cb !== 'function')) return original.apply(this, args);
       const name = canonicalHost(query);
       // reverse() and lookupService() take an address; the rest take a name.
-      if (!permitted(name)) {
-        const err = blocked(name, undefined, 'DNS lookup');
+      const fail = (err) => {
         if (promised) return later(err);
         setImmediate(cb, err);
         return {};
+      };
+      if (!permitted(name)) return fail(blocked(name, undefined, 'DNS lookup'));
+      // lookupService goes through the system, not through a resolver's servers.
+      if (key !== 'lookupService') {
+        if (isLocalHost(name)) {
+          const answer = localAnswer(key, name, args);
+          if (!answer) {
+            const none = Object.assign(new Error(`queryAny ENODATA ${name}`), { code: 'ENODATA', hostname: name });
+            return fail(none);
+          }
+          if (promised) return new Promise((done) => setImmediate(done, answer));
+          setImmediate(cb, null, answer);
+          return {};
+        }
+        const server = outsideServer(this);
+        if (server) return fail(blocked(server.host, server.port, 'DNS server'));
       }
       if (!allowed(name) || !/^resolve([46])?$/.test(key)) return original.apply(this, args);
       const note = (answers) => badAnswer(name, [].concat(answers).map((a) => (typeof a === 'string' ? a : a?.address)));
@@ -338,14 +420,14 @@ function install({ emit = () => {}, allow = [], childEnv = () => ({}) } = {}) {
 
   // ---- Children and workers keep our preload, proxy and clock settings.
   replace(childProcess.ChildProcess.prototype, 'spawn', (original) => function spawn(options) {
-    if (options && typeof options === 'object') options.envPairs = mergePairs(options.envPairs, childEnv());
+    if (options && typeof options === 'object') options.envPairs = mergePairs(options, childEnv());
     return original.apply(this, arguments);
   });
   // spawnSync, execSync and execFileSync all end here.
   const sync = binding('spawn_sync');
   if (sync) {
     replace(sync, 'spawn', (original) => function spawn(options) {
-      options.envPairs = mergePairs(options.envPairs, childEnv());
+      options.envPairs = mergePairs(options, childEnv());
       return original.apply(this, arguments);
     });
   }

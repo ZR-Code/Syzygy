@@ -17,6 +17,9 @@ const kOneWay = Symbol('syzygy.oneWay');
 const kPort = Symbol('syzygy.port');
 const kIgnore = Symbol('syzygy.ignore');
 const kLocalPipe = Symbol('syzygy.localPipe');
+const kBefore = Symbol('syzygy.before'); // open before this advance began
+const kStale = Symbol('syzygy.stale'); // and unanswered at that moment
+const kAnswered = Symbol('syzygy.answered'); // it has replied to something we sent
 
 const realNow = performance.now.bind(performance);
 const ONE_WAY_AFTER = 2000;
@@ -33,7 +36,9 @@ const children = new Set();
 const threadPool = new Set();
 const addonWork = new Map(); // async work a native addon started -> when
 const dbPorts = new Set();
-const requests = new Map(); // fetch requests whose response has not ended
+const requests = new Map(); // HTTP requests whose response has not ended
+let databasePort = 0; // of managed Postgres
+let inHttp2 = false;
 const notes = [];
 
 let lastActivity = realNow();
@@ -84,11 +89,23 @@ function toPeer(port, host) {
   return peers.has(port) && (!host || LOOPBACK.test(host));
 }
 
+// Follow an HTTP request until its response is complete.
+function follow(request, entry) {
+  // The app may run for days between advances: do not keep what has finished.
+  if (requests.size > 200) for (const [other, open] of requests) if (open.over?.()) requests.delete(other);
+  requests.set(request, entry);
+  request.once('close', () => {
+    if (requests.delete(request)) touch();
+  });
+}
+
 function install() {
   const proto = net.Socket.prototype;
   const connect = proto.connect;
   proto.connect = function syzygyConnect(...args) {
     try {
+      // HTTP/2 reads inside Node, unseen here: its streams are followed instead.
+      if (inHttp2) this[kIgnore] = true;
       if (!this[kIgnore]) {
         let a = args[0];
         if (Array.isArray(a)) a = a[0];
@@ -96,13 +113,18 @@ function install() {
         const database = pipe ? DB_PIPE.exec(String(pipe)) : null;
         const port = pipe ? Number(database?.[1]) || 0 : Number(typeof a === 'object' && a ? a.port : a) || 0;
         const host = typeof a === 'object' && a ? a.host : args[1];
-        this[kLocalPipe] = Boolean(pipe) && !database;
+        // A pipe opened during an advance is a request like any other, except
+        // tsx's channel to its parent, which is never answered.
+        this[kLocalPipe] = Boolean(pipe) && !database && (!advancing || /[\\/]tsx-[^\\/]*[\\/]/.test(pipe));
         this[kClient] = true;
         this[kPort] = port;
         // Waiting from the start: with SMTP or MySQL the server speaks first.
         this[kLast] = 'connect';
         this[kAt] = realNow();
         this[kOneWay] = false;
+        this[kBefore] = !advancing;
+        this[kStale] = false;
+        this[kAnswered] = false;
         if (!this[kLocalPipe]) sockets.add(this);
         if (DB_PORTS.has(port)) dbPorts.add(port);
         // The first request follows the connect a moment later.
@@ -124,6 +146,8 @@ function install() {
       sockets.add(socket);
       // It answered after all, or speaks for the first time: not one-way.
       if (!socket[kClient] || socket[kLast] === 'connect') socket[kOneWay] = false;
+      // A new question on a connection that answers questions is waited for.
+      else if (advancing && (socket[kAnswered] || isHttp(socket))) socket[kOneWay] = socket[kStale] = false;
       socket[kLast] = 'w';
       socket[kAt] = realNow();
       if (socket[kClient]) started(toPeer(socket.remotePort ?? socket[kPort], socket.remoteAddress));
@@ -146,7 +170,10 @@ function install() {
     try {
       if (tracked(this)) {
         sockets.add(this);
-        if (this[kClient]) this[kOneWay] = false;
+        if (this[kClient]) {
+          this[kOneWay] = this[kStale] = false;
+          if (this[kLast] === 'w') this[kAnswered] = true;
+        }
         this[kLast] = chunk === null ? 'end' : 'r';
         this[kAt] = realNow();
         touch();
@@ -172,6 +199,69 @@ function install() {
     };
   }
 
+  // A TLS socket laid over one of ours (STARTTLS, a database over TLS) is ours too.
+  const tls = require('node:tls');
+  const tlsConnect = tls.connect;
+  tls.connect = function syzygyTlsConnect(...args) {
+    const socket = tlsConnect.apply(this, args);
+    try {
+      const under = args.find((a) => a && typeof a === 'object' && a.socket)?.socket;
+      if (under?.[kClient] && !under[kIgnore]) {
+        for (const key of [kClient, kPort, kBefore, kAnswered]) socket[key] = under[key];
+        socket[kLocalPipe] = under[kLocalPipe];
+        socket[kStale] = socket[kOneWay] = false;
+        socket[kLast] = 'r';
+        socket[kAt] = realNow();
+      }
+    } catch { /* never break the app */ }
+    return socket;
+  };
+
+  // HTTP/2 requests are followed from their stream.
+  const http2 = require('node:http2');
+  const http2Connect = http2.connect;
+  const connect2 = function syzygyHttp2Connect(...args) {
+    let session;
+    inHttp2 = true;
+    try {
+      session = http2Connect.apply(this, args);
+    } finally {
+      inHttp2 = false;
+    }
+    try {
+      session.socket[kIgnore] = true; // one the app handed in itself
+      const url = new URL(String(args[0]?.href ?? args[0]));
+      const remote = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+      const loopback = LOOPBACK.test(url.hostname.replace(/^\[|\]$/g, ''));
+      const request = session.request;
+      session.request = function syzygyRequest(...a) {
+        const stream = request.apply(this, a);
+        follow(stream, { remote, loopback, at: realNow(), before: !advancing, over: () => stream.destroyed || stream.closed || stream.state?.remoteClose === 1 });
+        if (advancing) started(toPeer(remote, loopback ? undefined : url.hostname));
+        return stream;
+      };
+    } catch { /* never break the app */ }
+    return session;
+  };
+  for (const key of Object.getOwnPropertySymbols(http2Connect)) Object.defineProperty(connect2, key, Object.getOwnPropertyDescriptor(http2Connect, key));
+  http2.connect = connect2;
+
+  // node:http and node:https: the first bytes back are not the whole answer.
+  diagnostics.subscribe('http.client.request.start', ({ request }) => {
+    try {
+      const host = String(request.getHeader('host') ?? '');
+      const port = Number(/:(\d+)$/.exec(host)?.[1]) || (request.protocol === 'https:' ? 443 : 80);
+      follow(request, {
+        remote: port,
+        loopback: LOOPBACK.test(host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '')),
+        at: realNow(),
+        before: !advancing,
+        over: () => request.res?.complete || request.destroyed || request.closed,
+      });
+      if (advancing) started(toPeer(port));
+    } catch { /* never break the app */ }
+  });
+
   // A streamed response has not ended just because its first bytes arrived.
   diagnostics.subscribe('undici:request:create', ({ request }) => {
     try {
@@ -180,6 +270,7 @@ function install() {
         remote: Number(url.port) || (url.protocol === 'https:' ? 443 : 80),
         loopback: LOOPBACK.test(url.hostname.replace(/^\[|\]$/g, '')),
         at: realNow(),
+        before: !advancing,
       });
     } catch { /* never break the app */ }
   });
@@ -356,6 +447,14 @@ function begin() {
   advancing = true;
   children.clear();
   notes.length = 0;
+  // What was already open and unanswered now may never be answered.
+  for (const s of sockets) {
+    if (!s[kClient]) continue;
+    s[kBefore] = true;
+    s[kOneWay] = false;
+    s[kStale] = !s.destroyed && (s[kLast] === 'w' || s[kLast] === 'connect') && !s.readableEnded;
+  }
+  for (const open of requests.values()) open.before = true;
   threadPool.clear();
   addonWork.clear();
   hook.enable();
@@ -376,28 +475,48 @@ function openRequests() {
   const list = [];
   const now = realNow();
   for (const [request, open] of requests) {
-    if (advancing && now - open.at > ONE_WAY_AFTER) {
-      requests.delete(request); // an event stream, or a body nobody reads
-      notes.push(`a response from port ${open.remote} did not end for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
+    if (open.over?.()) {
+      requests.delete(request);
+      touch();
+    } else if (advancing && open.before && now - open.at > ONE_WAY_AFTER) {
+      // An event stream or a long poll from before the advance. One that starts
+      // during it is waited for like any other request.
+      requests.delete(request);
+      notes.push(`a request to port ${open.remote} that was open before the advance got no more answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
     } else list.push(open);
   }
   return list;
+}
+
+const isHttp = (s) => Boolean(s._httpMessage);
+const isDatabase = (s) => DB_PORTS.has(s[kPort]) || (databasePort && s[kPort] === databasePort);
+
+// Only for what began before the advance, and for callers from outside: a
+// request the app makes now is waited for until it is answered or the advance
+// gives up and says so.
+function mayGiveUp(s) {
+  if (!s[kClient]) return true;
+  if (!s[kBefore]) return false;
+  return s[kStale] || (!s[kAnswered] && !isHttp(s) && !isDatabase(s));
 }
 
 function waitingSockets() {
   const list = [];
   const now = realNow();
   for (const s of sockets) {
-    if (s.destroyed) {
+    if (s.destroyed || s[kIgnore]) {
       sockets.delete(s);
       continue;
     }
     if (s.connecting || s[kOneWay]) continue;
     const waiting = s[kClient] ? (s[kLast] === 'w' || s[kLast] === 'connect') && !s.readableEnded : s[kLast] === 'r' && !s.writableEnded;
     if (!waiting) continue;
-    if (advancing && now - s[kAt] > ONE_WAY_AFTER) {
+    if (advancing && now - s[kAt] > ONE_WAY_AFTER && mayGiveUp(s)) {
       s[kOneWay] = true;
-      notes.push(`a connection ${s[kClient] ? `to port ${s.remotePort ?? s[kPort] ?? '?'}` : 'from a caller'} got no answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
+      const which = s[kClient]
+        ? `a connection to port ${s.remotePort ?? s[kPort] ?? '?'} that was open before the advance`
+        : `a caller on port ${s.localPort ?? '?'}`;
+      notes.push(`${which} got no answer for ${ONE_WAY_AFTER / 1000} s; no longer waiting for it`);
       continue;
     }
     list.push(s);
@@ -414,7 +533,12 @@ function busy() {
   if (addonWork.size) {
     const now = realNow();
     // A listener that stays open is not work in progress; stop waiting for it, once.
-    for (const [id, at] of addonWork) if (now - at > STUCK_AFTER && now - lastActivity > STUCK_AFTER) addonWork.delete(id);
+    for (const [id, at] of addonWork) {
+      // A database addon's work is a query: never given up here.
+      if (nativeDatabase || now - at <= STUCK_AFTER || now - lastActivity <= STUCK_AFTER) continue;
+      addonWork.delete(id);
+      notes.push(`work in a native addon did not finish for ${STUCK_AFTER / 1000} s; no longer waiting for it`);
+    }
     if (addonWork.size) list.push('native addon work');
   }
   for (const s of sockets) if (s.connecting && !s.destroyed) list.push('connecting');
@@ -422,6 +546,9 @@ function busy() {
     stuck.key = '';
     return list;
   }
+  // Only a file read can sit for ever by design (a pipe, a watched file). A
+  // connect, a query or a name lookup is waited for until the advance gives up.
+  if (list.some((item) => !/^(FS|FileHandle)/.test(item))) return list;
   const key = list.join();
   const now = realNow();
   if (key !== stuck.key || now - lastActivity < STUCK_AFTER) {
@@ -504,5 +631,6 @@ module.exports = {
   needsOthers: () => needsOthers,
   setPeers: (ports) => { peers = new Set(ports); },
   setGate: (fn) => { gate = fn; },
+  setDatabasePort: (port) => { databasePort = port; },
   usesNative: () => native,
 };

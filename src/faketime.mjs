@@ -4,6 +4,10 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Holds sitecustomize.py, which keeps Python working beside the library.
+const PYTHON = fileURLToPath(new URL('./python', import.meta.url));
 
 function candidates() {
   const list = [];
@@ -38,6 +42,7 @@ export function faketimeEnv(lib, clockFile, base = {}) {
     // Its shared memory is only for features we don't use, and a child running
     // as another user can hang on it.
     FAKETIME_DISABLE_SHM: '1',
+    PYTHONPATH: [PYTHON, base.PYTHONPATH].filter(Boolean).join(':'),
   };
   if (process.platform === 'darwin') {
     env.DYLD_INSERT_LIBRARIES = [lib, base.DYLD_INSERT_LIBRARIES].filter(Boolean).join(':');

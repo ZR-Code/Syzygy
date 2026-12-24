@@ -2,8 +2,10 @@
 import { createInterface } from 'node:readline';
 import * as realControl from './control.mjs';
 import { parseDuration, formatDuration } from './duration.mjs';
+import scan from './scan.cjs';
 import { collapse, formatAdvance, formatRow, formatStatus, zone } from './report.mjs';
 
+const { parseAllow } = scan;
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const none = { type: 'object', properties: {}, additionalProperties: false };
 
@@ -30,6 +32,8 @@ const TOOLS = [
       properties: {
         time: { type: 'string', description: 'How far: 14d, 36h, 90m, 1d12h, "1 week"' },
         confirm_data_changes: { type: 'boolean', description: 'true once the user accepts that jobs may change or delete local data' },
+        max_minutes: { type: 'number', exclusiveMinimum: 0, description: 'Real time this advance may take (default 10)' },
+        max_callbacks: { type: 'integer', minimum: 1, description: 'Timer callbacks this advance may run (default 5,000,000)' },
       },
       required: ['time'],
       additionalProperties: false,
@@ -77,9 +81,10 @@ export async function runMcp({ projectDir = process.cwd(), input = process.stdin
   const tools = {
     async syzygy_start({ command, postgres = false, allow = [] }) {
       const argv = toArgv(command);
-      if (!Array.isArray(allow) || !allow.every((a) => typeof a === 'string' && /^[\w.:[\]-]+$/.test(a))) {
+      if (!Array.isArray(allow) || !allow.every((a) => typeof a === 'string')) {
         return failure('allow must be a list of "host" or "host:port" strings');
       }
+      allow.forEach(parseAllow); // throws with the reason
       const status = await control.startDetached({ projectDir, command: argv, options: { postgres: postgres === true, allow } });
       allowed = [...allow];
       const stray = (status.clients || []).filter((c) => !c.onClock);
@@ -88,10 +93,13 @@ export async function runMcp({ projectDir = process.cwd(), input = process.stdin
       return reply(lines.join('\n'), { ok: !stray.length, allow, status }, stray.length > 0);
     },
 
-    async syzygy_advance({ time, confirm_data_changes: confirm }) {
+    async syzygy_advance({ time, confirm_data_changes: confirm, max_minutes: minutes, max_callbacks: callbacks }) {
       if (typeof time !== 'string') return failure('time is required, e.g. "14d"');
+      for (const [name, value] of [['max_minutes', minutes], ['max_callbacks', callbacks]]) {
+        if (value !== undefined && !(typeof value === 'number' && value > 0)) return failure(`${name} must be a number above zero`);
+      }
       const ms = parseDuration(time);
-      const result = await ask('advance', { ms, yes: confirm === true });
+      const result = await ask('advance', { ms, yes: confirm === true, maxMinutes: minutes, maxCallbacks: callbacks });
       if (result.needsConfirm) {
         const warning = `Nothing was run. Moving ${formatDuration(ms)} ahead runs every job that falls due. Jobs may change or delete data in your local database and files, and reset does not undo that. Call syzygy_advance again with confirm_data_changes: true to go ahead.`;
         return failure(warning, { exitCode: 2, needsConfirm: true });

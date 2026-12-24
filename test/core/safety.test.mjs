@@ -44,11 +44,8 @@ const SELF_PRODUCTION = `process.env.NODE_ENV = 'production'; require('node:http
 test('`next start`, which turns production by itself, is refused', async () => {
   const app = project({ 'node_modules/next/dist/bin/next': SELF_PRODUCTION });
   try {
-    await app.start(['node', 'node_modules/next/dist/bin/next', 'start']);
-    const result = await app.advance('1d');
-    assert.equal(result.exitCode, 2, result.message);
-    assert.equal(result.targetReached, false);
-    assert.match(result.message, /next dev/);
+    await assert.rejects(app.start(['node', 'node_modules/next/dist/bin/next', 'start']), /code 2[\s\S]*refusing to run[\s\S]*next dev/);
+    assert.notEqual((await app.cli(['advance', '1d', '--yes'])).code, 0, 'nothing is left running');
   } finally {
     await app.close();
   }
@@ -72,10 +69,7 @@ setTimeout(() => require('node:child_process').spawn(process.execPath, ['-e', 'r
 test('an app that turns production is refused', async () => {
   const app = project({ 'app.js': SELF_PRODUCTION });
   try {
-    await app.start();
-    const result = await app.advance('1d');
-    assert.equal(result.exitCode, 2, result.message);
-    assert.match(result.message, /production/);
+    await assert.rejects(app.start(), /code 2[\s\S]*refusing to run[\s\S]*production/);
   } finally {
     await app.close();
   }

@@ -23,11 +23,11 @@ Plain Node 22+ (ESM CLI, CommonJS preload), **zero npm dependencies**, macOS and
 | `src/proxy.mjs` | refusing/allowlist HTTP proxy for non-Node children |
 | `src/mcp.mjs` | MCP server over stdio |
 
-State lives in `<project>/.syzygy/` (mode 0700, with its own `.gitignore` containing `*`): `state.json` (pid, socket path, start time, command), `clock` (the clock file), `timeline.jsonl`, `app.log`. The Unix socket goes in the OS temp folder under a random 0700 directory, because socket paths have a length limit.
+State lives in `<project>/.syzygy/` (mode 0700, with its own `.gitignore` containing `*`): `state.json` (pid, socket path, start time, command), `timeline.jsonl`, `app.log`, and, where there is no `/dev/shm`, `clock` (the clock file; on Linux it is in `/dev/shm/syzygy-*/`). The Unix socket goes in the OS temp folder under a random 0700 directory, because socket paths have a length limit.
 
 ## The clock file
 
-One line in libfaketime's relative format, fixed width, rewritten in place with one `write` at position 0 (never renamed, so a bind mount keeps working): `+0001209600.123456\n` (seconds ahead). It is the only truth. Every reader reads it again each time (`fs.readSync` at position 0 on a kept-open descriptor); nobody caches the offset.
+One line in libfaketime's relative format, fixed width: `+0001209600.123456\n` (seconds ahead). It is the only truth, and nobody caches it. It is **replaced** (written beside, then renamed over), never rewritten: a reader concurrent with a rewrite may see old and new digits mixed, which can be a time far ahead. Our readers keep a descriptor open and reopen it when `fstat` shows it has been replaced; libfaketime opens the path each time. Replacing happens for every timer that fires, so on Linux the file lives in memory (`/dev/shm`). A clock file therefore must not be bind-mounted on its own (managed Postgres has its own copy, written through `docker exec`; that one is still rewritten in place).
 
 ## Two clock layers
 
@@ -44,7 +44,7 @@ The preload decides by measuring, not by trusting a variable: it writes nothing,
 - During an advance an interval's next due time is its previous due time plus its period, so counts are exact.
 - An exception in a callback behaves as in Node (reaches `uncaughtException`), and is also put in the timeline.
 
-Node's own internal timers (HTTP keep-alive, sockets) stay real. One difference: when two timers are due at the same moment, a `setImmediate` set by the first runs before the second.
+`AbortSignal.timeout` gets a virtual timer beside Node's real one, so a job sleeping on it wakes during an advance and a hung request is still given up in real time. Node's own internal timers (HTTP keep-alive, sockets) stay real. One difference: when two timers are due at the same moment, a `setImmediate` set by the first runs before the second.
 
 ## Advance
 
@@ -57,7 +57,9 @@ Node's own internal timers (HTTP keep-alive, sockets) stay real. One difference:
 5. gives the client that owns `t` a **window** up to the earliest due time of any *other* client (or target). Inside its window the client runs its own timers in order and moves the clock file itself. It gives the window back as soon as a callback starts outside work (I/O), so other processes get their turn;
 6. waits until everything is **settled**, then goes to 2.
 
-**Settled** = in every client: no microtasks or immediates left; no file, DNS, connect, HTTP-client, fetch, child-process or native database work we started still running; and no socket waiting for a reply (a socket whose last event was our write to a server, or a request we received and haven't answered), and no such event for a short quiet time (3 ms if all work is of a tracked kind, 25 ms if a native addon could be working in the background). A socket that stays "waiting" for over 2 s of real time is treated as one-way from then on and noted. If a step can't settle within 30 s, the advance stops, says which job is still running, and does not report success.
+**Settled** = in every client: no microtasks or immediates left; no file, DNS, connect, HTTP-client, fetch, child-process or native database work we started still running; and no socket waiting for a reply (a socket whose last event was our write to a server, or a request we received and haven't answered), and no such event for a short quiet time (3 ms if all work is of a tracked kind, 25 ms if a native addon could be working in the background). If a step can't settle within 30 s, the advance stops, names the port and job still waiting, and exits 4.
+
+**Requests the app makes are never given up.** HTTP, HTTPS, fetch and HTTP/2 requests are followed to the end of their response; any client socket opened during the advance, and any database query, until answered. A wait is dropped after 2 s only for (a) a connection or request that was already open and unanswered when the advance began, (b) a non-HTTP, non-database connection opened before the advance that has never answered anything we sent (heartbeats), and (c) our answer to a caller from outside. Each use is a warning in the summary. A request between the app's own processes may be waiting for a timer, so time may move under it, but it must be answered by the end.
 
 **Native addons:** what an unknown addon exports is wrapped, so it only gets the 25 ms after it has really been called. Async work it starts through Node (napi/nan) is followed to its end instead. Only quiet time seen while the process was running counts. If an addon hands out something that cannot be wrapped, every step waits for it as before.
 
@@ -65,7 +67,11 @@ New connections and processes that appear during an advance join at once: they r
 
 If a request between the app's own processes is still open at the target, the advance may run up to 60 s past it to let the request finish.
 
-**Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). `advance` accepts `--max-minutes` and `--max-callbacks` too, for that advance only. When reached: stop, say at which virtual time and how far it got, name the busiest timers, exit code 4. The clock stays where it stopped, so another advance continues from there. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the timeline says so.
+**The app going away** during an advance is a failure (exit 1) and time stops there: the started command exiting with any code; any process or worker exiting non-zero; a process that was serving or had timers when the advance began being killed or calling `process.exit`; or no Node process being left on the clock. Each process says on its way out how it ended (natural drain, `process.exit` or neither). "Done" is only printed when the target was reached and a clock was checked there.
+
+**Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). `advance` accepts `--max-minutes` and `--max-callbacks` too, for that advance only. When reached: stop, say at which virtual time and how far it got, name the busiest timers, exit code 4. The clock stays where it stopped, so another advance continues from there. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the summary warns that it ran less often.
+
+**Warnings:** the first advance of a run (and the first after `reset`) always starts with a line saying jobs may change or delete data, `--yes` or not. **Production** seen in any running process (package managers included), before an advance, stops the whole run with exit 2; seen during an advance it fails that advance. `run --detach` reports it instead of "Started": it waits until no new process has appeared for 750 ms. A `stop` that arrives during that shutdown is still answered.
 
 ## Clock checks
 
