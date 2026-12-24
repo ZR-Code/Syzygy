@@ -1,0 +1,8 @@
+{
+  "name": "trial-demo",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "dev": "node server.js"
+  }
+}
