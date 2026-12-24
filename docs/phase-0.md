@@ -37,26 +37,34 @@ Every line leads to STOP. Dropping case 7 scales the gate from 10 of 12 to 9.2 o
 
 ## The three failures
 
-**Case 7, both arms: my grader was wrong.** Both grafts passed all 16 hidden tests, the host's own checks and the license check. They failed one static check, which looks for CSS variables that are used but never defined. The donor builds eight variable names in code from a prefix and a side, and the check only searches for whole names. The donor's own app fails it on the same eight names, so no faithful port could pass. I had proven the hidden tests on the donor before freezing, but not this check. By the rules set beforehand, nothing was edited after the results: the case is recorded as broken and dropped for both arms. That was the only problem found in either graft, so with a correct check both would have passed.
+**Case 7, both arms: my grader was wrong.** Both grafts passed all 16 hidden tests, the host's own checks and the license check. They failed one static check, which looks for CSS variables that are used but never defined. The donor builds eight variable names in code from a prefix and a side, and the check only searches for whole names. The donor's own app fails it on the same eight names (I ran the check on it after grading), so a port that keeps the donor's way of building the names fails too. Both grafts kept it. I had proven the hidden tests on the donor before freezing, but not this check. The rule for broken cases was set beforehand: nothing is edited after the results, and the case is dropped for every arm. Calling this case broken is my judgement, made after seeing the results. It was the only failure the grader reported for either graft, so with a correct check both would have passed.
 
-**Case 12, arm B: a real failure.** The request asked for the donor's database schema. The agent renamed the donor's table along with everything else, because the skill says to convert the donor's names to the project's. The skill makes an exception for names that an outside system depends on, and the agent did not treat the table as one. The other 16 of 17 tests passed. Arm A kept the table name and passed.
+**Case 12, arm B: a real failure.** The request asked for the donor's database schema. The agent renamed the donor's table along with other donor names. The likely reason is the skill, which says to convert the donor's names to the project's, except names an outside system depends on. The other 16 of 17 tests passed. Arm A kept the table name and passed.
 
 ## What this means for the three planned differences
 
 | Planned difference | What the plain agent already did |
 |---|---|
 | Complete tracing | Every hidden dependency in the 11 valid cases was handled in all 11 of arm A's grafts, as far as the hidden tests can tell. This includes the hardest cases (Mantine, Excalidraw, Backstage). |
-| Behavior proof | In 9 of 12 runs, arm A reported running the donor's code or tests against its port, without being asked. This is the agents' own account, which I did not re-check. |
-| Provenance | All 24 grafts passed the license check. The gap is small: only 6 of arm A's 12 grafts record the donor commit. All 12 of arm B's do. |
+| Behavior proof | In 9 of 12 runs, arm A reported running the donor's code or tests against its port, without being told to test that way (the prompt does say "as in the donor" is meant literally). This is the agents' own account, which I did not re-check. |
+| Provenance | All 24 grafts passed the license check, which looks for the required texts and is not a legal review. Only 6 of arm A's 12 grafts name the donor commit, at least in short form. All 12 of arm B's do. |
 
 ## Which failure types were left, and would a narrower Syzygy help?
 
-Only two gaps showed up:
+Only two gaps showed up that Syzygy was meant to close:
 
 1. **Renaming something that is a contract** (B, case 12). It happened once, and only with a skill that asks for renaming.
 2. **Missing donor commit** in half of arm A's grafts. One sentence in the prompt would likely fix it, and the port-features skill already does.
 
-A narrower Syzygy that only verifies or only records provenance would address both. But these runs give no sign that people need it: in the 11 valid cases there was no bad graft from the plain agent for it to catch.
+A narrower Syzygy that only verifies or only records provenance would address both. But these runs give no sign that people need it: in the 11 valid cases no graft from the plain agent broke a pass rule.
+
+Passing is not the same as perfect. The agents' own final messages name leftovers that no pass rule covers:
+
+- **Case 11, both arms:** the palette shows shortcuts such as `M` and `Delete`, as requested, but pressing those keys does nothing in the host. It did nothing before the port either.
+- **Case 12, both arms:** two servers starting together on a new database could crash. Both agents found this and added a lock. Arm A reports no failures in 150 further tries, arm B one in 50.
+- **Case 12, arm B:** following the skill, the agent moved all notices into one file, and it warns that a strict reading of Apache-2.0 may want them in each changed file.
+
+In every case the agent found and reported the problem itself, which again leaves little for a separate tool to add.
 
 ## What this test does not show
 
@@ -91,7 +99,7 @@ Cost is the list-price estimate printed by the Claude CLI, not a bill. Input tok
 ## How it was run
 
 - **Order:** 24 runs in one random order, three at a time. Grading started after all runs were saved, two at a time.
-- **Integrity:** all 24 grafts still matched their saved hashes and the frozen files were unchanged after grading. No run was voided or repeated. The log audit raised notes on eight runs, and all were false alarms, such as a web address in a test file or a donor folder called `users`. The network proxy blocked nothing during the runs, so no agent tried to reach another site through it.
+- **Integrity:** all 24 grafts still matched their saved hashes and the frozen files were unchanged after grading. No scored run was voided or repeated. Before the freeze, two rehearsals with a stand-in agent that does nothing checked the runner; they were not scored. The log audit raised notes on eight runs, and all were false alarms, such as a web address in a test file or a donor folder called `users`. The network proxy blocked nothing during the runs, so no agent tried to reach another site through it.
 - **Who made the tests:** GPT-6 Luna drafted cases 7 and 11, Opus 5.6 revised them, and Haiku 5.5 reviewed the final versions instead of Luna. Six separate Haiku reviewers looked at case 7 and eight at case 11, two of them on each final file. The other ten files were drafted by Luna, and Luna approved every one that Haiku had edited.
 - **Test quality:** each hidden test file passed 5 of 5 runs on its donor and failed on the untouched host. For cases 7 and 11 the donor was also broken on purpose in 29 and 30 ways. Two breaks in case 7 were not caught: one only delays an effect by 200 ms, and one belongs to a check that was removed before freezing. That check wanted no close button on a loading toast, as in the donor, while our request asks for one on each toast.
 - **Incident before the runs:** an agent writing tests ran a donor setup script on the Mac instead of in the container. An `esbuild` install script ran, but no donor code did. It was cleaned up and guarded against. Details are in [decisions.md](decisions.md).
