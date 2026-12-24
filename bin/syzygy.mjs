@@ -15,6 +15,7 @@ const HELP = `Syzygy: fast-forward your app.
       --allow host[:port]                 permit one outside address (repeatable)
       --max-callbacks N  --max-minutes N  limits for one advance
   syzygy advance <time> [--yes] [--json]  move ahead: 14d, 36h, 90m, 1d12h, "1 week"
+      --max-minutes N  --max-callbacks N  limits for this advance only
   syzygy status [--json]
   syzygy timeline [--json]
   syzygy reset                            back to real time and restart (data is not undone)
@@ -58,14 +59,24 @@ function parseRun(args) {
 async function advance(args) {
   const json = args.includes('--json');
   const yes = args.includes('--yes') || args.includes('-y');
-  const words = args.filter((a) => !['--json', '--yes', '-y'].includes(a));
+  const limits = {};
+  const words = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const [flag, inline] = args[i].split('=', 2);
+    if (flag === '--max-minutes' || flag === '--max-callbacks') {
+      const value = Number(inline ?? args[++i]);
+      if (!(value > 0)) throw new Error(`${flag} needs a number above zero`);
+      limits[VALUE_FLAGS[flag]] = value;
+    } else if (!['--json', '--yes', '-y'].includes(args[i])) words.push(args[i]);
+  }
   const ms = parseDuration(words.join(' '));
-  let result = await request(process.cwd(), { cmd: 'advance', ms, yes });
+  const message = { cmd: 'advance', ms, ...limits };
+  let result = await request(process.cwd(), { ...message, yes });
   if (result.needsConfirm && process.stdin.isTTY && process.stderr.isTTY && !json) {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     const answer = await rl.question(`${result.message.replace(' Confirm with --yes.', '')}\nContinue? [y/N] `);
     rl.close();
-    if (/^y(es)?$/i.test(answer.trim())) result = await request(process.cwd(), { cmd: 'advance', ms, yes: true });
+    if (/^y(es)?$/i.test(answer.trim())) result = await request(process.cwd(), { ...message, yes: true });
   }
   if (json) console.log(JSON.stringify(result.events ? { ...result, events: collapse(result.events) } : result));
   else console.log(formatAdvance(result));

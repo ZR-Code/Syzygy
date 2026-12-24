@@ -45,6 +45,15 @@ function processList() {
   });
 }
 
+// The exact words of a command line where the system gives them.
+function argvOf({ pid, args }) {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+  } catch {
+    return args.split(' ');
+  }
+}
+
 function descendants(list, root) {
   const found = [];
   const queue = [root];
@@ -58,6 +67,24 @@ function descendants(list, root) {
     }
   }
   return found;
+}
+
+// Node options that take their value as the next word.
+const TAKES_VALUE = /^(-r|--require|--import|--loader|--experimental-loader|-C|--conditions|--env-file|--env-file-if-exists|--title|--watch-path|--watch-kill-signal)$/;
+
+// Is this the parent half of `node --watch`? Node runs no code of the app in it,
+// not even preloads, so it cannot join the clock. The flag must be one of Node's
+// own: after the script name it is just an argument to the app.
+function isWatchMode(argv) {
+  const node = argv.findIndex((a) => /(^|\/)node(js)?$/.test(a));
+  if (node < 0) return false;
+  let watching = false;
+  for (let i = node + 1; i < argv.length && argv[i].startsWith('-') && argv[i] !== '--'; i += 1) {
+    if (/^(-e|--eval|-p|--print)$/.test(argv[i])) return false;
+    if (/^--watch(-path)?(=|$)/.test(argv[i])) watching = true;
+    if (TAKES_VALUE.test(argv[i])) i += 1;
+  }
+  return watching;
 }
 
 // The environment the safety check should judge: with --postgres the app gets
@@ -386,7 +413,9 @@ export async function runController({ projectDir = process.cwd(), command, optio
     const find = async () => {
       const known = new Set([...clients.values()].map((c) => c.pid));
       const list = await processList();
-      return [...list.filter((p) => p.pid === app.pid), ...descendants(list, app.pid)].filter((p) => !known.has(p.pid));
+      const found = [...list.filter((p) => p.pid === app.pid), ...descendants(list, app.pid)].filter((p) => !known.has(p.pid));
+      // A watch-mode supervisor is fine as long as what it supervises is on the clock.
+      return found.filter((p) => !(isWatchMode(argvOf(p)) && list.some((child) => child.ppid === p.pid && known.has(child.pid))));
     };
     let unknown = await find();
     if (unknown.length) {
@@ -412,7 +441,10 @@ export async function runController({ projectDir = process.cwd(), command, optio
 
   // ---- advance -------------------------------------------------------------
 
-  async function advance({ ms, yes }) {
+  async function advance({ ms, yes, maxCallbacks: callbackLimit, maxMinutes: minuteLimit }) {
+    const mostCallbacks = Number(callbackLimit) || maxCallbacks;
+    const mostMinutes = Number(minuteLimit) || maxMinutes;
+    let limit = ''; // the flag that would raise the limit we hit
     if (advancing || resetting) return { ok: false, exitCode: 1, message: 'another advance or reset is in progress' };
     if (!(ms > 0)) return { ok: false, exitCode: 1, message: 'nothing to advance' };
     if (!confirmed && !yes) {
@@ -466,12 +498,14 @@ export async function runController({ projectDir = process.cwd(), command, optio
         let refreshed = performance.now();
         await pushClock();
         for (;;) {
-          if (fired >= maxCallbacks) {
-            fail(4, `stopped at the limit of ${maxCallbacks.toLocaleString('en-US')} timer callbacks`);
+          if (fired >= mostCallbacks) {
+            limit = '--max-callbacks';
+            fail(4, `stopped at the limit of ${mostCallbacks.toLocaleString('en-US')} timer callbacks`);
             break;
           }
-          if (performance.now() - realStart > maxMinutes * 60_000) {
-            fail(4, `stopped after ${maxMinutes} minutes of real time`);
+          if (performance.now() - realStart > mostMinutes * 60_000) {
+            limit = '--max-minutes';
+            fail(4, `stopped after ${mostMinutes} minute${mostMinutes === 1 ? '' : 's'} of real time`);
             break;
           }
           let owner = null;
@@ -508,7 +542,7 @@ export async function runController({ projectDir = process.cwd(), command, optio
           }
           const reply = await ask(owner, 'window', {
             limit: Math.min(others, target),
-            max: maxCallbacks - fired,
+            max: mostCallbacks - fired,
             slice: 200,
             push: needsPush(),
             pushedUpTo,
@@ -564,6 +598,12 @@ export async function runController({ projectDir = process.cwd(), command, optio
     collected = null;
     totals = null;
 
+    if (limit && to < from + ms) {
+      // Seconds are as fine as anyone wants to read or type here.
+      const got = formatDuration(Math.floor((to - from) / 1000) * 1000);
+      const left = formatDuration(Math.ceil((from + ms - to) / 1000) * 1000).replaceAll(' ', '');
+      stopped += `. Got ${got} of ${formatDuration(ms)}. What ran stays done and the clock stays there, so running the same advance again continues from that point (and goes that much past this target); \`syzygy advance ${left}\` ends where this one would have. ${limit} N raises the limit`;
+    }
     if (exitCode === 4 && counts.length) {
       stopped += `. Busiest: ${counts.slice(0, 3).map((c) => `${c.name} (${c.runs.toLocaleString('en-US')} runs)`).join(', ')}`;
     }

@@ -8,6 +8,7 @@ const childProcess = require('node:child_process');
 const diagnostics = require('node:diagnostics_channel');
 const workerThreads = require('node:worker_threads');
 const { syncBuiltinESMExports } = require('node:module');
+const addons = require('./addons.cjs');
 
 const kClient = Symbol('syzygy.client');
 const kLast = Symbol('syzygy.last');
@@ -20,6 +21,7 @@ const kLocalPipe = Symbol('syzygy.localPipe');
 const realNow = performance.now.bind(performance);
 const ONE_WAY_AFTER = 2000;
 const STUCK_AFTER = 5000;
+const ADDON_QUIET = 25; // also in the controller
 const DB_PORTS = new Set([5432, 3306, 27017, 6379]);
 const REQUESTS = /^(FSReqCallback|FSReqPromise|GetAddrInfoReqWrap|GetNameInfoReqWrap|QueryWrap|TCPConnectWrap|PipeConnectWrap|ConnectWrap|WriteWrap|ShutdownWrap|FileHandleCloseReq|SendWrap)$/;
 const NOT_OUTSIDE = new Set(['PROMISE', 'Timeout', 'Immediate', 'TickObject', 'Microtask', 'TIMERWRAP']);
@@ -29,6 +31,7 @@ const sockets = new Set();
 const servers = new Set();
 const children = new Set();
 const threadPool = new Set();
+const addonWork = new Map(); // async work a native addon started -> when
 const dbPorts = new Set();
 const requests = new Map(); // fetch requests whose response has not ended
 const notes = [];
@@ -36,7 +39,12 @@ const notes = [];
 let lastActivity = realNow();
 let advancing = false;
 let native = false; // some addon is loaded, which may talk to a database itself
-let opaque = false; // and may be working where we cannot see it
+let blind = false; // one that cannot be watched: always assume it may be working
+let addonCalled = false; // one was called and may be working where we cannot see it
+let inAddon = 0;
+let covered = 0; // async work started from inside addon calls, ever
+let addonIdle = 0; // quiet seen since the last activity
+let addonSeen = 0; // when we last looked
 let nativeQueries = 0;
 let nativeDatabase = null;
 // What the timer callback that just ran started.
@@ -229,20 +237,56 @@ function install() {
   const dlopen = process.dlopen;
   process.dlopen = function syzygyDlopen(...args) {
     const result = dlopen.apply(this, args);
-    native = true;
     try {
       const file = String(args[1]);
+      const pkg = addons.packagePath(file);
+      if (!addons.NO_SERVER.test(pkg)) native = true;
       const database = /query_engine|sqlite|libsql|duckdb/i.exec(file);
       if (database) nativeDatabase = database[0] === 'query_engine' ? 'Prisma engine' : database[0];
       // sqlite3 reports its queries to async_hooks; better-sqlite3 is synchronous.
-      const visible = /(better_sqlite3|node_sqlite3)[^\\/]*\.node$/.test(file) || (database?.[0] === 'query_engine' && trackEngine(args[0]));
-      if (!visible) opaque = true;
+      if (database?.[0] === 'query_engine') {
+        if (!trackEngine(args[0])) blind = true;
+      } else if (!/(better_sqlite3|node_sqlite3)[^\\/]*\.node$/.test(file) && !addons.PURE.test(pkg)) {
+        if (!addons.watch(args[0], { call: addonCall, hidden: () => { blind = true; } })) blind = true;
+      }
     } catch {
-      opaque = true;
+      native = true;
+      blind = true;
     }
     return result;
   };
   syncBuiltinESMExports();
+}
+
+// A call that started async work Node knows about is followed until that work
+// is done. Any other call may have left something running out of sight, and is
+// given a moment of quiet.
+function addonCall(run) {
+  const before = covered;
+  inAddon += 1;
+  try {
+    return run();
+  } finally {
+    inAddon -= 1;
+    if (covered === before) {
+      addonCalled = true;
+      if (advancing) started(false);
+      else touch();
+    }
+  }
+}
+
+// Has any addon had time to finish what it may be doing? Only time we saw pass
+// counts: on a busy machine the whole process can be stopped for longer than the
+// quiet we ask for, and then the addon's thread has not run either.
+function addonsQuiet() {
+  if (!blind && !addonCalled) return true;
+  const now = realNow();
+  addonIdle = lastActivity >= addonSeen ? 0 : addonIdle + Math.min(now - addonSeen, 10);
+  addonSeen = now;
+  if (addonIdle < ADDON_QUIET) return false;
+  addonCalled = false;
+  return true;
 }
 
 // Prisma's library engine answers from its own threads, which nothing in Node
@@ -289,15 +333,22 @@ function trackEngine(module) {
 const hook = asyncHooks.createHook({
   init(id, type) {
     if (NOT_OUTSIDE.has(type)) return;
+    // Node's own types are in capitals; an addon names its work otherwise.
+    if (inAddon && !/^[A-Z0-9_]+$/.test(type)) {
+      addonWork.set(id, realNow());
+      covered += 1;
+    }
     // Crypto and other thread-pool jobs are not listed by getActiveResourcesInfo.
     if (type.endsWith('REQUEST') || type.startsWith('sqlite3.')) threadPool.add(id);
     started(type === 'WORKER' || type === 'PROCESSWRAP');
   },
   before(id) {
     if (threadPool.size) threadPool.delete(id);
+    if (addonWork.size) addonWork.delete(id);
   },
   destroy(id) {
     if (threadPool.size) threadPool.delete(id);
+    if (addonWork.size) addonWork.delete(id);
   },
 });
 
@@ -306,6 +357,7 @@ function begin() {
   children.clear();
   notes.length = 0;
   threadPool.clear();
+  addonWork.clear();
   hook.enable();
 }
 
@@ -359,6 +411,12 @@ function busy() {
   for (const type of process.getActiveResourcesInfo()) if (REQUESTS.test(type)) list.push(type);
   if (threadPool.size) list.push('thread-pool work');
   if (nativeQueries) list.push('a database query');
+  if (addonWork.size) {
+    const now = realNow();
+    // A listener that stays open is not work in progress; stop waiting for it, once.
+    for (const [id, at] of addonWork) if (now - at > STUCK_AFTER && now - lastActivity > STUCK_AFTER) addonWork.delete(id);
+    if (addonWork.size) list.push('native addon work');
+  }
   for (const s of sockets) if (s.connecting && !s.destroyed) list.push('connecting');
   if (!list.length) {
     stuck.key = '';
@@ -405,10 +463,12 @@ function snapshot() {
   const list = busy();
   if (immediates) list.push('setImmediate');
   const cpu = process.cpuUsage();
+  const opaque = blind || addonCalled;
+  const quiet = realNow() - lastActivity;
   return {
     busy: list,
     waiting,
-    quiet: realNow() - lastActivity,
+    quiet: addonsQuiet() ? quiet : Math.min(quiet, addonIdle),
     opaque,
     nativeDatabase,
     listening: listening(),
@@ -426,7 +486,7 @@ function idle() {
     openRequests().length === 0 &&
     busy().length === 0 &&
     runningChildren().length === 0 &&
-    (!opaque || realNow() - lastActivity >= 25)
+    addonsQuiet()
   );
 }
 

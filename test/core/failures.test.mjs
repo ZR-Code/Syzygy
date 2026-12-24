@@ -127,3 +127,33 @@ require('node:http').createServer().listen(0);`,
     await app.close();
   }
 });
+
+test('a limit given to advance says how far it got, and going again continues from there', async () => {
+  const app = project({
+    'app.js': `const fs = require('node:fs');
+setInterval(() => fs.appendFileSync('ticks', Date.now() + '\\n'), 1000);`,
+  });
+  try {
+    await app.start();
+    const stopped = await app.advance('1h', ['--yes', '--max-callbacks', '1000']);
+    assert.equal(stopped.exitCode, 4, stopped.message);
+    assert.equal(stopped.targetReached, false);
+    assert.match(stopped.message, /Got 1[67]m( \d+s)? of 1h\..*running the same advance again continues.*--max-callbacks N raises/s);
+    const left = /`syzygy advance (\S+)` ends where/.exec(stopped.message)[1];
+    const rest = await app.advance(left);
+    assert.equal(rest.exitCode, 0, rest.message);
+    assert.ok(Math.abs(rest.to - (stopped.from + 3_600_000)) < 2000, `${rest.to} ${stopped.from}`);
+
+    // Every tick once, a second apart: nothing skipped, nothing run twice.
+    const at = app.lines('ticks').map(Number).filter((t) => t > stopped.from + 1500 && t < rest.to);
+    assert.ok(at.length > 3550, `${at.length}`);
+    for (let i = 1; i < at.length; i += 1) assert.ok(at[i] - at[i - 1] > 500 && at[i] - at[i - 1] < 1500, `gap of ${at[i] - at[i - 1]} at ${i}`);
+
+    const slow = await app.advance('30d', ['--max-minutes=0.02']);
+    assert.equal(slow.exitCode, 4, slow.message);
+    assert.match(slow.message, /after 0\.02 minutes of real time.*Got .* of 30d\..*--max-minutes N raises/s);
+    assert.equal((await app.cli(['advance', '1h', '--max-minutes', 'soon'])).code, 1);
+  } finally {
+    await app.close();
+  }
+});

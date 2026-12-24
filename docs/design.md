@@ -59,15 +59,17 @@ Node's own internal timers (HTTP keep-alive, sockets) stay real. One difference:
 
 **Settled** = in every client: no microtasks or immediates left; no file, DNS, connect, HTTP-client, fetch, child-process or native database work we started still running; and no socket waiting for a reply (a socket whose last event was our write to a server, or a request we received and haven't answered), and no such event for a short quiet time (3 ms if all work is of a tracked kind, 25 ms if a native addon could be working in the background). A socket that stays "waiting" for over 2 s of real time is treated as one-way from then on and noted. If a step can't settle within 30 s, the advance stops, says which job is still running, and does not report success.
 
+**Native addons:** what an unknown addon exports is wrapped, so it only gets the 25 ms after it has really been called. Async work it starts through Node (napi/nan) is followed to its end instead. Only quiet time seen while the process was running counts. If an addon hands out something that cannot be wrapped, every step waits for it as before.
+
 New connections and processes that appear during an advance join at once: they read the same clock file.
 
 If a request between the app's own processes is still open at the target, the advance may run up to 60 s past it to let the request finish.
 
-**Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). When reached: stop, say at which virtual time, name the busiest timers, exit code 4. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the timeline says so.
+**Limits:** at most 5,000,000 timer callbacks and 10 minutes of real time per advance (both can be changed). `advance` accepts `--max-minutes` and `--max-callbacks` too, for that advance only. When reached: stop, say at which virtual time and how far it got, name the busiest timers, exit code 4. The clock stays where it stopped, so another advance continues from there. A timer chain with a period under 1 s that has run 1,000 times without doing outside work is afterwards run once per virtual second, and the timeline says so.
 
 ## Clock checks
 
-Before and after each advance: every client reports its `Date.now()`; managed Postgres reports `clock_timestamp()`; and running child processes are listed (`ps`). More than 2 s apart from the expected time = **clocks disagree**. A Node process in the app's process tree that never connected, a local Postgres that isn't ours, MySQL, Mongo and Redis connections, are listed as "not on the clock". Any of these gives a clear warning, `ok: false`, and exit code 3, and never the word success.
+Before and after each advance: every client reports its `Date.now()`; managed Postgres reports `clock_timestamp()`; and running child processes are listed (`ps`). More than 2 s apart from the expected time = **clocks disagree**. A Node process in the app's process tree that never connected (except the parent half of `node --watch` / `--watch-path`, which runs none of the app's code, when its child is on the clock), a local Postgres that isn't ours, MySQL, Mongo and Redis connections, are listed as "not on the clock". Any of these gives a clear warning, `ok: false`, and exit code 3, and never the word success.
 
 ## Managed Postgres
 

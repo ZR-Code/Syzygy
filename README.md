@@ -88,7 +88,7 @@ Moving time runs real jobs. A reminder job sends real reminders.
 - **Outside connections are blocked** and each blocked attempt is logged. Permit one with `--allow api.example.com` or `--allow api.example.com:443`.
 - **It refuses** `NODE_ENV=production` and databases that aren't on this machine. This includes commands that turn production on by themselves, such as `next start`: use `next dev`.
 - **It warns before the first move** that jobs may change or delete local data. Use data you can afford to lose.
-- **Limits** stop a runaway timer: 5 million callbacks or 10 minutes per move.
+- **Limits** stop a runaway timer: 5 million callbacks or 10 minutes per move (`--max-callbacks`, `--max-minutes`). A move that hits one says how far it got, and you can carry on from there.
 
 The network block guards against accidents. It is **not a sandbox**: native add-ons and programs that aren't Node can get around it, and anything on `localhost`, such as a mail relay or tunnel, is allowed and may pass data on. The full list is in [src/guard-limits.md](src/guard-limits.md).
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { test } from 'node:test';
 import { HOUR, LAYERS, project } from './helpers.mjs';
@@ -244,3 +245,69 @@ require('node:http').createServer((req, res) => execFile('sleep', ['0.4'], () =>
     await app.close();
   }
 });
+
+// `node --watch` keeps a parent process that never runs app code and cannot join.
+const JOB = `const fs = require('node:fs');
+setInterval(() => fs.appendFileSync('jobs', Date.now() + '\\n'), 3600000);
+require('node:http').createServer().listen(0);
+`;
+const hasTsx = spawnSync('tsx', ['--version']).status === 0;
+
+for (const layer of LAYERS) {
+  for (const [name, command, skip] of [
+    ['node --watch', ['node', '--watch', 'app.js'], false],
+    ['node --watch-path', ['node', '--watch-path=src', 'app.js'], false],
+    ['tsx --watch', ['tsx', '--watch', 'app.js'], !hasTsx && 'tsx is not installed'],
+  ]) {
+    test(`${name}: the supervisor is not a stray (${layer})`, { skip }, async () => {
+      const app = project({ 'app.js': JOB, 'src/other.js': '' }, { layer });
+      try {
+        await app.start(command);
+        const result = await app.advance('1d');
+        assert.equal(result.exitCode, 0, `${result.message}\n${app.read('.syzygy/app.log')}`);
+        assert.equal(app.lines('jobs').length, 24);
+      } finally {
+        await app.close();
+      }
+    });
+  }
+
+  test(`--watch does not hide a process that runs off the clock (${layer})`, async () => {
+    // off.js runs app code without the preload, has "--watch" among its own
+    // arguments and even has a child on the clock. None of that makes it a supervisor.
+    const app = project({
+      'app.js': `const { spawn } = require('node:child_process');
+spawn('sh', ['-c', 'O="$NODE_OPTIONS" S="$SYZYGY_SOCKET" env -u NODE_OPTIONS -u SYZYGY_SOCKET node off.js --watch'], { stdio: 'inherit' });
+require('node:http').createServer().listen(0);`,
+      'off.js': `require('node:child_process').spawn(process.execPath, ['child.js'], { stdio: 'inherit', env: { ...process.env, NODE_OPTIONS: process.env.O, SYZYGY_SOCKET: process.env.S } });
+setInterval(() => {}, 1000);`,
+      'child.js': `require('node:fs').writeFileSync('child', 'up'); setInterval(() => {}, 1000);`,
+    }, { layer });
+    try {
+      await app.start();
+      for (let i = 0; i < 100 && !app.read('child'); i += 1) await new Promise((r) => setTimeout(r, 100));
+      const out = await app.cli(['advance', '1d', '--yes']);
+      assert.equal(out.code, 3, out.stdout);
+      assert.match(out.stdout, /not on the clock/);
+      assert.doesNotMatch(out.stdout, /Done:|Clocks agree/);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`a --watch whose child is off the clock is still reported (${layer})`, async () => {
+    const app = project({
+      'app.js': `require('node:child_process').spawn('sh', ['-c', 'env -u NODE_OPTIONS -u SYZYGY_SOCKET node --watch off.js'], { stdio: 'ignore' });
+require('node:http').createServer().listen(0);`,
+      'off.js': `setInterval(() => {}, 1000);`,
+    }, { layer });
+    try {
+      await app.start();
+      await new Promise((r) => setTimeout(r, 1000));
+      const out = await app.cli(['advance', '1d', '--yes']);
+      assert.equal(out.code, 3, out.stdout);
+    } finally {
+      await app.close();
+    }
+  });
+}
