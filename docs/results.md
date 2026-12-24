@@ -66,20 +66,33 @@ Most common first:
 
 ## After the fixes
 
-We fixed both causes, and the mistakes two rounds of adversarial review found, then ran Syzygy again on six of the apps with commit `3f99d9e`. **This does not change the verdict.** Only Syzygy was run again, we already knew these apps, and the machine was busier than the first time.
+We fixed both causes, and the mistakes found in review (below), then ran Syzygy again on six of the apps. **This does not change the verdict.** Only Syzygy was run again, we already knew these apps, and it was one run each.
 
-| App | Correct | Clocks | Jobs | Setup | Total | First run |
-|---|---|---|---|---|---|---|
-| kutt | ✅ | ✅ | ✅ | 202 | 347 | ❌ 1049 |
-| tududi | ✅ | ✅ | ✅ | 83 | 1152 | ❌ 1068 |
-| kaneo | ✅ | ✅ | ✅ | 79 | 1149 | ✅ 844 |
-| zipline | ✅ | ✅ | ✅ | 60 | 100 | ✅ 369 |
-| pingvin-share-x | ✅ | ✅ | ✅ | 57 | 86 | ✅ 733 |
-| enclosed | ✅ | ✅ | ✅ ³ | 23 | 89 | ✅ 92 |
+| App | Correct | Clocks | Jobs | Setup | Total | First run | Version |
+|---|---|---|---|---|---|---|---|
+| kutt | ✅ | ✅ | ✅ | 202 | 347 | ❌ 1049 | `3f99d9e` |
+| tududi | ✅ | ✅ | ✅ | 83 | 1152 | ❌ 1068 | `3f99d9e` |
+| kaneo | ✅ | ✅ | ✅ | 79 | 1149 | ✅ 844 | `3f99d9e` |
+| zipline | ✅ | ✅ | ✅ | 22 | 111 | ✅ 369 | `ac048b9` |
+| pingvin-share-x | ✅ | ✅ | ✅ | 21 | 48 | ✅ 733 | `ac048b9` |
+| enclosed | ✅ | ✅ | ✅ ³ | 10 | 64 | ✅ 92 | `ac048b9` |
 
 - **tududi and kaneo are still slow.** Both used nearly the whole 20 minutes and stopped just short of the planned end (day 13.8 of 14, day 14.0 of 15), after the events being tested. In kaneo the agent also switched off a timer that queries the database every second.
-- ³ One of 192 hourly clean-ups was skipped. The cause is node-cron 3, which the app uses: it checks the time about every 1.001 seconds and does nothing if it steps over the exact second. We measured the same drift, a little larger, with plain Node on a real clock, so this can happen in real life too.
-- spliit and uptime-kuma were not run again.
+- **kutt, tududi and kaneo were not run on the final version**, spliit and uptime-kuma not since the first round.
+- ³ 192 of 192 hourly runs. In an earlier rerun (`3f99d9e`) one was skipped. The app's scheduler, node-cron 3, checks the time a little less than once a second and does nothing if it steps over the exact second. We measured a larger drift with plain Node on a real clock, so this can happen in real life too.
+
+## What review found
+
+Separate agents tried to break the safety rules and to get a false "Done". They, and our own checks afterwards, found real ones. All of these are fixed and have tests:
+
+- A move could end as a success although the app had exited, or a job was still waiting for a slow local server, a worker thread, a gzip stream, or a file being closed.
+- A normal Postgres on any port but 5432, or a short-lived Python helper, could stay on real time unnoticed.
+- Name lookups made through the app's own resolver, and some ways of setting a remote database or production mode, got past the safety checks.
+- An app with WebSocket pings could make a move crawl, and a clustered app could get it stuck.
+
+The fault with files was in the version used for the official test. It let some jobs overlap the next one; the results above were still judged correct from the app's data.
+
+What we know still gets past is listed in [guard-limits.md](../src/guard-limits.md) and under "Known gaps" in the [README](../README.md).
 
 ## Things to know about this test
 
