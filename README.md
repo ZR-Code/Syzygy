@@ -25,7 +25,7 @@ Open http://127.0.0.1:5180.
 
 You can go back to any step without losing your work.
 
-Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them.
+Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them. To open one again, add `?take=` and its file name without `.json` to the address.
 
 ## Checks
 

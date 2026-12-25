@@ -1,9 +1,9 @@
 // Size, rotation and fades on top of a movement. Every layer runs on the movement's clock, so all of them stay lined up.
-import { NORMAL, type Bezier, type Part, type Point, type Sample, type Spec, type Track } from './types.ts';
+import { NORMAL, type Bezier, type Part, type Point, type Sample, type Spec, type Take, type Track, type VersionId } from './types.ts';
 import { clean, STEP } from './clean.ts';
 import { keys, turns } from './fit.ts';
 import { first, partAt, partEnd, settle, still, total, trackAt } from './play.ts';
-import { pauses, rule, scale, type Clock } from './understand.ts';
+import { adjust, pauses, rule, scale, understand, type Clock } from './understand.ts';
 
 export type LayerId = 'scale' | 'rotate';
 /** What was grabbed first. Everything else follows it. */
@@ -178,4 +178,16 @@ export function restart(samples: Sample[], from: Point, to: Point, end: Point): 
   const a = { x: from.x - end.x, y: from.y - end.y }, b = { x: to.x - end.x, y: to.y - end.y }, d = a.x * a.x + a.y * a.y, t0 = samples[0].t, T = samples[samples.length - 1].t - t0 || 1; let reach = 0; for (const s of samples) reach = Math.max(reach, Math.hypot(s.x - end.x, s.y - end.y));
   if (d < 144 || Math.sqrt(d) < reach * 0.35) return samples.map(s => { const q = (1 - (s.t - t0) / T) ** 2; return { t: s.t, x: s.x + (to.x - from.x) * q, y: s.y + (to.y - from.y) * q } });
   const re = (b.x * a.x + b.y * a.y) / d, im = (b.y * a.x - b.x * a.y) / d; return samples.map(s => { const x = s.x - end.x, y = s.y - end.y; return { t: s.t, x: end.x + x * re - y * im, y: end.y + x * im + y * re } });
+}
+
+/** A saved take, from any version of Syzygy. */
+export type Saved = { take: Take; start: Point & Partial<Record<LayerId, number>>; version: VersionId; speed: number; bounce: number | null; pauses?: boolean; lead?: LeadId; fade?: boolean; fadeIn?: boolean; fadeOut?: boolean; layers?: Record<LayerId, LayerTake | null>; muted?: Record<LeadId, boolean>; /** The performance was deleted, in takes from before there were steps. */ gone?: boolean; poses?: Dot[]; end?: Record<LayerId, number>; baked?: boolean };
+/** Everything a saved take needs to play, with what older ones didn't have yet filled in. */
+export function playOf(t: Saved): Play {
+  const lead = t.lead ?? 'move', hidden = { move: false, scale: false, rotate: false, ...t.muted }; if (t.gone) hidden[lead] = true;
+  return { start: { scale: 1, rotate: 0, ...t.start }, end: t.end ?? { scale: 1, rotate: 0 }, lead, fade: !!t.fade, fadeIn: !!t.fadeIn, fadeOut: !!t.fadeOut, hands: t.layers, hidden, poses: t.poses ?? [], baked: !!t.baked };
+}
+/** What a saved take looks like. */
+export function open(t: Saved): Spec | null {
+  const g = understand(t.take); if (!g) return null; const kept = !!t.pauses && !!g.kept; return perform(adjust((kept ? g.kept! : g.joined)[t.version], t.speed, t.bounce), g.clock, kept, t.version !== 'close', playOf(t));
 }
