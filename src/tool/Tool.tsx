@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { toCss, toMotion, toNote, type Group } from '../engine/export.ts';
-import { Session, type At, type State } from './session.ts'; import { find, item, type FxId, type Item } from './effects.ts';
+import { Session, type At, type Order, type State } from './session.ts'; import { find, item, type FxId, type Item } from './effects.ts';
 
 const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Close', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
 if (import.meta.env.DEV) (window as any).__syzygy = session;
@@ -14,7 +14,7 @@ export function Tool() {
   useLayoutEffect(() => { const d = document.documentElement.dataset; d.grip = s.grip ?? ''; d.choosing = String(s.mode === 'choosing'); session.settle() }, [s]);
   return <div data-tool-root><Overlay s={s} />{s.name && <Handles s={s} />}
     <section className={`dock ${s.mode}`} data-tool aria-label="Syzygy">
-      {adjusting && s.open === 'code' && s.code && <pre tabIndex={0}>{FORMATS[s.format][1](session.both.enter, s.name, session.group, session.both.exit)}</pre>}
+      {adjusting && s.open === 'code' && s.code && <pre tabIndex={0}>{session.code(FORMATS[s.format][1])}</pre>}
       {s.name ? <Steps s={s} more={adjusting ? <button className="plain" aria-expanded={list} aria-haspopup="dialog" disabled={s.mode === 'live'} onClick={() => setList(!list)}><Icon d="M10 4v12M4 10h12" />Add</button> : null} /> : null}
       {list && <Add close={() => setList(false)} />}
       {adjusting && s.open ? <Control key={s.open} s={s} id={s.open} /> : <Now s={s} />}
@@ -34,14 +34,14 @@ function Steps({ s, more }: { s: State; more: ReactNode }) {
 const WHAT: Partial<Record<LeadId, string>> = { rotate: 'angle', scale: 'size', scaleX: 'width', scaleY: 'height', move: 'path' };
 /** One sentence: what to do next, and what can be done about it right here. */
 function Now({ s }: { s: State }) {
-  const n = s.name.toLowerCase(), o = s.start, away = session.away, moved = o.x || o.y, on = s.mode === 'playing' ? session.on : null, what = WHAT[s.grip ?? 'scale'], paused = s.mode === 'playing' && s.at !== null, bar = paused ? session.bar : null, t = paused ? session.progress : 0, rests = s.reading?.kept ? s.reading.clock.rests.length : 0;
+  const n = session.called.toLowerCase(), o = s.start, away = session.away, moved = o.x || o.y, on = s.mode === 'playing' ? session.on : null, what = WHAT[s.grip ?? 'scale'], paused = s.mode === 'playing' && s.at !== null, bar = paused ? session.bar : null, t = paused ? session.progress : 0, rests = s.reading?.kept ? s.reading.clock.rests.length : 0;
   const T = bar ? session.length : 1, zone = bar && s.at !== 0 && s.at !== 'end' ? (t * T < bar.start - 0.001 ? 'Before it moves. ' : t * T > bar.land + 0.001 ? 'After it lands. ' : '') : '', travels = s.lead === 'move';
   const text = s.note || { idle: 'Press Animate to begin.', choosing: 'Click what you want to animate.',
     setting: moved ? 'Resize, stretch or turn it too, if it should begin that way.' : session.inner ? `Drag the ${n} to where it should begin. Double-click to pick something inside it.` : `Drag the ${n} to where it should begin. Or leave it there.`,
     ready: away ? 'It starts off the page. Press anywhere and drag it in.' : moved ? `Now drag the ${n} into place, the way it should move.` : `Move the ${n}, or pull a handle.`,
     acting: s.landing ? 'Let go to end in its normal place.' : 'Recording. Let go when it’s done.',
     live: `Recording the ${what}. Let go when it’s done.`,
-    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? s.part === 'out' && !(rests && !s.take?.back) ? (session.matches ? 'This is the entrance backwards. Change anything, or perform another exit.' : 'This is how it leaves. The entrance stays as it was.') : (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause anywhere to change that moment. Or hold a handle while it plays to record.') : on === 0 ? 'This is the start. Move, resize, stretch or turn it.' : on === 'end' ? `This is the end. ${travels ? 'Move, resize' : 'Resize'}, stretch or turn it.` : zone ? `${zone}Resize, stretch or turn it.` : travels ? 'Drag it to bend its path. Or resize, stretch or turn it.' : 'Resize, stretch or turn it at this moment.' }[s.mode];
+    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? s.who && !(rests && s.part === 'in') ? `Only ${session.label(s.who)} changes now. The others stay as they are.` : s.part === 'out' && !(rests && !s.take?.back) ? (session.matches ? 'This is the entrance backwards. Change anything, or perform another exit.' : 'This is how it leaves. The entrance stays as it was.') : (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause anywhere to change that moment. Or hold a handle while it plays to record.') : on === 0 ? 'This is the start. Move, resize, stretch or turn it.' : on === 'end' ? `This is the end. ${travels ? 'Move, resize' : 'Resize'}, stretch or turn it.` : zone ? `${zone}Resize, stretch or turn it.` : travels ? 'Drag it to bend its path. Or resize, stretch or turn it.' : 'Resize, stretch or turn it at this moment.' }[s.mode];
   return <div className="now"><p role="status">{(s.mode === 'acting' || s.mode === 'live') && <i className="rec" aria-hidden />}{text}</p>
     {(s.mode === 'idle' || s.mode === 'choosing') && <div className="here">{s.mode === 'idle' && !!session.saved && session.last && <button className="plain" onClick={() => void session.load(session.last)}>Open the last one</button>}<button className="main big" aria-pressed={s.mode === 'choosing'} onClick={session.animate}>{s.mode === 'choosing' ? 'Cancel' : 'Animate'}</button></div>}
     {s.mode === 'setting' && <button className="main big" onClick={s.back ? session.toAdjust : session.toPerform}>{s.back ? 'Done' : 'Next'}</button>}
@@ -62,6 +62,7 @@ function Chips({ s }: { s: State }) {
   const more: Partial<Record<FxId, string>> = { duration: ms(session.lasts), delay: s.delay ? ms(s.delay) : '', repeat: s.loop ? `${s.loop.times ? `${s.loop.times} times` : 'forever'}${s.loop.back ? ', back and forth' : ''}` : '', bounce: `${Math.round((s.bounce ?? 0) * 100)}%`, strength: `${Math.round(s.strength * 100)}%`, group: s.others.length ? `${s.others.length + 1} together` : '', code: FORMATS[s.format][0] };
   const cross = (id: FxId, name: string) => <button className="x" disabled={off} aria-label={`Remove ${name}`} title="Remove" onClick={() => session.remove(id)}><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M5 5l10 10M15 5 5 15" /></svg></button>;
   return <div className="chips" role="group" aria-label="Added">{all.map(id => { const i = item(id); if (id === 'exit') return <span key={id} className="chip pair"><span role="radiogroup" aria-label="Which one to change">{([['in', 'Entrance'], ['out', 'Exit']] as const).map(([p, t]) => <button key={p} role="radio" aria-checked={s.part === p} disabled={off} onClick={() => session.side(p)}>{t}</button>)}</span>{cross(id, i.name)}</span>;
+    if (id === 'solo' && session.singles.length) return <span key={id} className="chip pair"><span role="radiogroup" aria-label="Who to change">{[null, ...session.singles].map((e, i) => <button key={i} role="radio" aria-checked={s.who === e} disabled={off} onClick={() => session.solo(e)}>{e ? session.label(e) : 'All'}</button>)}</span>{cross(id, i.name)}</span>;
     return <span key={id} className={`chip ${s.open === id ? 'on' : ''}`}><button disabled={off} aria-expanded={s.open === id} onClick={() => session.open(s.open === id ? null : id)}>{i.name}{more[id] && <small>{more[id]}</small>}</button>{id !== 'saved' && cross(id, i.name)}</span> })}</div>;
 }
 const ms = (sec: number) => `${Math.round(sec * 1000)} ms`;
@@ -87,6 +88,7 @@ function Control({ s, id }: { s: State; id: FxId }) {
   else if (id === 'strength') body = <Slider label="Strength" value={Math.min(2, s.strength)} min={0.1} max={2} step={0.01} set={session.strong} num={<Num label="Strength" value={s.strength} unit="%" per={100} min={0.1} max={3} set={session.strong} />} />;
   else if (id === 'delay') body = <Slider label="Wait first" value={Math.min(2, s.delay)} min={0} max={2} step={0.01} set={session.later} num={<Num label="Delay" value={s.delay} unit="ms" per={1000} min={0} max={60} set={session.later} />} />;
   else if (id === 'repeat') { const l = s.loop ?? { times: 0, back: false }, set = (p: Partial<Loop>) => session.looping({ ...l, ...p }); body = <><Choice label="How often" all={[['Forever', !l.times, () => set({ times: 0 })], ['A few times', !!l.times, () => set({ times: l.times || 3 })]]} />{!!l.times && <Num label="Times" value={l.times} unit="times" min={2} max={999} set={v => set({ times: Math.round(v) })} />}<Choice label="Which way" all={[['Start over', !l.back, () => set({ back: false })], ['Back and forth', l.back, () => set({ back: true })]]} /></> }
+  else if (id === 'solo') body = <p role="status">Click the one that should be different.</p>;
   else if (id === 'group') return <Together s={s} />;
   else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div><button className="plain" aria-expanded={s.code} onClick={() => session.write({ code: !s.code })}>{s.code ? 'Hide code' : 'Show code'}</button>{s.leaves && s.format === 1 && <small className="limit">CSS can’t remove an element. The one line of script that does is in the code.</small>}</>;
   else if (id === 'saved') body = <><p>{session.saved === 1 ? '1 take is' : `${session.saved} takes are`} saved, only on this computer.</p><Forget /></>;
@@ -99,11 +101,12 @@ function Hex({ value, set }: { value: string; set: (v: string) => void }) {
   const [text, write] = useState<string | null>(null), done = () => { const v = text?.trim().replace(/^#?/, '#').toLowerCase(); if (v && /^#[\da-f]{6}$/.test(v) && v !== value) set(v); write(null) };
   return <input className="num" data-typing aria-label="Color, exact" style={{ width: '9ch' }} value={text ?? value} onFocus={e => { write(value); e.target.select() }} onChange={e => write(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />;
 }
+const ORDERS: [Order, string][] = [['clicked', 'As clicked'], ['first', 'First to last'], ['last', 'Last to first'], ['middle', 'From the middle']];
 /** Other elements that do the same. */
 function Together({ s }: { s: State }) {
   const n = s.others.length, more = session.alike.length;
   return <div className="now edit">{n ? <Slider label={s.gap ? `${n + 1} together, one after another` : `${n + 1} at the same time`} value={Math.min(0.5, s.gap)} min={0} max={0.5} step={0.01} set={session.spread} num={<Num label="Spacing" value={s.gap} unit="ms" per={1000} min={0} max={10} set={session.spread} />} /> : <p role="status">Click what should do the same.</p>}
-    <div className="here">{!!more && <button className="plain" onClick={session.addAlike}>{`Add ${more} more like it`}</button>}<button className="main" onClick={() => session.open(null)}>Done</button></div></div>;
+    <div className="here">{n > 0 && <select className="pick" aria-label="Who goes first" value={s.order} onChange={e => session.sort(e.target.value as Order)}>{ORDERS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>}{!!more && <button className="plain" onClick={session.addAlike}>{`Add ${more} more like it`}</button>}<button className="main" onClick={() => session.open(null)}>Done</button></div></div>;
 }
 const FEELS: [Feel | undefined, string][] = [[undefined, 'Original'], ['smooth', 'Smooth'], ['soft', 'Soft end'], ['rush', 'Speeds up'], ['bouncy', 'Bouncy']];
 /** The step it is paused on: how it feels and how long it takes. */
@@ -126,7 +129,7 @@ function PlayBar({ s }: { s: State }) {
 }
 
 function Copy({ s, blocked }: { s: State; blocked: () => void }) {
-  const format = s.format, [said, say] = useState(''), copy = async () => { const { enter, exit } = session.both, text = FORMATS[format][1](enter, s.name, session.group, exit); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(enter, s.name, session.group, exit)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
+  const format = s.format, [said, say] = useState(''), copy = async () => { const text = session.code(FORMATS[format][1]); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${session.code(toNote)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
   return <button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || 'Copy code'}</button>;
 }
 

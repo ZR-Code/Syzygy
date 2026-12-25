@@ -33,8 +33,8 @@ function coarse({ track: k, key }: Line): boolean {
 }
 
 /** Several elements doing the same, each a little after the one before. */
-export type Group = { gap: number; names: string[] };
-const order = (g: Group) => g.names.map((q, i) => `${i} ${q}`).join(', ');
+export type Group = { gap: number; names: string[]; /** How many come before each of them. In the order of the names when there is none. */ places?: number[] };
+const place = (g: Group, i: number) => g.places?.[i] ?? i, order = (g: Group) => g.names.map((q, i) => `${place(g, i)} ${q}`).join(', '), turnBy = (g: Group) => [...new Set(g.names.map((_, i) => place(g, i)))].sort((a, b) => a - b).map(p => g.names.filter((_, i) => place(g, i) === p).join(' and ')).join(', ');
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
 const srgb = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
@@ -167,8 +167,15 @@ ${[...a.out, ...(b?.out ?? [])].join('\n\n')}
 export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
   return `${about(spec, name)}${exit ? `
 On its way out, before it is removed: ${about(exit, name).replace(/^./, c => c.toLowerCase())}` : ''}
-${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${group.names.join(', ')}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position${exit ? ', and remove it at once when it leaves' : ''}.
+${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${turnBy(group)}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position${exit ? ', and remove it at once when it leaves' : ''}.
 `;
+}
+/** One of a group that has an animation of its own, and how long it waits for its turn. */
+export type Solo = { name: string; spec: Spec; exit: Spec | null; wait: number };
+/** Everything there is: what most of them do, then what single ones do on their own. */
+export function toAll(write: (s: Spec, name: string, g?: Group, exit?: Spec | null) => string, main: { spec: Spec; exit: Spec | null; name: string; group?: Group } | null, solos: Solo[]): string {
+  const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait))), all = [...(main ? [write(main.spec, main.name, main.group, main.exit)] : []), ...one];
+  const js = write === toMotion; return all.map((t, i) => (i && js ? t.replace(/^import .*\n/m, '').replace(/(const |: )moves(?= =|\))/g, `$1moves${i + 1}`) : t)).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
 }
 /** One animation in words and numbers. */
 function about(spec: Spec, name: string): string {
