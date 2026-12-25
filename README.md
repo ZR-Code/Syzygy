@@ -26,7 +26,7 @@ Open http://127.0.0.1:5180.
    - Give each step its own feel and length.
    - Wiggle a handle while it's paused, or hold it while it plays, to record the change.
 5. If you paused while performing, Syzygy says so and asks whether to keep the pauses.
-6. **+ Add** is a searchable list with everything else. Point at an effect to try it on the element. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed. **When it plays** lets it wait for the mouse, a press, scrolling into view, or opening and closing. **Word by word** animates a headline by its words or letters.
+6. **+ Add** is a searchable list with everything else. Point at an effect to try it on the element. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed. **When it plays** lets it wait for the mouse, a press, scrolling into view, or opening and closing. **Word by word** animates a headline by its words or letters. **Save to use again** keeps the animation under a name, in this browser only. Whatever you pick next, you can use it there instead of acting it out.
    - **Shape:** pop, wobble, size, angle, 3D tilt, stretch, skew, the pivot and overall strength
    - **Timing:** exact duration, bounce, delay, repeat (also back and forth) and a matching exit
    - **Looks:** fades, color and gradients, blur, shadow, corners, reveal and opacity
