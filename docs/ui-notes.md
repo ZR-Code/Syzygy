@@ -38,6 +38,7 @@ After the first-time check:
 - Strength leaves fades, opacity, reveals, colors and whole turns as they are.
 - The entrance, the exit and every element of a group share one pivot.
 - **When it plays:** CSS can't notice the mouse, a press, scrolling or a button by itself. The code has the lines of script that do, and says so before you copy.
+- **Word by word:** only for text by itself, such as a headline: not a button with an icon, a card, or several elements at once. Paused, all words show the same moment, and the handles are around the whole text. In the code the text has to be plain text. CSS can't split it, so the code has the script that does, and says so before you copy.
 - When the mouse leaves early, the preview and Motion turn round at once, from wherever the element is. CSS finishes first and then goes back.
 - What moves away from under the mouse needs a box around it that stays in place. The Motion code brings that box along, and the CSS says to add it.
 - In a group, "on hover" and "on press" work for each element by itself, so there is no order or spacing.

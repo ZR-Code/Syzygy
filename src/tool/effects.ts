@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -38,6 +38,7 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'opacity', name: 'Opacity', what: 'Partly see-through, at any moment', words: 'transparent alpha fade', knobs: [{ key: 'opacity', name: 'Opacity', unit: '%', min: 0, max: 1, preset: 0.3 }] },
   ]],
   ['Groups', [
+    { id: 'text', name: 'Word by word', what: 'Its words or letters, one after another', words: 'text letter letters characters split headline title typewriter stagger type' },
     { id: 'group', name: 'More elements', what: 'Others do the same, one after another', words: 'group stagger several list together add others' },
     { id: 'solo', name: 'One on its own', what: 'Change one of them, the others stay', words: 'single individual separate different override element' },
   ]],
@@ -50,4 +51,6 @@ export const REST: Item[] = [
   { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
 ];
 export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
+/** What a search asks for although it can't be added here. */
+export const asked = (q: string, id: FxId) => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean), i = item(id); return w.length > 0 && w.every(p => p.length > 2 && `${i.name} ${i.words}`.toLowerCase().includes(p)) };
 export const find = (q: string): [string, Item[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); return [...SECTIONS, ...(w.length ? [['Other', REST] as [string, Item[]]] : [])].map(([t, all]): [string, Item[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };

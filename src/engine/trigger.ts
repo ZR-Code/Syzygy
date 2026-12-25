@@ -47,12 +47,12 @@ export class Runner {
   over(now: number) { return now - this.from >= whole(this.spec) }
   /** Where everything is. Values can be past what shows, such as a size that bounces below nothing. */
   private look(now: number) { const { spec, t } = this.at(now), p = pose(spec, t); for (const k of PROPS) if (spec[k]) p[k] = partAt(spec[k], t); return { p, color: colorAt(spec, t) } }
-  /** The mouse is on it, it is pressed, it is in view or it is opened. */
-  on(now: number) {
-    if (this.state === 'plays' && this.exit) return; const l = this.state === 'back' && !this.enter.loop && !(this.trigger === 'open' && this.over(now)) ? this.look(now) : null; this.spec = l ? since(complete(this.enter, this.exit!), l.p, l.color) : this.enter; /* what repeats begins at its own start */ this.state = 'plays'; this.from = now;
+  /** The mouse is on it, it is pressed, it is in view or it is opened. `wait` is for its turn: until then it stays where it is. */
+  on(now: number, wait = 0) {
+    if (this.state === 'plays' && this.exit) return; const l = this.state === 'back' && !this.enter.loop && !(this.trigger === 'open' && this.over(now)) ? this.look(now) : null; this.spec = l ? since(complete(this.enter, this.exit!), l.p, l.color) : this.enter; /* what repeats begins at its own start */ this.state = 'plays'; this.from = now + wait;
   }
   /** That is over. Without a way back it plays on, and stays where it ends. */
-  off(now: number) { if (this.state !== 'plays') return; if (!this.exit) { if (this.trigger === 'open') this.state = 'gone'; return } const l = this.look(now); this.spec = since(this.exit, l.p, l.color); this.state = 'back'; this.from = now }
+  off(now: number, wait = 0) { if (this.state !== 'plays') return; if (!this.exit) { if (this.trigger === 'open') this.state = 'gone'; return } const l = this.look(now); this.spec = since(this.exit, l.p, l.color); this.state = 'back'; this.from = now + wait }
   /** Closed, and done with leaving. */
   gone(now: number) { return this.state === 'gone' || (this.trigger === 'open' && this.state === 'back' && this.over(now)) }
 }
