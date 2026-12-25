@@ -1,6 +1,6 @@
 # UI problems to fix later
 
-The feel is approved. The screen still needs work, but nothing here changes until the comparison is finished.
+The feel is approved. The screen still needs work, and nothing here has been changed since the version that was tested.
 Each note says who noticed it. Notes from the comparison attempts go at the bottom.
 
 ## Fix next
@@ -22,4 +22,13 @@ Each note says who noticed it. Notes from the comparison attempts go at the bott
 - Saved takes can only be opened by address (`?take=name`), not from the page.
 
 ## From the comparison
-Nothing yet.
+From the six attempts. "The UI got in my way" was never ticked and no notes were left. Details in [phase-1-puppet.md](phase-1-puppet.md).
+
+Said by the user:
+- Best: "Smooth/easy to follow UI".
+- Worst: "Not to much customizability in terms of what you can do with the animations".
+
+Seen in the saved takes:
+- **A wait between two steps is removed as if it were hesitation.** The Logo was acted out in steps and came back as one curve. The switch that keeps pauses is under More and was not used.
+- Bounce was added in two of three attempts where the original had none.
+- No attempt used a pose, though the Card leans partway and the Logo shrinks partway.
