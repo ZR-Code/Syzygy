@@ -3,6 +3,7 @@ import { NORMAL, PROPS, type Bezier, type Part, type Pose, type Spec, type Track
 import { clip, EYE, first, INNER, last, settle, shadow, spring, still, stop, whole } from './play.ts';
 import { even } from './layers.ts';
 import { describe } from './understand.ts';
+import { alike, css as paint, draw, isFill, placed, read } from './paint.ts';
 
 const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
 const same = (a: Bezier, b: Bezier) => a.every((v, i) => v === b[i]), LINEAR: Bezier = [0, 0, 1, 1];
@@ -38,8 +39,15 @@ const place = (g: Group, i: number) => g.places?.[i] ?? i, order = (g: Group) =>
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
 const srgb = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : srgb(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
-const called = (s: Spec, key: keyof Pose) => (key === 'color' ? s.paint! : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
+const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? paint(s.palette![Math.round(v)], css ? undefined : srgb) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
+/** Does its color use a gradient? */
+const filled = (s?: Spec | null) => !!s?.color && s.palette!.some(isFill), onText = (...all: (Spec | null | undefined)[]) => all.some(s => filled(s) && s!.paint === 'color');
+/** A way in and a way out write their colors the same way, so one can go on from the other. */
+export function matched(s: Spec, exit?: Spec | null): [Spec, Spec | null | undefined] {
+  if (!exit || !(filled(s) || filled(exit))) return [s, exit]; const a = s.palette ?? [], all = alike([...a, ...(exit.palette ?? [])]); return [{ ...s, ...(a.length && { palette: all.slice(0, a.length) }) }, { ...exit, ...(exit.palette && { palette: all.slice(a.length) }) }];
+}
+const hexes = (all: string[]) => all.flatMap(c => (isFill(c) ? read(c).stops.map(q => q.color) : [c])).filter((c, i, a) => (all.some(isFill) ? a.indexOf(c) === i : c !== a[i - 1]));
+const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s) ? 'backgroundImage' : s.paint!) : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
 
 /** What each part of a transform is called, as a CSS variable. */
 const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
@@ -57,16 +65,16 @@ function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else th
   return [...all, ...gone].map(l => ({ ...l, jump: key(exit, l.key, first(l.track)) !== key(s, l.key, after(s, l.key)) })).filter(l => l.jump || !still(l.track));
 }
 
-export function toMotion(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
-  const s = spec.loop ? even(spec) : spec, out = exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
+export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null): string {
+  const [spec, exit] = matched(from, goes), s = spec.loop ? even(spec) : spec, out = exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
   // With a written-out transform, everything in it needs a value from the start.
   const extra = shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
-  const C = pascal(name), use = [...lines(s), ...extra], live = use.filter(l => !still(l.track)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number, from = s) => { const q = write(from, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
+  const C = pascal(name), use = [...lines(s), ...extra], live = use.filter(l => !still(l.track)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(l.key in s ? s : exit ?? s, l.key)), say = (l: Line, v: number, from = s) => { const q = write(from, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
   const rest = use.map(l => `${id(l)}: ${say(l, rests(l, s))}`).join(', '), t = live.map(l => transition(l, group, s, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l, s) === NORMAL[l.key]);
   const origin = s.origin ?? exit?.origin, body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
   const way = out.map(l => { const k = l.track, own = !use.some(q => q.key === l.key) && !(VARS[l.key] || l.key === 'opacity'), at = still(k) ? say(l, first(k), exit!) : k.kind === 'keys' ? `[${k.values.map(v => say(l, v, exit!)).join(', ')}]` : l.jump || own ? `[${say(l, k.from, exit!)}, ${say(l, k.to, exit!)}]` : say(l, k.to, exit!); return `${id(l)}: ${at}` }), t2 = out.map(l => (still(l.track) ? '{ duration: 0 }' : transition(l, group, exit!, !!shape && !!VARS[l.key]?.[1]))), one2 = t2.every(q => q === t2[0]);
   const leave = exit ? `\n  exit: {${way.map(q => `\n    ${q},`).join('')}\n    transition: ${one2 ? (t2[0] ?? '{ duration: 0 }').replace(/\n {4}/g, '\n      ').replace(/\n {6}\}$/, '\n    }') : `{\n${out.map((l, i) => `      ${id(l)}: ${t2[i].replace(/\n/g, '\n  ')},`).join('\n')}\n    }`},\n  },` : '', exact = (all: Line[], same: boolean) => same && !all.some(l => !(shape && VARS[l.key]) && coarse(l));
-  const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(origin ? [`transformOrigin: "${origin.map(v => `${n(v)}%`).join(' ')}"`] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
+  const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(origin ? [`transformOrigin: "${origin.map(v => `${n(v)}%`).join(' ')}"`] : []), ...(onText(s, exit) ? ['backgroundClip: "text"', 'WebkitTextFillColor: "transparent"'] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
   return `// ${describe(s, `The ${name.toLowerCase()}`)}${exit ? `
 // On its way out: ${describe(exit, `the ${name.toLowerCase()}`)}
 // It can only leave when it is directly inside AnimatePresence, also from "motion/react":
@@ -83,7 +91,7 @@ const moves = {`}
   onUpdate: () => {},`}
 ${group ? '}) satisfies HTMLMotionProps<"div">' : '} satisfies HTMLMotionProps<"div">'};
 ${[...live, ...out].some(l => l.key === 'color') ? `
-// The colors: ${[...(live.some(l => l.key === 'color') ? s.palette! : []), ...(out.some(l => l.key === 'color') ? exit!.palette! : []).filter(c => !live.some(l => l.key === 'color') || !s.palette!.includes(c))].join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
+// The colors: ${hexes([...(live.some(l => l.key === 'color') ? s.palette! : []), ...(out.some(l => l.key === 'color') ? exit!.palette! : [])]).join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
 ` : ''}${shape ? `
 // The transform is written out below, so its parts come in the same order as in the preview. Motion animates each part.
 ` : ''}
@@ -112,9 +120,16 @@ function frames(id: string, k: Track, put: (v: number) => string): string {
   return `@keyframes ${id} {\n${k.values.map((v, i) => `  ${n(k.times[i] * 100, 1)}% { ${put(v)}${i < k.eases.length ? ` animation-timing-function: ${cssEase(k.eases[i])};` : ''} }`).join('\n')}\n}`;
 }
 
+/** A gradient in CSS. A picture can't be animated there, but registered variables can: whatever changes gets one. */
+function gradient(id: string, palette: string[]) {
+  const all = palette.map(read), one = all[0], decls: string[] = [], put: ((v: number) => string)[] = [], part = (name: string, syntax: string, get: (f: (typeof all)[number]) => string) => { if (all.every(f => get(f) === get(one))) return get(one); const v = `--${id}-${name}`; decls.push(`@property ${v} { syntax: "<${syntax}>"; inherits: false; initial-value: ${get(one)}; }`); put.push(i => `${v}: ${get(all[Math.round(i)])};`); return `var(${v})` };
+  const place = one.place.map((_, i) => part(one.kind === 'linear' ? 'angle' : i ? 'down' : 'across', one.kind === 'linear' ? 'angle' : 'percentage', f => placed(f)[i])), stops = one.stops.map((_, i): [string, string] => [part(`color-${i + 1}`, 'color', f => f.stops[i].color), part(`stop-${i + 1}`, 'percentage', f => `${n(f.stops[i].at, 2)}%`)]);
+  return { decls, set: (v: number) => put.map(f => f(v)).join(' '), image: draw(one.kind, place, stops) };
+}
+
 /** The rules of one animation. `id` is what its keyframes are called. */
 function rules(spec: Spec, id: string, group?: Group) {
-  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0;
+  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0; const fill = filled(s) ? gradient(id, s.palette!) : null;
   const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} both` };
   const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
   if (!live.length && still(s.x) && still(s.y) && !first(s.x) && !first(s.y)) {
@@ -134,25 +149,27 @@ function rules(spec: Spec, id: string, group?: Group) {
   adds.push(...parts.map(() => (added ? 'add' : 'replace')));
   const NAME = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color', shadow: 'shadow', reveal: 'reveal' };
   const fn = (key: keyof Pose, v: number) => `${key === inside.find(l => l.key === 'rotateX' || l.key === 'rotateY')?.key ? `perspective(${EYE}px) ` : ''}${key}(${n(v)}${key.startsWith('scale') ? '' : 'deg'})`; // the first tilt brings the depth for both
-  const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'shadow' ? `${s.cast!.on === 'textShadow' ? 'text' : 'box'}-shadow: ${q}` : key === 'reveal' ? `clip-path: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
-  for (const l of more) { const key = l.key as keyof typeof NAME; out.push(frames(`${id}-${NAME[key]}`, l.track, v => `${line(l.key, v)};`)); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
+  const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${fill ? 'background-image' : s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'shadow' ? `${s.cast!.on === 'textShadow' ? 'text' : 'box'}-shadow: ${q}` : key === 'reveal' ? `clip-path: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
+  for (const l of more) { const key = l.key as keyof typeof NAME, vary = key === 'color' && fill; if (vary && !fill.decls.length) continue; out.push(frames(`${id}-${NAME[key]}`, l.track, v => (vary ? fill.set(v) : `${line(l.key, v)};`))); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
   const away = rest.x || rest.y, ends = more.filter(l => rests(l, s) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l, s))};`).join('') + (inside.some(l => rests(l, s) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l, s))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
-  return { parts, adds, out, rest: `${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends}` };
+  return { parts, adds, out: [...(fill?.decls.length ? [fill.decls.join('\n')] : []), ...out], look: fill ? `\n  background-image: ${fill.image};${s.paint === 'color' ? '\n  -webkit-background-clip: text;\n  background-clip: text;\n  -webkit-text-fill-color: transparent;' : ''}` : '', moving: !!fill?.decls.length, rest: `${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends}` };
 }
 
-export function toCss(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
-  const id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
+/** Before that, a gradient jumps from one color to the next instead of blending. */
+export const NEEDS = 'The gradient blends in Chrome 85, Safari 16.4, Firefox 128 and later. Older ones show it without blending.';
+export function toCss(from: Spec, name = 'Card', group?: Group, goes?: Spec | null): string {
+  const [spec, exit] = matched(from, goes), id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
   return `/* ${describe(spec, `The ${name.toLowerCase()}`)} */${b ? `
 /* On its way out: ${describe(exit!, `the ${name.toLowerCase()}`)}
    CSS can't take it off the page. Add the class, wait until it is done, then remove it:
-   el.classList.add("leaving"); await Promise.all(el.getAnimations().map(a => a.finished)); el.remove(); */` : ''}${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}
+   el.classList.add("leaving"); await Promise.all(el.getAnimations().map(a => a.finished)); el.remove(); */` : ''}${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}${a.moving || b?.moving ? `\n/* ${NEEDS} */` : ''}
 .${id} {
-${list(a, add(a))}${origin ? `\n  transform-origin: ${origin.map(v => `${n(v)}%`).join(' ')};` : ''}
+${list(a, add(a))}${origin ? `\n  transform-origin: ${origin.map(v => `${n(v)}%`).join(' ')};` : ''}${a.look}
 }
 ${b ? `
 .${id}.leaving {
-${list(b, add(a) || add(b))}
+${list(b, add(a) || add(b))}${b.look}
 }
 ` : ''}
 ${[...a.out, ...(b?.out ?? [])].join('\n\n')}
@@ -180,10 +197,10 @@ export function toAll(write: (s: Spec, name: string, g?: Group, exit?: Spec | nu
 /** One animation in words and numbers. */
 function about(spec: Spec, name: string): string {
   const s = spec.loop ? even(spec) : spec;
-  const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '', shadow: 'px', reveal: '%' }, u = (l: Line, v: number) => (l.key === 'color' ? s.palette![Math.round(v)] : l.key === 'reveal' && v < 0 ? '0%' : `${n(v)}${UNITS[l.key]}`);
+  const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '', shadow: 'px', reveal: '%' }, u = (l: Line, v: number) => (l.key === 'color' ? paint(s.palette![Math.round(v)]) : l.key === 'reveal' && v < 0 ? '0%' : `${n(v)}${UNITS[l.key]}`);
   const rule = (l: Line) => { const k = l.track, wait = l.delay ? `starts after ${ms(l.delay)}, ` : ''; return wait + (k.kind === 'spring' ? `spring, visual duration ${ms(k.visual)}, bounce ${n(k.bounce, 2)}` : k.kind === 'ease' ? `one easing curve, cubic-bezier(${k.ease.map(v => n(v, 2)).join(', ')}), ${ms(l.duration)}` : `keyframes ${k.values.map((v, i) => `${u(l, v)} at ${n(k.times[i] * 100, 0)}%`).join(', ')}, ${ms(l.duration)}`) };
   const all = lines(s).filter(l => !still(l.track)), live = all.filter(l => l.key === 'x' || l.key === 'y'), a = live.map(rule), numbersOnly = (q: string) => q.replace(/-?[\d.]+px/g, '#'), one = live.length < 2 || (live[0].track.kind !== 'keys' && numbersOnly(a[0]) === numbersOnly(a[1]));
-  const from = `x ${n(first(s.x))}px, y ${n(first(s.y))}px`, to = `x ${n(last(s.x))}px, y ${n(last(s.y))}px`, WORD: Partial<Record<keyof Pose, string>> = { scale: 'Size', rotate: 'Rotation', opacity: 'Opacity', scaleX: 'Width, stretched', scaleY: 'Height, stretched', rotateX: `3D tilt, forward and back (rotateX, perspective ${EYE}px)`, rotateY: `3D tilt, side to side (rotateY, perspective ${EYE}px)`, skewX: 'Skew sideways', skewY: 'Skew up and down', blur: 'Blur', shadow: 'Lifted off the page (its shadow falls 0.6 times as far, 1.2 times as soft)', reveal: `Hidden by a clip-path (it is revealed ${s.wipe === 'middle' ? 'from the middle' : `towards the ${({ right: 'right', left: 'left', down: 'bottom', up: 'top' } as Record<string, string>)[s.wipe ?? 'right']}`})`, radius: 'Corner radius', color: s.paint === 'color' ? 'Text color' : 'Background color' };
+  const from = `x ${n(first(s.x))}px, y ${n(first(s.y))}px`, to = `x ${n(last(s.x))}px, y ${n(last(s.y))}px`, WORD: Partial<Record<keyof Pose, string>> = { scale: 'Size', rotate: 'Rotation', opacity: 'Opacity', scaleX: 'Width, stretched', scaleY: 'Height, stretched', rotateX: `3D tilt, forward and back (rotateX, perspective ${EYE}px)`, rotateY: `3D tilt, side to side (rotateY, perspective ${EYE}px)`, skewX: 'Skew sideways', skewY: 'Skew up and down', blur: 'Blur', shadow: 'Lifted off the page (its shadow falls 0.6 times as far, 1.2 times as soft)', reveal: `Hidden by a clip-path (it is revealed ${s.wipe === 'middle' ? 'from the middle' : `towards the ${({ right: 'right', left: 'left', down: 'bottom', up: 'top' } as Record<string, string>)[s.wipe ?? 'right']}`})`, radius: 'Corner radius', color: `${s.paint === 'color' ? 'Text' : 'Background'} ${filled(s) ? `gradient${s.paint === 'color' ? ' (background-clip: text)' : ''}` : 'color'}` };
   const extra = all.filter(l => WORD[l.key]).map(l => `${WORD[l.key]}: from ${u(l, first(l.track))} to ${u(l, last(l.track))}. ${rule(l).replace(/^./, c => c.toUpperCase())}.\n`).join('');
   return `${describe(s, `The ${name.toLowerCase()}`)}
 ${live.length || !extra ? `Moves from (${from}) to (${to}), measured from its normal place on the page.

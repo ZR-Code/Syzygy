@@ -3,6 +3,7 @@ import { NORMAL, PROPS, type Bezier, type Loop, type Paint, type Part, type Poin
 import { clean, STEP } from './clean.ts';
 import { curve, keys, turns } from './fit.ts';
 import { bezier, first, INNER, last, partAt, partEnd, pose, settle, spring, still, total, trackAt } from './play.ts';
+import { alike, mix } from './paint.ts';
 import { adjust, pauses, rule, scale, understand, type Clock } from './understand.ts';
 
 export type LayerId = 'scale' | 'rotate' | 'scaleX' | 'scaleY';
@@ -261,7 +262,7 @@ export function perform(raw: Spec, clock: Clock, kept: boolean, simple: boolean,
   }
   const look: Pick<Spec, 'palette' | 'paint'> = {};
   for (const k of AMOUNTS) { const n = plain(k, p.own), a = start[k] ?? n, b = end[k] ?? n, pts = dots.flatMap((q, i) => (q[k] === undefined ? [] : [{ t: when[i], v: q[k] }])); if (pts.some(q => q.v !== n) || a !== n || b !== n) parts[k] = run(pts, a, b) }
-  { const n = p.own?.color ?? '#000000', a = start.color ?? n, b = end.color ?? n, pts = dots.flatMap((q, i) => (q.color === undefined ? [] : [{ t: when[i], c: q.color }])), all = [a, ...pts.map(q => q.c), b]; if (all.some(c => c !== n)) { parts.color = run(pts.map((q, i) => ({ t: q.t, v: i + 1 })), 0, all.length - 1); look.palette = all; look.paint = p.own?.paint ?? 'backgroundColor' } }
+  { const n = p.own?.color ?? '#000000', a = start.color ?? n, b = end.color ?? n, pts = dots.flatMap((q, i) => (q.color === undefined ? [] : [{ t: when[i], c: q.color }])), all = [a, ...pts.map(q => q.c), b]; if (all.some(c => c !== n)) { parts.color = run(pts.map((q, i) => ({ t: q.t, v: i + 1 })), 0, all.length - 1); look.palette = alike(all); look.paint = p.own?.paint ?? 'backgroundColor' } }
   const mine = id === 'move' ? base : { ...base, x: by(q => round(start.x * q + (end.x ?? 0) * (1 - q), 1)), y: by(q => round(start.y * q + (end.y ?? 0) * (1 - q), 1)), straight: true };
   const s = { ...bent(compose(mine, span(clock, kept) / 1000, { ...hand, move: !hidden.move, fadeIn: !!p.fadeIn || (p.fade && !!p.fadeOut), fadeOut: !!p.fadeOut && !along }), hidden.move ? [] : bumps, id === 'move' && !hidden.move ? { x: end.x ?? 0, y: end.y ?? 0 } : { x: 0, y: 0 }), ...look };
   const { opacity: dim, ...rest } = parts; Object.assign(s, rest); if (s.shadow) s.cast = p.own?.paint === 'color' ? { on: 'textShadow', own: '' } : { on: 'boxShadow', own: p.own?.shadow ?? '' }; if (s.reveal) s.wipe = p.wipe ?? 'right';
@@ -276,8 +277,7 @@ export function perform(raw: Spec, clock: Clock, kept: boolean, simple: boolean,
   if (dim) { const d = { ...dim, delay: ms(dim.delay + wait) }; s.opacity = s.opacity ? times(s.opacity, d) : d }
   if (p.delay) s.delay = p.delay; if (p.loop && p.loop.times !== 1) s.loop = p.loop; return s;
 }
-/** The value of one effect at a moment, for its control. */
-export const mix = (a: string, b: string, u: number) => { const h = (c: string, i: number) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16); return `#${[0, 1, 2].map(i => Math.round(h(a, i) + (h(b, i) - h(a, i)) * u).toString(16).padStart(2, '0')).join('')}` };
+/** The color at a moment, for the page and its control. */
 export const colorAt = (s: Spec, t: number): string | null => { if (!s.palette || !s.color) return null; const v = Math.min(s.palette.length - 1, Math.max(0, pose(s, t).color)), i = Math.min(s.palette.length - 2, Math.floor(v)); return mix(s.palette[i], s.palette[i + 1], v - i) };
 
 /** The same performance from another start. The path keeps its shape and its end. */
