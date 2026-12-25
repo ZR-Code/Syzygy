@@ -57,6 +57,13 @@ export function place(c: Clock, kept: boolean, samples: Timed): Timed {
   });
 }
 
+/** Everything further from normal, or closer to it: `r` times as far. Fades, reveals and colors stay, and whole turns stay whole. */
+export function stronger<S extends Loose<Start>, E extends Loose<End>>(p: { start: S; end: E; poses: Dot[] }, r: number, own?: Own): { start: S; end: E; poses: Dot[]; /** Kept as they are. */ whole: string[] } {
+  const keys = ['x', 'y', ...LAYERS, 'rotateX', 'rotateY', 'skewX', 'skewY', 'blur', 'radius', 'shadow'] as const, whole = keys.filter(k => { if (!k.startsWith('rotate')) return false; const a = p.start[k] ?? 0, b = p.end[k] ?? 0; return a !== b && a % 360 === 0 && b % 360 === 0 });
+  const go = <T extends object>(q: T): T => { const o = { ...q } as Record<string, unknown>; for (const k of keys) { const v = o[k]; if (typeof v !== 'number' || whole.includes(k)) continue; const n = k === 'x' || k === 'y' ? 0 : k === 'radius' ? plain(k, own) : NORMAL[k]; o[k] = n + (v - n) * r } return o as T };
+  return { start: go(p.start), end: go(p.end), poses: p.poses.map(go), whole };
+}
+
 /** Moves a layer onto a new take of the movement, at the same share of what was on screen. */
 export function rebase(l: LayerTake, from: Clock, kept: boolean, to: Clock): LayerTake {
   const k = to.joined / span(from, kept); return { ...l, samples: record(to, false, place(from, kept, l.samples).map(s => ({ t: s.t * k, v: s.v }))) };

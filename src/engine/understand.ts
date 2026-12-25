@@ -231,7 +231,8 @@ export function understand(take: Take): Reading | null {
     return { clean: a, close: b, snappy };
   };
   const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: rests.map(s => ({ from: s.from, to: s.to })) }, steps = stops.filter(s => s.corner).map((s): [number, number] => { const i = Math.round((pos[s.from] + pos[s.to]) / 2); return [i, i] });
-  return { clock, from: m.from, joined: all(motion, steps, rests.some(s => !s.corner)), kept: rests.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
+  const far = (v: Versions): Versions => { const q = take.gain; if (!q || q === 1) return v; const go = (s: Spec): Spec => ({ ...s, x: whole(scale(s.x, n => n * q)), y: whole(scale(s.y, n => n * q)) }); return { clean: go(v.clean), close: go(v.close), snappy: go(v.snappy) } }; // the hand is always read as it was, so only the distance changes
+  return { clock, from: m.from, joined: far(all(motion, steps, rests.some(s => !s.corner))), kept: rests.length ? far(all(m, stops.map(s => [s.from, s.to]), false)) : null };
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
