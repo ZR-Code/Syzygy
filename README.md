@@ -24,15 +24,15 @@ Open http://127.0.0.1:5180.
    - Drag it to bend its path, or resize, stretch or turn it. Each change is a dot on the bar that you can drag or delete.
    - Pause in **before** or **after** to change it before it moves or after it lands, such as a squash or a wobble.
    - Give each step its own feel and length.
-   - Holding a handle while it plays performs the change live.
+   - Wiggle a handle while it's paused, or hold it while it plays, to record the change.
 5. If you paused while performing, Syzygy says so and asks whether to keep the pauses.
-6. **+ Add** is a searchable list with everything else. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed.
-   - **Shape:** size, angle, stretch, skew, 3D tilt and the pivot
-   - **Look:** fades, opacity, reveal, shadow, blur, corners and color
-   - **Timing:** exact duration, delay, repeat (also back and forth) and bounce
-   - **Whole animation:** a matching exit, strength, more elements in the order you choose, and one of them on its own
-   - **Code:** Motion, CSS or a note for an agent
-7. Pick a version and press **Copy code**.
+6. **+ Add** is a searchable list with everything else. Point at an effect to try it on the element. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed.
+   - **Shape:** pop, wobble, size, angle, 3D tilt, stretch, skew, the pivot and overall strength
+   - **Timing:** exact duration, bounce, delay, repeat (also back and forth) and a matching exit
+   - **Looks:** fades, color and gradients, blur, shadow, corners, reveal and opacity
+   - **Groups:** more elements in the order you choose, and one of them on its own
+7. Pick a version and copy the code. **Show code** has React, CSS and a note for an agent.
+8. Click anything else to animate it too. Every element keeps its animation.
 
 You can go back to any step without losing your work.
 

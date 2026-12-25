@@ -1,15 +1,17 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
 export type Item = { id: FxId; name: string; what: string; words: string; knobs?: Knob[]; /** Nothing to set: it is there or it isn't. */ plain?: boolean; /** Dragging the element changes it while it is open. */ drag?: boolean };
 export const SECTIONS: [string, Item[]][] = [
   ['Shape', [
-    { id: 'size', name: 'Size', what: 'Grows or shrinks', words: 'scale zoom bigger smaller pop pulse', knobs: [{ key: 'scale', name: 'Size', unit: '%', min: 0, max: 2, preset: 0.6 }] },
-    { id: 'angle', name: 'Angle', what: 'Turns, like a wheel', words: 'rotate rotation spin wobble turn', knobs: [{ key: 'rotate', name: 'Angle', unit: '°', min: -180, max: 180, preset: -20 }] },
+    { id: 'pop', name: 'Pop', what: 'Grows for a moment and comes back', words: 'pulse beat bump scale size attention', plain: true },
+    { id: 'wobble', name: 'Wobble', what: 'Rocks from side to side and settles', words: 'shake wiggle jiggle rotate angle attention', plain: true },
+    { id: 'size', name: 'Size', what: 'Grows or shrinks', words: 'scale zoom bigger smaller', knobs: [{ key: 'scale', name: 'Size', unit: '%', min: 0, max: 2, preset: 0.6 }] },
+    { id: 'angle', name: 'Angle', what: 'Turns, like a wheel', words: 'rotate rotation spin turn', knobs: [{ key: 'rotate', name: 'Angle', unit: '°', min: -180, max: 180, preset: -20 }] },
     { id: 'tilt', name: 'Tilt', what: 'Turns away from you in 3D', words: '3d rotatex rotatey perspective flip depth card', drag: true, knobs: [{ key: 'rotateX', name: 'Forward and back', unit: '°', min: -90, max: 90, preset: 50 }, { key: 'rotateY', name: 'Side to side', unit: '°', min: -90, max: 90, preset: 0 }] },
     { id: 'stretch', name: 'Stretch', what: 'Wider or taller on its own', words: 'scale width height squash squeeze', knobs: [{ key: 'scaleX', name: 'Width', unit: '%', min: 0, max: 2, preset: 1.3 }, { key: 'scaleY', name: 'Height', unit: '%', min: 0, max: 2, preset: 0.7 }] },
     { id: 'skew', name: 'Skew', what: 'Leans to one side', words: 'shear slant italic', drag: true, knobs: [{ key: 'skewX', name: 'Sideways', unit: '°', min: -45, max: 45, preset: -20 }, { key: 'skewY', name: 'Up and down', unit: '°', min: -45, max: 45, preset: 0 }] },
