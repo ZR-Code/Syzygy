@@ -181,6 +181,11 @@ export function shape(raw: Spec, clock: Clock, kept: boolean, steps: Step[] = []
   return { spec: s, legs, on, back };
 }
 
+/** How long it seems to take: a spring looks finished before it has settled. */
+export const seems = (s: Spec) => Math.max(...[s.x, s.y].map(k => (k.kind === 'spring' && k.from !== k.to ? k.visual : 0))) || s.duration;
+/** The speed that makes it take exactly this long. */
+export const speedFor = (raw: Spec, clock: Clock, kept: boolean, steps: Step[], bounce: number | null, length: number) => seems(shape(adjust(raw, 1, bounce), clock, kept, steps).spec) / length;
+
 /** Gives the stretch between two shares of the time another feel. The path stays where it was. */
 function refeel(s: Spec, from: number, to: number, feel: Feel): Spec {
   const D = s.duration, L = s.lead!, movers = [s.x, s.y].filter(k => !still(k)), e = (u: number) => (u >= 1 ? 1 : feel === 'bouncy' ? spring(BOUNCE, 0.44, u) : bezier(FEELS[feel], u));
@@ -254,7 +259,7 @@ export function restart(samples: Sample[], from: Point, to: Point, end: Point): 
 }
 
 /** A saved take, from any version of Syzygy. */
-export type Saved = { take: Take; start: Point & Partial<Record<LayerId, number>> & Effects; version: VersionId; speed: number; bounce: number | null; pauses?: boolean; lead?: LeadId; fade?: boolean; fadeIn?: boolean; fadeOut?: boolean; layers?: Partial<Record<LayerId, LayerTake | null>>; muted?: Partial<Record<LeadId, boolean>>; /** The performance was deleted, in takes from before there were steps. */ gone?: boolean; poses?: Dot[]; end?: Partial<End>; baked?: boolean; steps?: Step[]; own?: Own };
+export type Saved = { take: Take; start: Point & Partial<Record<LayerId, number>> & Effects; version: VersionId; speed: number; /** Exact seconds, instead of a speed. */ length?: number; bounce: number | null; pauses?: boolean; lead?: LeadId; fade?: boolean; fadeIn?: boolean; fadeOut?: boolean; layers?: Partial<Record<LayerId, LayerTake | null>>; muted?: Partial<Record<LeadId, boolean>>; /** The performance was deleted, in takes from before there were steps. */ gone?: boolean; poses?: Dot[]; end?: Partial<End>; baked?: boolean; steps?: Step[]; own?: Own };
 /** Everything a saved take needs to play, with what older ones didn't have yet filled in. */
 export function playOf(t: Saved): Play {
   const lead = t.lead ?? 'move', hidden = { move: false, scale: false, rotate: false, ...t.muted }; if (t.gone) hidden[lead] = true;
@@ -262,5 +267,5 @@ export function playOf(t: Saved): Play {
 }
 /** What a saved take looks like. */
 export function open(t: Saved): Spec | null {
-  const g = understand(t.take); if (!g) return null; const kept = !!t.pauses && !!g.kept; return perform(adjust((kept ? g.kept! : g.joined)[t.version], t.speed, t.bounce), g.clock, kept, t.version !== 'close', playOf(t));
+  const g = understand(t.take); if (!g) return null; const kept = !!t.pauses && !!g.kept, raw = (kept ? g.kept! : g.joined)[t.version]; return perform(adjust(raw, t.length ? speedFor(raw, g.clock, kept, t.steps ?? [], t.bounce, t.length) : t.speed, t.bounce), g.clock, kept, t.version !== 'close', playOf(t));
 }

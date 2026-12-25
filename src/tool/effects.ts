@@ -1,0 +1,37 @@
+// Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
+import type { LayerId, Effects } from '../engine/layers.ts';
+
+export type FxId = 'size' | 'angle' | 'stretch' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'bounce' | 'group' | 'stay' | 'code' | 'wrong' | 'saved';
+export type Key = LayerId | keyof Effects;
+/** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
+export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
+export type Item = { id: FxId; name: string; what: string; words: string; knobs?: Knob[]; /** Nothing to set: it is there or it isn't. */ plain?: boolean };
+export const SECTIONS: [string, Item[]][] = [
+  ['Shape', [
+    { id: 'size', name: 'Size', what: 'Grows or shrinks', words: 'scale zoom bigger smaller pop pulse', knobs: [{ key: 'scale', name: 'Size', unit: '%', min: 0, max: 2, preset: 0.6 }] },
+    { id: 'angle', name: 'Angle', what: 'Turns, like a wheel', words: 'rotate rotation spin wobble turn', knobs: [{ key: 'rotate', name: 'Angle', unit: '°', min: -180, max: 180, preset: -20 }] },
+    { id: 'stretch', name: 'Stretch', what: 'Wider or taller on its own', words: 'scale width height squash squeeze', knobs: [{ key: 'scaleX', name: 'Width', unit: '%', min: 0, max: 2, preset: 1.3 }, { key: 'scaleY', name: 'Height', unit: '%', min: 0, max: 2, preset: 0.7 }] },
+  ]],
+  ['Look', [
+    { id: 'fadeIn', name: 'Fade in', what: 'Appears as it moves', words: 'opacity transparent show', plain: true },
+    { id: 'fadeOut', name: 'Fade out', what: 'Disappears at the end', words: 'opacity transparent hide', plain: true },
+    { id: 'blur', name: 'Blur', what: 'Comes into focus', words: 'filter soft sharp', knobs: [{ key: 'blur', name: 'Blur', unit: 'px', min: 0, max: 24, preset: 10 }] },
+    { id: 'corners', name: 'Corners', what: 'Rounder or sharper corners', words: 'border radius round pill', knobs: [{ key: 'radius', name: 'Corners', unit: 'px', min: 0, max: 24, preset: 40 }] },
+    { id: 'color', name: 'Color', what: 'Changes from one color to another', words: 'background tint colour text' },
+  ]],
+  ['Timing', [
+    { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
+    { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
+  ]],
+  ['Whole animation', [
+    { id: 'group', name: 'More elements', what: 'Others do the same, one after another', words: 'group stagger several list together add others' },
+    { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
+  ]],
+  ['Code and takes', [
+    { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
+    { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
+    { id: 'saved', name: 'Saved takes', what: 'See how many there are, or delete them', words: 'delete forget history privacy' },
+  ]],
+];
+export const ITEMS = SECTIONS.flatMap(s => s[1]), item = (id: FxId) => ITEMS.find(q => q.id === id)!;
+export const find = (q: string): [string, Item[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); return SECTIONS.map(([t, all]): [string, Item[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };
