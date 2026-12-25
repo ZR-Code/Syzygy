@@ -1,7 +1,9 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text' | 'keep';
+/** A saved animation in the list, by its name. */
+export type Use = `use:${string}`; export type Row = Omit<Item, 'id'> & { id: FxId | Use };
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -20,6 +22,7 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
   ]],
   ['Timing', [
+    { id: 'when', name: 'When it plays', what: 'Change what starts it: hover, press, scroll, open', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
     { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
@@ -37,16 +40,21 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'opacity', name: 'Opacity', what: 'Partly see-through, at any moment', words: 'transparent alpha fade', knobs: [{ key: 'opacity', name: 'Opacity', unit: '%', min: 0, max: 1, preset: 0.3 }] },
   ]],
   ['Groups', [
+    { id: 'text', name: 'Word by word', what: 'Its words or letters, one after another', words: 'text letter letters characters split headline title typewriter stagger type' },
     { id: 'group', name: 'More elements', what: 'Others do the same, one after another', words: 'group stagger several list together add others' },
     { id: 'solo', name: 'One on its own', what: 'Change one of them, the others stay', words: 'single individual separate different override element' },
   ]],
+  ['Yours', []],
 ];
 /** Not effects. They are at the foot of the list, and the search finds them. */
 export const REST: Item[] = [
-  { id: 'over', name: 'Start over', what: 'Takes this animation away', words: 'reset clear delete remove restart', plain: true },
-  { id: 'saved', name: 'Saved takes', what: 'See how many there are, or delete them', words: 'delete forget history privacy' },
-  { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
-  { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
+  { id: 'keep', name: 'Save to use again', what: 'Name it, then put it on other elements', words: 'reuse preset template library name store copy same another apply animation recordings' },
+  { id: 'over', name: 'Start over', what: 'Only this element. The others keep theirs', words: 'reset clear delete remove restart', plain: true },
+  { id: 'saved', name: 'Delete recordings', what: 'What your hand did, kept only on this computer', words: 'saved takes forget history privacy' },
+  { id: 'wrong', name: 'It misread my hand', what: 'Marks this recording as misunderstood', words: 'wrong mistake feedback not what i meant', plain: true },
+  { id: 'code', name: 'Code', what: 'Copy as Motion, CSS, GSAP or a note for your agent', words: 'export format show react css motion gsap agent' },
 ];
 export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
-export const find = (q: string): [string, Item[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); return [...SECTIONS, ...(w.length ? [['Other', REST] as [string, Item[]]] : [])].map(([t, all]): [string, Item[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };
+/** What a search asks for although it can't be added here. */
+export const asked = (q: string, id: FxId) => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean), i = item(id); return w.length > 0 && w.every(p => p.length > 2 && `${i.name} ${i.words}`.toLowerCase().includes(p)) };
+export const find = (q: string, named: string[] = []): [string, Row[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); const yours = named.map((n): Row => ({ id: `use:${n}`, name: n, what: 'In place of what it does now', words: 'saved reuse use again preset' })); return [...SECTIONS.map(([t, all]): [string, Row[]] => [t, t === 'Yours' ? [...all, ...yours] : all]), ...(w.length ? [['Other', REST] as [string, Row[]]] : [])].map(([t, all]): [string, Row[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };

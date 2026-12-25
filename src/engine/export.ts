@@ -3,17 +3,19 @@ import { NORMAL, PROPS, type Bezier, type Part, type Pose, type Spec, type Track
 import { clip, EYE, first, INNER, last, settle, shadow, spring, still, stop, whole } from './play.ts';
 import { even } from './layers.ts';
 import { describe } from './understand.ts';
+import { complete, returns, roams, type Trigger } from './trigger.ts';
+import { gsapBody, gsapHead, toGsap } from './gsap.ts';
 import { alike, css as paint, draw, isFill, placed, read } from './paint.ts';
 
-const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
-const same = (a: Bezier, b: Bezier) => a.every((v, i) => v === b[i]), LINEAR: Bezier = [0, 0, 1, 1];
-const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_, __, c) => c.toUpperCase()).replace(/[^a-z0-9]/gi, ''), kebab = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+export const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
+export const same = (a: Bezier, b: Bezier) => a.every((v, i) => v === b[i]), LINEAR: Bezier = [0, 0, 1, 1];
+export const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_, __, c) => c.toUpperCase()).replace(/[^a-z0-9]/gi, ''), kebab = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
 /** A key-framed value that begins or rests at one place is written once. */
 const jsEase = (e: Bezier) => (same(e, LINEAR) ? '"linear"' : `[${e.map(v => n(v, 2)).join(', ')}]`);
-function transition({ track: k, duration, delay }: Part, group: Group | undefined, s: Spec, text = false): string {
+function transition({ track: k, duration, delay }: Part, group: Group | undefined, s: Spec, text = false, /** It can turn round halfway. Then a spring begins without what is left of the speed it had, or it would first go the wrong way. */ turns = false): string {
   const again = s.loop ? `, repeat: ${s.loop.times ? s.loop.times - 1 : 'Infinity'}${s.loop.back ? ', repeatType: "reverse"' : ''}` : ''; const after = group ? `${delay ? `${sec(delay)} + ` : ''}order * ${sec(group.gap)}` : sec(delay), wait = delay || group ? `delay: ${after}, ` : '';
-  if (k.kind === 'spring') return `{ type: "spring", ${wait}visualDuration: ${sec(k.visual)}, bounce: ${n(k.bounce, 2)}${text ? ', restDelta: 0.02, restSpeed: 0.02' : ''} }`; // a spring on a value with a unit would stop too early
+  if (k.kind === 'spring') return `{ type: "spring", ${wait}visualDuration: ${sec(k.visual)}, bounce: ${n(k.bounce, 2)}${turns ? ', velocity: 0' : ''}${text ? ', restDelta: 0.02, restSpeed: 0.02' : ''} }`; // a spring on a value with a unit would stop too early
   if (k.kind === 'ease') return `{ ${wait}duration: ${sec(duration)}, ease: ${jsEase(k.ease)}${again} }`;
   const one = k.eases.every(e => same(e, k.eases[0]));
   return `{\n      ${wait ? `delay: ${after},\n      ` : ''}duration: ${sec(duration)},\n      times: [${k.times.map(v => n(v)).join(', ')}],\n      ease: ${one ? jsEase(k.eases[0]) : `[${k.eases.map(jsEase).join(', ')}]`}${again.replace(/, (repeat\w*:)/g, ',\n      $1')},\n    }`;
@@ -23,6 +25,8 @@ const short = (k: Track): Track => (k.kind === 'keys' && k.values.length === 2 &
 type Line = Part & { key: keyof Pose };
 /** Everything the animation touches, in the order Motion applies it. */
 const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, track: s[key], delay: (s.wait ?? 0) + (s.delay ?? 0), duration: s.duration })), ...PROPS.flatMap(key => (s[key] ? [{ key, ...s[key], delay: s[key].delay + (s.delay ?? 0), track: short(s[key].track) }] : []))].filter(l => !(still(l.track) && first(l.track) === NORMAL[l.key]));
+/** One of them, even when it does nothing. */
+export const lineOf = (q: Spec, k: keyof Pose): Line | undefined => lines(q).find(l => l.key === k) ?? (k === 'x' || k === 'y' ? { key: k, track: q[k], delay: (q.wait ?? 0) + (q.delay ?? 0), duration: q.duration } : q[k] && { key: k, ...q[k], delay: q[k].delay + (q.delay ?? 0), track: short(q[k].track) });
 /** Where a value rests. Whole turns look like none. */
 const rests = (l: Line, s: Spec) => { const v = stop(s) ? last(l.track) : first(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
 const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100, shadow: 1, reveal: 2 }; // about how many px one unit moves an edge
@@ -34,75 +38,197 @@ function coarse({ track: k, key }: Line): boolean {
 }
 
 /** Several elements doing the same, each a little after the one before. */
-export type Group = { gap: number; names: string[]; /** How many come before each of them. In the order of the names when there is none. */ places?: number[] };
-const place = (g: Group, i: number) => g.places?.[i] ?? i, order = (g: Group) => g.names.map((q, i) => `${place(g, i)} ${q}`).join(', '), turnBy = (g: Group) => [...new Set(g.names.map((_, i) => place(g, i)))].sort((a, b) => a - b).map(p => g.names.filter((_, i) => place(g, i) === p).join(' and ')).join(', ');
+export type Group = { gap: number; names: string[]; /** How many come before each of them. In the order of the names when there is none. */ places?: number[]; /** It is one element, and its words or letters take turns. `tag` is what the element is. */ text?: Text };
+export type Text = { by: 'word' | 'letter'; tag: string };
+/** Who does it, at the start of a sentence. */
+export const whom = (name: string, g?: Group) => (g?.text ? `Each ${g.text.by} of the ${name.toLowerCase()}` : `The ${name.toLowerCase()}`);
+const place = (g: Group, i: number) => g.places?.[i] ?? i; export const order = (g: Group) => g.names.map((q, i) => `${place(g, i)} ${q}`).join(', '), turnBy = (g: Group) => [...new Set(g.names.map((_, i) => place(g, i)))].sort((a, b) => a - b).map(p => g.names.filter((_, i) => place(g, i) === p).join(' and ')).join(', ');
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
 const srgb = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? paint(s.palette![Math.round(v)], css ? undefined : srgb) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
+export const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? paint(s.palette![Math.round(v)], css ? undefined : srgb) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
 /** Does its color use a gradient? */
-const filled = (s?: Spec | null) => !!s?.color && s.palette!.some(isFill), onText = (...all: (Spec | null | undefined)[]) => all.some(s => filled(s) && s!.paint === 'color');
+export const filled = (s?: Spec | null) => !!s?.color && s.palette!.some(isFill), onText = (...all: (Spec | null | undefined)[]) => all.some(s => filled(s) && s!.paint === 'color');
 /** A way in and a way out write their colors the same way, so one can go on from the other. */
 export function matched(s: Spec, exit?: Spec | null): [Spec, Spec | null | undefined] {
   if (!exit || !(filled(s) || filled(exit))) return [s, exit]; const a = s.palette ?? [], all = alike([...a, ...(exit.palette ?? [])]); return [{ ...s, ...(a.length && { palette: all.slice(0, a.length) }) }, { ...exit, ...(exit.palette && { palette: all.slice(a.length) }) }];
 }
 const hexes = (all: string[]) => all.flatMap(c => (isFill(c) ? read(c).stops.map(q => q.color) : [c])).filter((c, i, a) => (all.some(isFill) ? a.indexOf(c) === i : c !== a[i - 1]));
-const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s) ? 'backgroundImage' : s.paint!) : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
+export const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s) ? 'backgroundImage' : s.paint!) : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
 
 /** What each part of a transform is called, as a CSS variable. */
-const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
+export const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
 /** Motion puts these in an order of its own, which stretches a turned element out of shape and tilts it differently across the page. Then the code writes the transform itself, in the order of the preview. Null when the order makes no difference. */
-function ordered(keys: (keyof Pose)[]): string | null {
-  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY'))) return null;
+export function ordered(keys: (keyof Pose)[], /** GSAP has one more: it leans differently, and stretching is resizing there. */ gsap = false): string | null {
+  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY')) && !(gsap && (has('skewX', 'skewY') || (has('scaleX', 'scaleY') && has('scale'))))) return null;
   const one = (k: keyof Pose) => (has(k) ? [`${k === 'x' || k === 'y' ? `translate${k.toUpperCase()}` : k}(var(${VARS[k]![0]}))`] : []); return [...one('x'), ...one('y'), ...one('rotate'), ...one('scale'), ...(tilt ? [`perspective(${EYE}px)`] : []), ...INNER.flatMap(one)].join(' ');
 }
 
 /** Where the entrance leaves a value, so that the exit can go on from there. */
-const after = (s: Spec, k: keyof Pose) => (k === 'x' || k === 'y' ? (stop(s) ? last(s[k]) : first(s[k])) : s[k] ? (stop(s) ? last(s[k].track) : first(s[k].track)) : NORMAL[k]);
+export const after = (s: Spec, k: keyof Pose) => (k === 'x' || k === 'y' ? (stop(s) ? last(s[k]) : first(s[k])) : s[k] ? (stop(s) ? last(s[k].track) : first(s[k].track)) : NORMAL[k]);
 /** What the exit has to do. Parts that only hold what is there already are left out, and what has to jump back is put in. */
 function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else than where it is. */ jump: boolean })[] {
   const all = lines(exit), key = (q: Spec, k: keyof Pose, v: number) => (k === 'color' && v >= 0 ? q.palette![Math.round(v)] : Math.round(v * 1000) / 1000), gone = lines(s).filter(l => after(s, l.key) !== NORMAL[l.key] && !all.some(q => q.key === l.key) && l.key !== 'radius' && l.key !== 'color').map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } }));
   return [...all, ...gone].map(l => ({ ...l, jump: key(exit, l.key, first(l.track)) !== key(s, l.key, after(s, l.key)) })).filter(l => l.jump || !still(l.track));
 }
 
-export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null): string {
-  const [spec, exit] = matched(from, goes), s = spec.loop ? even(spec) : spec, out = exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
+/** What starts it, in one line for whoever reads the code. */
+export const START: Partial<Record<Trigger, string>> = { hover: 'It plays every time the mouse comes to it.', press: 'It plays every time it is pressed.', view: 'It plays once, when it scrolls into view.', open: 'It plays when it opens, and leaves when it closes: set `open`.' };
+export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load'): string {
+  const [spec, exit0] = matched(from, goes), turns = when === 'open' && !!exit0, both = !!exit0 && (turns || returns(when)), whole = both ? complete(spec, exit0) : spec, s = whole.loop ? even(whole) : whole, exit = turns ? complete(exit0, spec) : exit0, all = turns ? [...new Set([...lines(s), ...lines(exit!)].map(l => l.key))] : [], out = turns ? all.map(k => ({ ...lineOf(exit!, k)!, jump: leaving(s, exit!).some(l => l.key === k && l.jump) })) : exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
   // With a written-out transform, everything in it needs a value from the start.
-  const extra = shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
-  const C = pascal(name), use = [...lines(s), ...extra], live = use.filter(l => !still(l.track)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(l.key in s ? s : exit ?? s, l.key)), say = (l: Line, v: number, from = s) => { const q = write(from, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
-  const rest = use.map(l => `${id(l)}: ${say(l, rests(l, s))}`).join(', '), t = live.map(l => transition(l, group, s, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l, s) === NORMAL[l.key]);
+  const extra = turns ? all.filter(k => !lines(s).some(q => q.key === k)).map(k => lineOf(s, k)!) : shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
+  const text = group?.text, waits = returns(when), through = waits && !exit, away = !text && when !== 'press' && when !== 'load' && when !== 'open' && roams(s, exit); // `through`: it plays from start to end every time
+  const C = pascal(name), use = [...lines(s), ...extra], live = turns ? use : use.filter(l => !still(l.track)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(l.key in s ? s : exit ?? s, l.key)), say = (l: Line, v: number, from = s) => { const q = write(from, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map((v, i) => (!i && when === 'open' && !s.loop ? 'null' : say(l, v))).join(', ')}]` : (through || (when !== 'load' && s.loop)) && !still(l.track) ? `[${say(l, l.track.from)}, ${say(l, l.track.to)}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
+  const rest = use.map(l => `${id(l)}: ${say(l, rests(l, s))}`).join(', '), t = live.map(l => transition(l, group, s, !!shape && !!VARS[l.key]?.[1], turns)), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l, s) === NORMAL[l.key]);
   const origin = s.origin ?? exit?.origin, body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
-  const way = out.map(l => { const k = l.track, own = !use.some(q => q.key === l.key) && !(VARS[l.key] || l.key === 'opacity'), at = still(k) ? say(l, first(k), exit!) : k.kind === 'keys' ? `[${k.values.map(v => say(l, v, exit!)).join(', ')}]` : l.jump || own ? `[${say(l, k.from, exit!)}, ${say(l, k.to, exit!)}]` : say(l, k.to, exit!); return `${id(l)}: ${at}` }), t2 = out.map(l => (still(l.track) ? '{ duration: 0 }' : transition(l, group, exit!, !!shape && !!VARS[l.key]?.[1]))), one2 = t2.every(q => q === t2[0]);
+  const way = out.map(l => { const k = l.track, own = !use.some(q => q.key === l.key) && !(VARS[l.key] || l.key === 'opacity'), at = still(k) && !(turns && l.jump) ? say(l, first(k), exit!) : k.kind === 'keys' ? `[${k.values.map((v, i) => (!i && when === 'open' && !l.jump ? 'null' : say(l, v, exit!))).join(', ')}]` : l.jump || own ? `[${say(l, k.from, exit!)}, ${say(l, k.to, exit!)}]` : say(l, k.to, exit!); return `${id(l)}: ${at}` }), t2 = out.map(l => (still(l.track) && !turns ? '{ duration: 0 }' : transition(l, group, exit!, !!shape && !!VARS[l.key]?.[1], turns))), one2 = t2.every(q => q === t2[0]);
   const leave = exit ? `\n  exit: {${way.map(q => `\n    ${q},`).join('')}\n    transition: ${one2 ? (t2[0] ?? '{ duration: 0 }').replace(/\n {4}/g, '\n      ').replace(/\n {6}\}$/, '\n    }') : `{\n${out.map((l, i) => `      ${id(l)}: ${t2[i].replace(/\n/g, '\n  ')},`).join('\n')}\n    }`},\n  },` : '', exact = (all: Line[], same: boolean) => same && !all.some(l => !(shape && VARS[l.key]) && coarse(l));
   const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(origin ? [`transformOrigin: "${origin.map(v => `${n(v)}%`).join(' ')}"`] : []), ...(onText(s, exit) ? ['backgroundClip: "text"', 'WebkitTextFillColor: "transparent"'] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
-  return `// ${describe(s, `The ${name.toLowerCase()}`)}${exit ? `
-// On its way out: ${describe(exit, `the ${name.toLowerCase()}`)}
+  const colors = [...live, ...out].some(l => l.key === 'color') ? `
+// The colors: ${hexes([...(live.some(l => l.key === 'color') ? s.palette! : []), ...(out.some(l => l.key === 'color') ? exit!.palette! : [])]).join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
+` : '', written = shape ? `
+// The transform is written out below, so its parts come in the same order as in the preview. Motion animates each part.
+` : '', wake = when === 'hover' ? 'whileHover' : 'whileTap', word = when === 'hover' ? 'hover' : 'press';
+  // Its words or letters. The spaces between them stay as they are, so the lines break where they did.
+  const words = {
+    args: (more: string[] = []) => `{ ${[...more.map(q => q.split(':')[0]), 'children', '...props'].join(', ')} }: Omit<HTMLMotionProps<"${text?.tag}">, "children"> & { ${[...more, 'children: string'].join('; ')} }`,
+    body: (parent: string, given: string, wrap: [string, string] = ['', '']) => { const tag = `motion.${text!.tag}`, style = `style={{ display: "inline-block"${looks.map(q => `, ${q}`).join('')} }}`, piece = (key: string, order: string, what: string, pad: string) => `<motion.span\n${pad}  key={${key}}\n${pad}  ${style}\n${pad}  ${given.replace(/ORDER/g, order)}\n${pad}>{${what}}</motion.span>`; return `${text!.by === 'letter' ? '\n  let order = 0;' : ''}
+  return ${wrap[0] || '('}
+    <${tag}${parent} {...props}>${text!.by === 'word' ? `
+      {children.trim().split(/(\\s+)/).map((word, i) => word.trim() ? (
+        ${piece('i', 'i / 2', 'word', '        ')}
+      ) : word)}` : `
+      {/* The whole text, for screen readers. */}
+      <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>{children}</span>
+      {children.trim().split(/(\\s+)/).map((word, i) => word.trim() ? (
+        <span key={i} aria-hidden style={{ display: "inline-block", whiteSpace: "nowrap" }}>
+          {[...word].map((letter, j) => (
+            ${piece('j', 'order++', 'letter', '            ')}
+          ))}
+        </span>
+      ) : word)}`}
+    </${tag}>
+  ${wrap[1] || ')'};` },
+  };
+  if (waits && exit) {
+    // Two states. Motion goes from one to the other from wherever it is, so it can turn round halfway.
+    const two = lines(exit); let smooth = false; const keys = [...new Set([...lines(s), ...two].map(l => l.key))], state = (nm: string, q: Spec, all: Line[], end: (k: keyof Pose) => string) => {
+      const say2 = (k: keyof Pose) => all.find(l => l.key === k) ?? lineOf(q, k), items = keys.map(k => { const l = say2(k); return `${id({ key: k } as Line)}: ${!l ? end(k) : q.loop ? goal(l) : l.track.kind === 'keys' ? `[null, ${l.track.values.slice(1).map(v => say(l, v, q)).join(', ')}]` : say(l, l.track.to, q)}` }), ts = keys.map(k => { const l = say2(k); return l ? transition(l, text && group, q, !!shape && !!VARS[k]?.[1], true) : '{ duration: 0 }' }), all1 = ts.every(t => t === ts[0]); if (!all1 || keys.some(k => { const l = say2(k); return l && !(shape && VARS[k]) && coarse(l) })) smooth = true;
+      return `  ${nm}: {${items.map(t => `\n    ${t},`).join('')}\n    transition: ${all1 ? ts[0].replace(/\n {4}/g, '\n      ').replace(/\n {6}\}$/, '\n    }') : `{\n${keys.map((k, i) => `      ${id({ key: k } as Line)}: ${ts[i].replace(/\n/g, '\n  ')},`).join('\n')}\n    }`},\n  },`;
+    }, bare = (q: Spec, k: keyof Pose) => { const own = { key: k, delay: 0, duration: 0, track: { kind: 'ease', from: 0, to: 0, ease: LINEAR } } as Line; return say(own, k === 'color' ? 0 : NORMAL[k], q) }, at0 = (k: keyof Pose) => { const l = lines(s).find(l => l.key === k); return l ? say(l, first(l.track)) : bare(exit, k) }, at1 = (k: keyof Pose) => { const l = lines(s).find(l => l.key === k); return l ? say(l, stop(s) ? last(l.track) : first(l.track)) : bare(exit, k) }, fixed = (get: (k: keyof Pose) => string) => `{ ${keys.map(k => `${id({ key: k } as Line)}: ${get(k)}`).join(', ')}, transition: { duration: 0 } }`;
+    const two2 = `${state('rest', exit, two, k => bare(s.color ? s : exit, k))}\n${state(word, s, lines(s), at1)}`, part = `variants={reduced ? still : moves${text ? '(ORDER)' : ''}}${smooth ? (text ? ' ' : '\n' + (away ? '        ' : '      ')) + 'onUpdate={exact}' : ''}`;
+    return `// ${describe(s, whom(name, group))}
+// It plays ${when === 'hover' ? 'while the mouse is on it' : 'while it is pressed'}, and goes back from wherever it is when that ends.
+import { motion, useReducedMotion, type HTMLMotionProps, type Variants } from "motion/react";
+
+${text ? `// Each ${text.by} starts later than the one before.\nconst moves = (order: number) => ({` : 'const moves = {'}
+${two2}
+}${text ? ')' : ''} satisfies Variants;
+
+// With reduced motion it changes at once.
+const still = {
+  rest: ${fixed(at0)},
+  ${word}: ${fixed(at1)},
+} satisfies Variants;
+${smooth ? `
+// Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
+const exact = () => {};
+` : ''}${colors}${written}
+export function ${C}Motion(${text ? words.args() : 'props: HTMLMotionProps<"div">'}) {
+  const reduced = useReducedMotion();${text ? words.body(` initial={false} animate="rest" ${wake}="${word}"`, part) : `
+  return (${away ? `
+    // This box stays in place, so the movement can't pull it away from the mouse.
+    <motion.div initial={false} animate="rest" ${wake}="${word}">
+      <motion.div
+        ${part}
+        {...props}${own.replace(/\n {6}/, '\n        ')}
+      />
+    </motion.div>` : `
+    <motion.div
+      initial={false}
+      animate="rest"
+      ${wake}="${word}"
+      ${part}
+      {...props}${own}
+    />`}
+  );`}
+}
+`;
+  }
+  const calm = `{ initial: false, animate: { ${rest} } }`, extras = [...(when === 'open' ? ['open'] : []), ...(group ? ['order = 0'] : [])], types = [...(when === 'open' ? ['open: boolean'] : []), ...(group ? ['order?: number'] : [])], args = extras.length ? `{ ${extras.join(', ')}, ...props }: HTMLMotionProps<"div"> & { ${types.join('; ')} }` : 'props: HTMLMotionProps<"div">';
+  const el = (pad: string, given: string, more = '') => `<motion.div${more}\n${pad}  ${given}\n${pad}  {...props}${own.replace(/\n {6}/, `\n${pad}  `)}\n${pad}/>`, tag = when === 'press' ? 'onTapStart' : 'onHoverStart';
+  const steady = exact(live, one) && exact(out, one2), body2 = text ? (through ? `
+  const controls = useAnimationControls();${words.body(` initial="wait" animate={controls} ${tag}={() => void controls.start("play")}`, `variants={reduced ? still : moves(ORDER)}${exact(live, one) ? '' : ' onUpdate={exact}'}`)}` : when === 'view' ? `
+  const area = useRef<HTMLElementTagNameMap["${text.tag}"]>(null), seen = useInView(area, { once: true, amount: 0.3 });${words.body(' ref={area}', `{...(reduced ? ${calm} : seen ? moves(ORDER) : { initial: moves(0).initial })}`)}` : words.body(when === 'open' && exit ? ` key="${kebab(name)}"` : '', `{...(reduced ? ${normal && !shape ? '{}' : calm} : moves(ORDER))}`, when === 'open' ? (exit ? ['<AnimatePresence>{open && (', ')}</AnimatePresence>'] : ['open && (', ')']) : undefined)) : through ? `
+  const controls = useAnimationControls(), { initial, animate, transition${exact(live, one) ? '' : ', onUpdate'} } = moves;
+  const play = () => void controls.start(animate, reduced ? { duration: 0 } : transition);
+  return (${away ? `
+    // This box stays in place, so the movement can't pull it away from the mouse.
+    <motion.div onHoverStart={play}>
+      ${el('      ', `initial={initial} animate={controls}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}
+    </motion.div>` : `
+    ${el('    ', `initial={initial} animate={controls} ${tag}={play}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}`}
+  );` : when === 'view' && away ? `
+  const area = useRef<HTMLDivElement>(null), seen = useInView(area, { once: true, amount: 0.3 });${group ? '\n  const { animate, ...wait } = moves(order);' : '\n  const { animate, ...wait } = moves;'}
+  return (
+    // This box stays in place, so it is in view even while the element inside waits somewhere else.
+    <div ref={area}>
+      ${el('      ', `{...(reduced ? ${calm} : { ...wait, ...(seen && { animate }) })}`)}
+    </div>
+  );` : when === 'open' ? `
+  return ${exit ? '<AnimatePresence>{' : ''}open && (
+    ${el('    ', `{...(reduced ? ${normal && !shape ? '{}' : calm} : ${use2})}`, exit ? `\n      key="${kebab(name)}"` : '')}
+  )${exit ? '}</AnimatePresence>' : ''};` : `
+  return ${normal && !own ? `<motion.div {...(reduced ? {} : ${use2})} {...props} />` : `(
+    <motion.div
+      {...(reduced ? ${normal && !shape ? '{}' : calm} : ${use2})}
+      {...props}${own}
+    />
+  )`};`;
+  const head = `// ${describe(s, whom(name, group))}${START[when] ? `\n// ${START[when]}` : ''}`;
+  if (text && through) return `${head}
+import { motion, useAnimationControls, useReducedMotion, type HTMLMotionProps, type Variants } from "motion/react";
+
+// Each ${text.by} starts later than the one before.
+const moves = (order: number) => ({
+  wait: { ${start} },
+  play: {
+    ${end},
+    transition: ${(one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body).replace(/\n/g, '\n  ')},
+  },
+}) satisfies Variants;
+
+// With reduced motion it changes at once.
+const still = { wait: { ${start} }, play: { ${rest}, transition: { duration: 0 } } } satisfies Variants;
+${exact(live, one) ? '' : `
+// Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
+const exact = () => {};
+`}${colors}${written}
+export function ${C}Motion(${words.args()}) {
+  const reduced = useReducedMotion();${body2}
+}
+`;
+  return `// ${describe(s, whom(name, group))}${START[when] ? `\n// ${START[when]}` : ''}${exit ? `
+// On its way out: ${describe(exit, whom(name, group))}${when === 'open' ? '' : `
 // It can only leave when it is directly inside AnimatePresence, also from "motion/react":
-// <AnimatePresence>{open && <${C}Motion key="${kebab(name)}" />}</AnimatePresence>` : ''}
-import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
-${group ? `
+// <AnimatePresence>{open && <${C}Motion key="${kebab(name)}" />}</AnimatePresence>`}` : ''}
+import { ${[...(when === 'open' && exit ? ['AnimatePresence'] : []), 'motion', ...(through ? ['useAnimationControls'] : []), ...(when === 'view' && (away || text) ? ['useInView'] : []), 'useReducedMotion'].join(', ')}, type HTMLMotionProps } from "motion/react";
+${when === 'view' && (away || text) ? 'import { useRef } from "react";\n' : ''}${text ? `
+// Each ${text.by} starts later than the one before.
+const moves = (order: number) => ({` : group ? `
 // Give each one its place in the row: ${order(group)}.
 const moves = (order: number) => ({` : `
 const moves = {`}
   initial: { ${start} },
-  animate: { ${end} },
-  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${leave}${exact(live, one) && exact(out, one2) ? '' : `
+  ${when === 'view' && !away && !text ? 'whileInView' : 'animate'}: { ${end} },${when === 'view' && !away && !text ? '\n  viewport: { once: true, amount: 0.3 },' : ''}
+  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${leave}${steady ? '' : `
   // Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
   onUpdate: () => {},`}
 ${group ? '}) satisfies HTMLMotionProps<"div">' : '} satisfies HTMLMotionProps<"div">'};
-${[...live, ...out].some(l => l.key === 'color') ? `
-// The colors: ${hexes([...(live.some(l => l.key === 'color') ? s.palette! : []), ...(out.some(l => l.key === 'color') ? exit!.palette! : [])]).join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
-` : ''}${shape ? `
-// The transform is written out below, so its parts come in the same order as in the preview. Motion animates each part.
-` : ''}
-export function ${C}Motion(${group ? '{ order = 0, ...props }: HTMLMotionProps<"div"> & { order?: number }' : 'props: HTMLMotionProps<"div">'}) {
-  const reduced = useReducedMotion();
-  return ${normal && !own ? `<motion.div {...(reduced ? {} : ${use2})} {...props} />` : `(
-    <motion.div
-      {...(reduced ? ${normal && !shape ? '{}' : `{ initial: false, animate: { ${rest} } }`} : ${use2})}
-      {...props}${own}
-    />
-  )`};
+${colors}${written}
+export function ${C}Motion(${text ? words.args(when === 'open' ? ['open: boolean'] : []) : args}) {
+  const reduced = useReducedMotion();${body2}
 }
 `;
 }
@@ -153,45 +279,126 @@ function rules(spec: Spec, id: string, group?: Group) {
   for (const l of more) { const key = l.key as keyof typeof NAME, vary = key === 'color' && fill; if (vary && !fill.decls.length) continue; out.push(frames(`${id}-${NAME[key]}`, l.track, v => (vary ? fill.set(v) : `${line(l.key, v)};`))); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
   const away = rest.x || rest.y, ends = more.filter(l => rests(l, s) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l, s))};`).join('') + (inside.some(l => rests(l, s) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l, s))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
-  return { parts, adds, out: [...(fill?.decls.length ? [fill.decls.join('\n')] : []), ...out], look: fill ? `\n  background-image: ${fill.image};${s.paint === 'color' ? '\n  -webkit-background-clip: text;\n  background-clip: text;\n  -webkit-text-fill-color: transparent;' : ''}` : '', moving: !!fill?.decls.length, rest: `${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends}` };
+  const both = (get: (k: Track, l: Line) => number, p = { x: first(s.x), y: first(s.y) }) => { const all = more.filter(l => first(l.track) !== NORMAL[l.key] || rests(l, s) !== NORMAL[l.key]), deeper = all.filter(l => deep(l.key)); return `${first(s.x) || first(s.y) || away ? ` translate: ${px(p.x)} ${px(p.y)};` : ''}${all.filter(l => !deep(l.key)).map(l => ` ${line(l.key, get(l.track, l))};`).join('')}${deeper.length ? ` transform: ${deeper.map(l => fn(l.key, get(l.track, l))).join(' ')};` : ''}` };
+  return { parts, adds, out: [...(fill?.decls.length ? [fill.decls.join('\n')] : []), ...out], look: fill ? `\n  background-image: ${fill.image};${s.paint === 'color' ? '\n  -webkit-background-clip: text;\n  background-clip: text;\n  -webkit-text-fill-color: transparent;' : ''}` : '', moving: !!fill?.decls.length, rest: `${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends}`,
+    /** Only when it waits for something: how it looks before that, and after it. */ wait: both(first), on: both((_, l) => rests(l, s), rest) };
 }
 
 /** Before that, a gradient jumps from one color to the next instead of blending. */
 export const NEEDS = 'The gradient blends in Chrome 85, Safari 16.4, Firefox 128 and later. Older ones show it without blending.';
-export function toCss(from: Spec, name = 'Card', group?: Group, goes?: Spec | null): string {
-  const [spec, exit] = matched(from, goes), id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
-  return `/* ${describe(spec, `The ${name.toLowerCase()}`)} */${b ? `
-/* On its way out: ${describe(exit!, `the ${name.toLowerCase()}`)}
-   CSS can't take it off the page. Add the class, wait until it is done, then remove it:
-   el.classList.add("leaving"); await Promise.all(el.getAnimations().map(a => a.finished)); el.remove(); */` : ''}${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}${a.moving || b?.moving ? `\n/* ${NEEDS} */` : ''}
-.${id} {
-${list(a, add(a))}${origin ? `\n  transform-origin: ${origin.map(v => `${n(v)}%`).join(' ')};` : ''}${a.look}
+/** CSS can't notice most of these by itself. */
+export const SCRIPT = 'CSS can’t notice this by itself. The few lines of script that do are in the code.', LATE = 'If it ends early, CSS plays to the end before it goes back. Motion turns round at once.';
+export const SPLIT = 'CSS can’t split text by itself. The script that does is in the code.';
+/** Puts every word, and every letter if it is asked, in a box of its own. */
+const splitter = (id: string, { by }: Text) => `for (const el of document.querySelectorAll(".${id}")) {
+  const make = (kind, text) => Object.assign(document.createElement("span"), { className: "${id}-" + kind, textContent: text });
+  const text = el.textContent.trim();
+  let order = 0;
+  const turn = (box) => { box.style.setProperty("--order", order++); return box; };
+  el.replaceChildren(${by === 'letter' ? `make("whole", text), ` : ''}...text.split(/(\\s+)/).map(word => {
+    if (!word.trim()) return word;${by === 'letter' ? `
+    const box = make("word", "");
+    box.ariaHidden = "true"; // screen readers get the whole text
+    box.append(...[...word].map(letter => turn(make("letter", letter))));
+    return box;` : `
+    return turn(make("word", word));`}
+  }));
+}`;
+function script(id: string, when: Trigger, two: boolean, away: boolean, loop?: Spec['loop'], text?: Text): string {
+  return text ? one().replace(/getAnimations\(\)/g, 'getAnimations({ subtree: true })') : one(); function one(): string {
+  const all = `document.querySelectorAll(".${id}")`, area = away ? 'el.parentElement' : 'el';
+  if (when === 'view') return `const seen = new IntersectionObserver(all => all.forEach(e => {
+  if (!e.isIntersecting) return;
+  ${away ? `e.target.querySelector(".${id}")` : 'e.target'}.classList.add("on");
+  seen.unobserve(e.target);
+}), { threshold: 0.3 });
+${all}.forEach(el => seen.observe(${area}));`;
+  const mouse = 'e.pointerType !== "touch" && ', starts = (on: string, off?: string) => when === 'hover' ? `  ${area}.addEventListener("pointerenter", e => ${mouse}${on});${off ? `\n  ${area}.addEventListener("pointerleave", () => ${off});` : ''}` : `  el.addEventListener("pointerdown", () => ${on});\n  el.addEventListener("keydown", e => e.key === "Enter" && !e.repeat && ${on});${off ? `\n  for (const end of ["pointerup", "pointercancel", "keyup"]) window.addEventListener(end, () => ${off});` : ''}`;
+  if (!two && when !== 'open') return `for (const el of ${all}) {
+  const play = () => {
+    el.classList.add("on");
+    el.getAnimations().forEach(a => { a.cancel(); a.play(); });
+  };
+${starts('play()')}
+}`;
+  if (when === 'open' && !two) return `const button = document.querySelector(".open-${id}"); // what opens and closes it
+button.addEventListener("click", () => ${all}.forEach(el => { el.hidden = !el.hidden; }));`;
+  return `for (const el of ${all}) {
+  let want = ${when === 'open' ? '!el.hidden' : 'false'}, on = want, busy = false;
+  const go = async (to) => {
+    want = to;${loop && !loop.times ? `
+    // It repeats forever, so the round it is in becomes the last one.
+    if (!to) el.getAnimations().forEach(a => {
+      const n = a.effect.getComputedTiming().currentIteration ?? 0;
+      a.effect.updateTiming({ iterations: ${loop.back ? 'n + (n % 2 ? 2 : 1)' : 'n + 1'} });
+    });` : ''}
+    if (busy) return; // it finishes what it is doing first
+    busy = true;
+    while (on !== want) {
+      on = want;${when === 'open' ? '\n      if (on) el.hidden = false;' : `\n      el.classList.toggle("on", on);`}
+      el.classList.toggle("leaving", !on);
+      await Promise.all(el.getAnimations().map(a => a.finished));${when === 'open' ? '\n      if (!on) el.hidden = true;' : ''}
+    }
+    busy = false;
+  };
+${when === 'open' ? `  // The button that opens and closes it.
+  document.querySelector(".open-${id}").addEventListener("click", () => go(!want));` : starts('go(true)', 'go(false)')}
+}`;
+  }
 }
+export function toCss(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load'): string {
+  const [spec, exit] = matched(from, goes), id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
+  const text = group?.text, it = text ? ` .${id}-${text.by}` : '', waits = returns(when), box = !text && (when === 'hover' || when === 'view') && roams(spec, exit), paused = waits || when === 'view', ways = `It plays ${when === 'hover' ? 'while the mouse is on it' : 'while it is pressed'}, and goes back when that ends.`;
+  return `/* ${describe(spec, whom(name, group))}${waits && b ? `\n   ${ways}` : START[when] ? `\n   ${START[when]!.replace(': set `open`', '')}` : ''} */${text ? `
+/* CSS can’t split text by itself. Add this script to the page${when === 'load' ? '' : ', before the other one'}:
+
+${splitter(id, text)}
+*/` : ''}${when !== 'load' ? `
+/* ${SCRIPT.replace(' The few lines of script that do are in the code.', '')}${b && when !== 'view' ? ' ' + LATE.replace(' Motion turns round at once.', '') : ''}${box ? `
+   Put the element in a box of its own, which stays in place: <div><div class="${id}">…</div></div>` : ''}
+   Add this script to the page:
+
+${script(id, when, !!b, box, spec.loop, text)}
+*/` : ''}${b && when !== 'load' && when !== 'view' ? '' : b ? `
+/* On its way out: ${describe(exit!, whom(name, group))}
+   CSS can't take it off the page. Add the class, wait until it is done, then remove it:
+   el.classList.add("leaving"); await Promise.all(el.getAnimations(${text ? '{ subtree: true }' : ''}).map(a => a.finished)); el.remove(); */` : ''}${group && !text ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}${a.moving || b?.moving ? `\n/* ${NEEDS} */` : ''}${text?.by === 'letter' ? `
+.${id}-word { display: inline-block; white-space: nowrap; }
+.${id}-whole { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }` : ''}
+.${id}${it} {${text ? '\n  display: inline-block;' : ''}
+${list(a, add(a))}${origin ? `\n  transform-origin: ${origin.map(v => `${n(v)}%`).join(' ')};` : ''}${a.look}
+}${paused ? `
+.${id}:not(.on)${it} { animation-play-state: paused; }` : ''}${when === 'open' ? `
+.${id}[hidden] { display: none; }` : ''}
 ${b ? `
-.${id}.leaving {
+.${id}.leaving${it} {
 ${list(b, add(a) || add(b))}${b.look}
 }
 ` : ''}
 ${[...a.out, ...(b?.out ?? [])].join('\n\n')}
 
 @media (prefers-reduced-motion: reduce) {
-  .${id} { animation: none;${a.rest} }${b ? `
-  .${id}.leaving { animation: none; opacity: 0; }` : ''}
+  .${id}${it} { animation: none;${waits ? a.wait : a.rest} }${waits && a.on !== a.wait ? `
+  .${id}.on${it} {${a.on} }` : ''}${b && !waits ? `
+  .${id}.leaving${it} { animation: none; opacity: 0; }` : waits && b ? `
+  .${id}.leaving${it} { animation: none; }` : ''}
 }
 `;
 }
 
-export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
-  return `${about(spec, name)}${exit ? `
-On its way out, before it is removed: ${about(exit, name).replace(/^./, c => c.toLowerCase())}` : ''}
-${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${turnBy(group)}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position${exit ? ', and remove it at once when it leaves' : ''}.
+const STARTS: Record<Trigger, string> = { load: '', hover: 'It starts when the mouse comes to it', press: 'It starts when it is pressed (also with Enter)', view: 'It starts when 30% of it has scrolled into view, only the first time.\n', open: 'It starts when it opens.\n' };
+export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null, when: Trigger = 'load'): string {
+  const waits = returns(when), early = waits && exit; return `${group?.text ? `${whom(name, group)} does this, ${ms(group.gap)} after the one before. Split the text into ${group.text.by}s, each an inline-block, and keep the spaces between words as they are.${group.text.by === 'letter' ? ' Keep the letters of a word together on one line, and give screen readers the whole text.' : ''}\n` : ''}${about(spec, name)}
+${STARTS[when]}${waits ? `${exit ? `. Until then it stays at its start. When ${when === 'hover' ? 'the mouse leaves' : 'it is let go'} it goes back there, also from halfway, from wherever it is` : ', and plays to its end every time. Starting again begins from its start'}.${when === 'hover' && roams(spec, exit) ? ' It moves away from under the mouse, so a box around it that stays in place has to notice the mouse.' : ''}\n` : ''}${when === 'view' && roams(spec) ? 'It waits away from its place, so watch a box around it that stays in place.\n' : ''}${exit ? `${early ? 'On its way back:' : `On its way out, before it is removed:`} ${about(exit, name).replace(/^./, c => c.toLowerCase())}\n` : ''}${group && !group.text ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${turnBy(group)}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show ${waits ? 'each state at once' : 'the end position'}${exit && !waits ? ', and remove it at once when it leaves' : ''}.
 `;
 }
 /** One of a group that has an animation of its own, and how long it waits for its turn. */
+export type Write = (s: Spec, name: string, g?: Group, exit?: Spec | null, when?: Trigger) => string;
 export type Solo = { name: string; spec: Spec; exit: Spec | null; wait: number };
 /** Everything there is: what most of them do, then what single ones do on their own. */
-export function toAll(write: (s: Spec, name: string, g?: Group, exit?: Spec | null) => string, main: { spec: Spec; exit: Spec | null; name: string; group?: Group } | null, solos: Solo[]): string {
-  const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait))), all = [...(main ? [write(main.spec, main.name, main.group, main.exit)] : []), ...one];
+export function toAll(write: Write, main: { spec: Spec; exit: Spec | null; name: string; group?: Group } | null, solos: Solo[], when: Trigger = 'load'): string {
+  const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)), all = [...(main ? [write(main.spec, main.name, main.group, main.exit, when)] : []), ...one];
+  if (write === toGsap) { const text = [...(main ? [gsapBody(main.spec, main.name, main.group, main.exit, when)] : []), ...solos.map(q => `// Only for ${q.name}.\n${gsapBody(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)}`)].join('\n'); return `${gsapHead(text)}\n${text}` }
   const js = write === toMotion; return all.map((t, i) => (i && js ? t.replace(/^import .*\n/m, '').replace(/(const |: )moves(?= =|\))/g, `$1moves${i + 1}`) : t)).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
 }
 /** One animation in words and numbers. */
