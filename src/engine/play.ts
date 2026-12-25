@@ -44,7 +44,7 @@ export function trackAt(k: Track, t: number, duration: number): number {
   return v[i] + (v[i + 1] - v[i]) * bezier(eases[i], span <= 0 ? 1 : (u - times[i]) / span);
 }
 
-export const at = (s: Spec, t: number): Point => ({ x: trackAt(s.x, t, s.duration), y: trackAt(s.y, t, s.duration) });
+export const at = (s: Spec, t: number): Point => ({ x: trackAt(s.x, t - (s.wait ?? 0), s.duration), y: trackAt(s.y, t - (s.wait ?? 0), s.duration) });
 export const first = (k: Track) => (k.kind === 'keys' ? k.values[0] : k.from);
 export const last = (k: Track) => (k.kind === 'keys' ? k.values[k.values.length - 1] : k.to);
 const length = (k: Track, d: number) => (k.kind === 'spring' && k.from !== k.to ? settle(k.bounce, k.visual) : k.kind === 'spring' ? 0 : d);
@@ -52,7 +52,7 @@ const length = (k: Track, d: number) => (k.kind === 'spring' && k.from !== k.to 
 export const still = (k: Track) => (k.kind === 'keys' ? k.values.every(v => v === k.values[0]) : k.from === k.to);
 /** A layer at a given moment. It waits at its first value until it begins. */
 export const partAt = (p: Part, t: number) => trackAt(p.track, t - p.delay, p.duration);
-export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); r.scale = Math.max(0, r.scale); r.opacity = Math.min(1, Math.max(0, r.opacity)); return r };
+export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); for (const k of ['scale', 'scaleX', 'scaleY', 'blur'] as const) r[k] = Math.max(0, r[k]); r.opacity = Math.min(1, Math.max(0, r.opacity)); return r };
 export const partEnd = (p: Part) => p.delay + length(p.track, p.duration);
 /** Seconds until everything has come to rest. */
-export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
+export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : (s.wait ?? 0) + Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
