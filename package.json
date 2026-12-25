@@ -11,9 +11,9 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -p .",
-    "test:flow": "node test/flow.ts",
+    "test:flow": "node test/flow.ts && node test/flow-layers.ts",
     "tune": "node test/hands.ts tune",
-    "test": "tsc -p . && node test/engine.test.ts && node test/exports.ts"
+    "test": "tsc -p . && node test/engine.test.ts && node test/layers.test.ts && node test/exports.ts moves && node test/exports.ts layers"
   },
   "dependencies": {
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",

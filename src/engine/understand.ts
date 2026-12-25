@@ -1,5 +1,5 @@
 // Works out what a performance was meant to be, and offers three versions of it.
-import type { Bezier, Feature, Spec, Take, Track, VersionId } from './types.ts';
+import { PROPS, type Bezier, type Feature, type Part, type Spec, type Take, type Track, type VersionId } from './types.ts';
 import { clean, smooth, STEP, type Motion } from './clean.ts';
 import { fitEase, fitSpring, gap, keys, turns } from './fit.ts';
 import { first, last, trackAt } from './play.ts';
@@ -32,30 +32,32 @@ export function pauses(m: Motion): Stop[] {
   return find(0, n - 1, slow, true);
 }
 
-/** Takes the pauses out. The path stays as it was. Around each pause the hand slowed down and sped up again, so that part is replaced by one steady change from the speed before to the speed after. */
-export function join(m: Motion, stops: Stop[]): Motion {
-  if (!stops.length) return m;
+/** Takes the pauses out. The path stays as it was. Around each pause the hand slowed down and sped up again, so that part is replaced by one steady change from the speed before to the speed after. `pos` says where each step went, so other layers can follow. */
+export function join(m: Motion, stops: Stop[]): { motion: Motion; pos: number[] } {
+  const pos = m.x.map((_, i) => i); if (!stops.length) return { motion: m, pos };
   const n = m.x.length - 1, sp = speeds(m), lim = Math.max(9, m.reach * 0.055), bends = [...turns(m.x, lim), ...turns(m.y, lim)].filter(i => !stops.some(s => i > s.from - 8 && i < s.to + 8)), x: number[] = [], y: number[] = []; let done = 0;
   const peak = (a: number, b: number) => { let w = a; for (let i = a; i <= b; i++) if (sp[i] > sp[w]) w = i; return w };
   stops.forEach((s, q) => {
     let L = s.from, R = s.to, T = 40;
     if (!s.turning) { L = peak(Math.max(done, ...bends.filter(i => i <= s.from)), s.from); R = peak(s.to, Math.min(stops[q + 1]?.from ?? n, ...bends.filter(i => i >= s.to))) }
-    for (let i = done; i < L; i++) { x.push(m.x[i]); y.push(m.y[i]) }
+    for (let i = done; i < L; i++) { pos[i] = x.length; x.push(m.x[i]); y.push(m.y[i]) }
     // A resting hand drifts a little. Both sides meet halfway, so the drift doesn't show as a step back.
     const drift = { x: (m.x[s.to] - m.x[s.from]) / 2, y: (m.y[s.to] - m.y[s.from]) / 2 }, lean = (i: number) => { const u = i <= s.from ? (s.from > L ? (i - L) / (s.from - L) : 0) : R > s.to ? -(R - i) / (R - s.to) : 0; return Math.sign(u) * u * u * (3 - 2 * Math.abs(u)) };
     const px: number[] = [], py: number[] = [], far = [0]; for (let i = L; i <= R; i++) if (i <= s.from || i >= s.to) { px.push(m.x[i] + drift.x * lean(i)); py.push(m.y[i] + drift.y * lean(i)); const k = px.length - 1; if (k) far.push(far[k - 1] + Math.hypot(px[k] - px[k - 1], py[k] - py[k - 1])) }
     const D = far[far.length - 1], v1 = sp[L], v2 = sp[R]; if (!s.turning) T = (2 * D) / Math.max(1e-6, v1 + v2); const N = Math.max(1, Math.round(T / STEP));
+    // When the joined movement passes the place where the hand was at step i.
+    for (let i = L; i <= R; i++) { const q = D ? far[i <= s.from ? i - L : i >= s.to ? s.from - L + 1 + i - s.to : s.from - L] / D : 0; pos[i] = x.length + N * (s.turning || Math.abs(v2 - v1) < 1e-6 ? q : (Math.sqrt(Math.max(0, v1 * v1 + (v2 * v2 - v1 * v1) * q)) - v1) / (v2 - v1)) }
     for (let i = 0, k = 0; i < N; i++) { const u = i / N, d = s.turning ? D * u : (D * (2 * v1 * u + (v2 - v1) * u * u)) / Math.max(1e-6, v1 + v2); while (k < far.length - 2 && far[k + 1] < d) k++; const w = far[k + 1] > far[k] ? (d - far[k]) / (far[k + 1] - far[k]) : 0; x.push(px[k] + (px[k + 1] - px[k]) * w); y.push(py[k] + (py[k + 1] - py[k]) * w) }
     done = R;
   });
-  for (let i = done; i <= n; i++) { x.push(m.x[i]); y.push(m.y[i]) }
-  return { ...m, x, y, ms: (x.length - 1) * STEP };
+  for (let i = done; i <= n; i++) { pos[i] = x.length; x.push(m.x[i]); y.push(m.y[i]) }
+  return { motion: { ...m, x, y, ms: (x.length - 1) * STEP }, pos };
 }
 
 const wobble = (size: number, mode: Mode) => (mode === 'clean' ? Math.max(9, size * 0.055) : Math.max(5, size * 0.03));
 
 /** The rule for one value. `size` is how big the whole movement is, so a small axis isn't over-read. */
-function rule(v: number[], sec: number, size: number, mode: Mode, stops: [number, number][], smoothPath = false, flow = false): { track: Track; features: Feature[] } {
+export function rule(v: number[], sec: number, size: number, mode: Mode, stops: [number, number][], smoothPath = false, flow = false): { track: Track; features: Feature[] } {
   const simple = mode === 'clean', n = v.length - 1, from = v[0], to = v[n], d = to - from, range = Math.max(...v) - Math.min(...v), lim = wobble(size, mode);
   if (range < Math.max(3, size * 0.02) && Math.abs(d) < 3) return { track: hold(simple ? to : from), features: [] };
   let t = turns(v, lim); const f: Feature[] = [];
@@ -179,7 +181,9 @@ export function adjust(s: Spec, speed: number, bounce: number | null): Spec {
 }
 
 type Versions = Record<VersionId, Spec>;
-export type Reading = { /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
+/** The time every layer shares: how long the hand took, with and without its pauses, and where each step of the one is in the other. */
+export type Clock = { hand: number; joined: number; pos: number[]; rests: { from: number; to: number }[] };
+export type Reading = { clock: Clock; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
 
 export function understand(take: Take): Reading | null {
   const m = clean(take); if (!m) return null; const stops = pauses(m);
@@ -189,13 +193,29 @@ export function understand(take: Take): Reading | null {
     const s = [a.x, a.y].find(k => k.kind === 'spring'), snappy = s?.kind === 'spring' ? retime(a, (a.duration * t * 0.85) / s.visual) : retime(a, t);
     return { clean: a, close: b, snappy };
   };
-  return { joined: all(join(m, stops), [], stops.length > 0), kept: stops.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
+  const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: stops.map(s => ({ from: s.from, to: s.to })) };
+  return { clock, joined: all(motion, [], stops.length > 0), kept: stops.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
 const names: [Feature, string][] = [['windup', 'winds up first'], ['pause', 'rests on the way'], ['overshoot', 'goes past the end and springs back']];
 /** One plain sentence about what was understood. */
+/** A layer in a few characters, for its track. */
+export function short(k: 'scale' | 'rotate', p: Part): string {
+  const say = (v: number) => (k === 'scale' ? pct(v) : `${v}°`), a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b);
+  return Math.abs(a - b) > (k === 'scale' ? 0.02 : 1) ? `${say(a)} to ${say(b)}` : `up to ${say(peak)}`;
+}
 export function describe(s: Spec, name = 'It'): string {
+  const more = PROPS.flatMap(k => (s[k] ? [says[k](s[k])] : [])), none = [s.x, s.y].every(k => k.kind !== 'keys' && k.from === k.to), base = none ? `${name} ${more.length ? 'stays in place' : 'doesn’t move'}.` : movement(s, name);
+  return more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base;
+}
+const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v === 1 ? 'its normal size' : pct(v)), swings = (p: Part) => (p.track.kind === 'keys' ? p.track.values.length - 2 : 0), over = (p: Part) => (p.track.kind === 'spring' ? ' with a bounce' : '');
+const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
+  scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}` : swings(p) > 1 ? `pulses, up to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
+  rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
+  opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
+};
+function movement(s: Spec, name: string): string {
   const a = { x: first(s.x), y: first(s.y) }, b = { x: last(s.x), y: last(s.y) }, dx = b.x - a.x, dy = b.y - a.y, d = Math.round(Math.hypot(dx, dy)), home = !b.x && !b.y, f = s.features;
   const side = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'above' : 'below') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'the left' : 'the right') : ''].filter(Boolean).join(' and ');
   if (f.includes('shake')) { const k = s.x.kind === 'keys' && Math.max(...s.x.values) !== Math.min(...s.x.values) ? s.x : s.y, up = k === s.y; return `${name} shakes ${up ? 'up and down' : 'from side to side'}${k.kind === 'keys' ? `, ${k.values.length - 2} beats` : ''}.` }

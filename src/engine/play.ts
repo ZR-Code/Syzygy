@@ -1,5 +1,5 @@
 // What an animation looks like at a given moment. The preview and both exports are held to this.
-import type { Bezier, Point, Spec, Track } from './types.ts';
+import { NORMAL, PROPS, type Bezier, type Part, type Point, type Pose, type Spec, type Track } from './types.ts';
 
 export function bezier([x1, y1, x2, y2]: Bezier, u: number): number {
   if (u <= 0) return 0;
@@ -48,5 +48,11 @@ export const at = (s: Spec, t: number): Point => ({ x: trackAt(s.x, t, s.duratio
 export const first = (k: Track) => (k.kind === 'keys' ? k.values[0] : k.from);
 export const last = (k: Track) => (k.kind === 'keys' ? k.values[k.values.length - 1] : k.to);
 const length = (k: Track, d: number) => (k.kind === 'spring' && k.from !== k.to ? settle(k.bounce, k.visual) : k.kind === 'spring' ? 0 : d);
+/** Never changes. */
+export const still = (k: Track) => (k.kind === 'keys' ? k.values.every(v => v === k.values[0]) : k.from === k.to);
+/** A layer at a given moment. It waits at its first value until it begins. */
+export const partAt = (p: Part, t: number) => trackAt(p.track, t - p.delay, p.duration);
+export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); return r };
+export const partEnd = (p: Part) => p.delay + length(p.track, p.duration);
 /** Seconds until everything has come to rest. */
-export const total = (s: Spec) => Math.max(length(s.x, s.duration), length(s.y, s.duration), 0.05);
+export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
