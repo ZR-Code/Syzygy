@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'bounce' | 'group' | 'stay' | 'code' | 'wrong' | 'saved';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'group' | 'stay' | 'code' | 'wrong' | 'saved';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -27,6 +27,8 @@ export const SECTIONS: [string, Item[]][] = [
   ]],
   ['Timing', [
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
+    { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
+    { id: 'repeat', name: 'Repeat', what: 'Again and again, or back and forth', words: 'loop infinite forever alternate reverse yoyo times' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
   ]],
   ['Whole animation', [

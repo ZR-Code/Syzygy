@@ -1,6 +1,7 @@
 // Writes an animation as code for Motion for React, as plain CSS, and as a note for a coding agent.
 import { NORMAL, PROPS, type Bezier, type Part, type Pose, type Spec, type Track } from './types.ts';
-import { clip, EYE, first, INNER, last, settle, shadow, spring, still, total } from './play.ts';
+import { clip, EYE, first, INNER, last, settle, shadow, spring, still, stop, whole } from './play.ts';
+import { even } from './layers.ts';
 import { describe } from './understand.ts';
 
 const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
@@ -9,20 +10,20 @@ const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_, __, c)
 
 /** A key-framed value that begins or rests at one place is written once. */
 const jsEase = (e: Bezier) => (same(e, LINEAR) ? '"linear"' : `[${e.map(v => n(v, 2)).join(', ')}]`);
-function transition({ track: k, duration, delay }: Part, group: Group | undefined, text = false): string {
-  const after = group ? `${delay ? `${sec(delay)} + ` : ''}order * ${sec(group.gap)}` : sec(delay), wait = delay || group ? `delay: ${after}, ` : '';
+function transition({ track: k, duration, delay }: Part, group: Group | undefined, s: Spec, text = false): string {
+  const again = s.loop ? `, repeat: ${s.loop.times ? s.loop.times - 1 : 'Infinity'}${s.loop.back ? ', repeatType: "reverse"' : ''}` : ''; const after = group ? `${delay ? `${sec(delay)} + ` : ''}order * ${sec(group.gap)}` : sec(delay), wait = delay || group ? `delay: ${after}, ` : '';
   if (k.kind === 'spring') return `{ type: "spring", ${wait}visualDuration: ${sec(k.visual)}, bounce: ${n(k.bounce, 2)}${text ? ', restDelta: 0.02, restSpeed: 0.02' : ''} }`; // a spring on a value with a unit would stop too early
-  if (k.kind === 'ease') return `{ ${wait}duration: ${sec(duration)}, ease: ${jsEase(k.ease)} }`;
+  if (k.kind === 'ease') return `{ ${wait}duration: ${sec(duration)}, ease: ${jsEase(k.ease)}${again} }`;
   const one = k.eases.every(e => same(e, k.eases[0]));
-  return `{\n      ${wait ? `delay: ${after},\n      ` : ''}duration: ${sec(duration)},\n      times: [${k.times.map(v => n(v)).join(', ')}],\n      ease: ${one ? jsEase(k.eases[0]) : `[${k.eases.map(jsEase).join(', ')}]`},\n    }`;
+  return `{\n      ${wait ? `delay: ${after},\n      ` : ''}duration: ${sec(duration)},\n      times: [${k.times.map(v => n(v)).join(', ')}],\n      ease: ${one ? jsEase(k.eases[0]) : `[${k.eases.map(jsEase).join(', ')}]`}${again.replace(/, (repeat\w*:)/g, ',\n      $1')},\n    }`;
 }
 /** From one value to another needs no keyframes. */
 const short = (k: Track): Track => (k.kind === 'keys' && k.values.length === 2 && k.times[0] === 0 && k.times[1] === 1 ? { kind: 'ease', from: k.values[0], to: k.values[1], ease: k.eases[0] } : k);
 type Line = Part & { key: keyof Pose };
 /** Everything the animation touches, in the order Motion applies it. */
-const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, track: s[key], delay: s.wait ?? 0, duration: s.duration })), ...PROPS.flatMap(key => (s[key] ? [{ key, ...s[key], track: short(s[key].track) }] : []))].filter(l => !(still(l.track) && first(l.track) === NORMAL[l.key]));
+const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, track: s[key], delay: (s.wait ?? 0) + (s.delay ?? 0), duration: s.duration })), ...PROPS.flatMap(key => (s[key] ? [{ key, ...s[key], delay: s[key].delay + (s.delay ?? 0), track: short(s[key].track) }] : []))].filter(l => !(still(l.track) && first(l.track) === NORMAL[l.key]));
 /** Where a value rests. Whole turns look like none. */
-const rests = (l: Line) => { const v = last(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
+const rests = (l: Line, s: Spec) => { const v = stop(s) ? last(l.track) : first(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
 const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100, shadow: 1, reveal: 2 }; // about how many px one unit moves an edge
 
 /** Motion draws a spring as at most 50 straight steps. Would that be visibly off for this one? */
@@ -35,9 +36,9 @@ function coarse({ track: k, key }: Line): boolean {
 export type Group = { gap: number; names: string[] };
 const order = (g: Group) => g.names.map((q, i) => `${i} ${q}`).join(', ');
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
-const even = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
+const srgb = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : even(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
+const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : srgb(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
 const called = (s: Spec, key: keyof Pose) => (key === 'color' ? s.paint! : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
 
 /** What each part of a transform is called, as a CSS variable. */
@@ -48,9 +49,9 @@ function ordered(keys: (keyof Pose)[]): string | null {
   const one = (k: keyof Pose) => (has(k) ? [`${k === 'x' || k === 'y' ? `translate${k.toUpperCase()}` : k}(var(${VARS[k]![0]}))`] : []); return [...one('x'), ...one('y'), ...one('rotate'), ...one('scale'), ...(tilt ? [`perspective(${EYE}px)`] : []), ...INNER.flatMap(one)].join(' ');
 }
 
-export function toMotion(s: Spec, name = 'Card', group?: Group): string {
-  const C = pascal(name), use = lines(s), live = use.filter(l => !still(l.track)), shape = ordered(use.map(l => l.key)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number) => { const q = write(s, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
-  const rest = use.map(l => `${id(l)}: ${say(l, rests(l))}`).join(', '), t = live.map(l => transition(l, group, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l) === NORMAL[l.key]);
+export function toMotion(spec: Spec, name = 'Card', group?: Group): string {
+  const s = spec.loop ? even(spec) : spec;   const C = pascal(name), use = lines(s), live = use.filter(l => !still(l.track)), shape = ordered(use.map(l => l.key)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number) => { const q = write(s, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
+  const rest = use.map(l => `${id(l)}: ${say(l, rests(l, s))}`).join(', '), t = live.map(l => transition(l, group, s, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l, s) === NORMAL[l.key]);
   const body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
   const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(s.origin ? [`transformOrigin: "${s.origin.map(v => `${n(v)}%`).join(' ')}"`] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
   return `// ${describe(s, `The ${name.toLowerCase()}`)}
@@ -95,10 +96,10 @@ function frames(id: string, k: Track, put: (v: number) => string): string {
   return `@keyframes ${id} {\n${k.values.map((v, i) => `  ${n(k.times[i] * 100, 1)}% { ${put(v)}${i < k.eases.length ? ` animation-timing-function: ${cssEase(k.eases[i])};` : ''} }`).join('\n')}\n}`;
 }
 
-export function toCss(s: Spec, name = 'Card', group?: Group): string {
-  const id = kebab(name), use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0;
-  const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = s.wait ?? 0) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)} both` };
-  const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = { x: last(s.x), y: last(s.y) };
+export function toCss(spec: Spec, name = 'Card', group?: Group): string {
+  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const id = kebab(name), use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0;
+  const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} both` };
+  const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
   if (!live.length && still(s.x) && still(s.y) && !first(s.x) && !first(s.y)) {
     // It stays in place.
   } else if (live.length < 2 || shape(s.x) === shape(s.y)) {
@@ -118,7 +119,7 @@ export function toCss(s: Spec, name = 'Card', group?: Group): string {
   const fn = (key: keyof Pose, v: number) => `${key === inside.find(l => l.key === 'rotateX' || l.key === 'rotateY')?.key ? `perspective(${EYE}px) ` : ''}${key}(${n(v)}${key.startsWith('scale') ? '' : 'deg'})`; // the first tilt brings the depth for both
   const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'shadow' ? `${s.cast!.on === 'textShadow' ? 'text' : 'box'}-shadow: ${q}` : key === 'reveal' ? `clip-path: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
   for (const l of more) { const key = l.key as keyof typeof NAME; out.push(frames(`${id}-${NAME[key]}`, l.track, v => `${line(l.key, v)};`)); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
-  const away = rest.x || rest.y, ends = more.filter(l => rests(l) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l))};`).join('') + (inside.some(l => rests(l) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l))).join(' ')};` : '');
+  const away = rest.x || rest.y, ends = more.filter(l => rests(l, s) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l, s))};`).join('') + (inside.some(l => rests(l, s) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l, s))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
   return `/* ${describe(s, `The ${name.toLowerCase()}`)} */${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}
 .${id} {
@@ -133,7 +134,8 @@ ${out.join('\n\n')}
 `;
 }
 
-export function toNote(s: Spec, name = 'Card', group?: Group): string {
+export function toNote(spec: Spec, name = 'Card', group?: Group): string {
+  const s = spec.loop ? even(spec) : spec;
   const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '', shadow: 'px', reveal: '%' }, u = (l: Line, v: number) => (l.key === 'color' ? s.palette![Math.round(v)] : l.key === 'reveal' && v < 0 ? '0%' : `${n(v)}${UNITS[l.key]}`);
   const rule = (l: Line) => { const k = l.track, wait = l.delay ? `starts after ${ms(l.delay)}, ` : ''; return wait + (k.kind === 'spring' ? `spring, visual duration ${ms(k.visual)}, bounce ${n(k.bounce, 2)}` : k.kind === 'ease' ? `one easing curve, cubic-bezier(${k.ease.map(v => n(v, 2)).join(', ')}), ${ms(l.duration)}` : `keyframes ${k.values.map((v, i) => `${u(l, v)} at ${n(k.times[i] * 100, 0)}%`).join(', ')}, ${ms(l.duration)}`) };
   const all = lines(s).filter(l => !still(l.track)), live = all.filter(l => l.key === 'x' || l.key === 'y'), a = live.map(rule), numbersOnly = (q: string) => q.replace(/-?[\d.]+px/g, '#'), one = live.length < 2 || (live[0].track.kind !== 'keys' && numbersOnly(a[0]) === numbersOnly(a[1]));
@@ -142,7 +144,7 @@ export function toNote(s: Spec, name = 'Card', group?: Group): string {
   return `${describe(s, `The ${name.toLowerCase()}`)}
 ${live.length || !extra ? `Moves from (${from}) to (${to}), measured from its normal place on the page.
 Timing: ${one ? a[0] ?? 'none' : live.map((l, i) => `${l.key}: ${a[i]}`).join('. ')}.
-` : ''}${extra}${s.origin ? `Everything turns and grows around the point at ${s.origin.map(v => `${n(v)}%`).join(' ')} of its box.\n` : ''}At rest after ${ms(total(s))}.
+` : ''}${extra}${s.origin ? `Everything turns and grows around the point at ${s.origin.map(v => `${n(v)}%`).join(' ')} of its box.\n` : ''}${s.loop ? `One round takes ${ms(s.duration)}. It ${s.loop.times ? `plays ${s.loop.times} times` : 'repeats forever'}${s.loop.back ? ', every other time backwards' : ''}.` : ''}${s.loop && !s.loop.times ? '' : `${s.loop ? ' ' : ''}At rest after ${ms(whole(s))}.`}
 ${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${group.names.join(', ')}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position.
 `;
 }

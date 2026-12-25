@@ -55,7 +55,16 @@ export const partAt = (p: Part, t: number) => trackAt(p.track, t - p.delay, p.du
 export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); for (const k of ['scale', 'scaleX', 'scaleY', 'blur', 'shadow'] as const) r[k] = Math.max(0, r[k]); r.opacity = Math.min(1, Math.max(0, r.opacity)); return r };
 export const partEnd = (p: Part) => p.delay + length(p.track, p.duration);
 /** Seconds until everything has come to rest. */
-export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : (s.wait ?? 0) + Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
+export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : (s.wait ?? 0) + Math.max(length(s.x, s.duration), length(s.y, s.duration)); const T = Math.max(moves, ...parts, 0.05); return s.loop ? Math.round(T * 1000) / 1000 : T }; // rounds add up, so one is as long as the code says: whole milliseconds
+
+/** The moment of one round that is showing `t` seconds after it was started, with its delay and its repeats. */
+export function round(s: Spec, t: number): number {
+  const T = total(s), u = t - (s.delay ?? 0); if (u <= 0) return 0; if (!s.loop) return Math.min(T, u); const n = Math.floor(u / T + 1e-9), p = u - n * T; if (s.loop.times && n >= s.loop.times) return stop(s); return s.loop.back && n % 2 ? T - p : p;
+}
+/** Where in its round it stays in the end. Back and forth an even number of times ends where it began. */
+export const stop = (s: Spec) => (s.loop?.back && s.loop.times && s.loop.times % 2 === 0 ? 0 : total(s));
+/** Seconds from start to rest, with everything. */
+export const whole = (s: Spec) => (s.delay ?? 0) + total(s) * (s.loop ? s.loop.times || Infinity : 1);
 
 /** How far away the eye is, in px, when something tilts. */
 export const EYE = 600;

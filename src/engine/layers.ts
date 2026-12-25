@@ -1,5 +1,5 @@
 // Size, rotation and fades on top of a movement. Every layer runs on the movement's clock, so all of them stay lined up.
-import { NORMAL, type Bezier, type Paint, type Part, type Point, type Sample, type Spec, type Take, type Track, type VersionId, type Wipe } from './types.ts';
+import { NORMAL, PROPS, type Bezier, type Loop, type Paint, type Part, type Point, type Sample, type Spec, type Take, type Track, type VersionId, type Wipe } from './types.ts';
 import { clean, STEP } from './clean.ts';
 import { curve, keys, turns } from './fit.ts';
 import { bezier, first, INNER, last, partAt, partEnd, pose, settle, spring, still, total, trackAt } from './play.ts';
@@ -220,7 +220,16 @@ function bent(s: Spec, bumps: { t: number; x: number; y: number }[], end: Point)
 
 export type Own = { radius: number; color: string; paint: Paint; /** Its box shadow, as CSS. */ shadow?: string };
 type Loose<T> = Omit<T, 'scaleX' | 'scaleY'> & { scaleX?: number; scaleY?: number };
-export type Play = { start: Loose<Start>; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; /** Parts recorded on top, in takes from before there were poses. */ hands?: Partial<Record<LayerId, LayerTake | null>>; hidden: Partial<Record<LeadId, boolean>>; poses?: Dot[]; end?: Loose<End>; /** The leading size or angle was turned into poses. */ baked?: boolean; steps?: Step[]; /** What the element looks like by itself. */ own?: Own; /** The point it turns around, in %. */ origin?: [number, number]; /** Which way it is revealed. */ wipe?: Wipe };
+export type Play = { start: Loose<Start>; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; /** Parts recorded on top, in takes from before there were poses. */ hands?: Partial<Record<LayerId, LayerTake | null>>; hidden: Partial<Record<LeadId, boolean>>; poses?: Dot[]; end?: Loose<End>; /** The leading size or angle was turned into poses. */ baked?: boolean; steps?: Step[]; /** What the element looks like by itself. */ own?: Own; /** The point it turns around, in %. */ origin?: [number, number]; /** Which way it is revealed. */ wipe?: Wipe; /** Seconds before it starts, and how often it plays. */ delay?: number; loop?: Loop | null };
+/** The same animation with every part running from the first moment to the last, so that all of them repeat together. */
+export function even(s: Spec): Spec {
+  const T = total(s), flat: Bezier = [0, 0, 1, 1]; const go = (k: Track, delay: number, duration: number, lim: number): Track => {
+    if (still(k)) return { kind: 'ease', from: first(k), to: first(k), ease: flat }; if (k.kind === 'spring') { const f = (t: number) => trackAt(k, Math.max(0, t - delay), duration); return delay > T * 0.001 ? go(curve(u => f(delay + u * (T - delay)), [], lim, 24), delay, T - delay, lim) : curve(u => f(u * T), [], lim, 24) }
+    if (Math.abs(delay) < 1e-4 && Math.abs(duration - T) < 6e-4) return k; const q = k.kind === 'ease' ? { values: [k.from, k.to], times: [0, 1], eases: [k.ease] } : k, times = q.times.map(u => Math.round(((delay + u * duration) / T) * 1e4) / 1e4), values = [...q.values], eases = [...q.eases];
+    if (times[0] > 0) { times.unshift(0); values.unshift(values[0]); eases.unshift(flat) } if (times[times.length - 1] < 1) { times.push(1); values.push(values[values.length - 1]); eases.push(flat) } return { kind: 'keys', values, times, eases };
+  };
+  const r: Spec = { ...s, duration: T, x: go(s.x, s.wait ?? 0, s.duration, 0.5), y: go(s.y, s.wait ?? 0, s.duration, 0.5) }; delete r.wait; for (const k of PROPS) { const p = s[k]; if (p) r[k] = { delay: 0, duration: T, track: go(p.track, p.delay, p.duration, k.startsWith('scale') || k === 'opacity' ? 0.003 : k === 'color' ? 0.01 : 0.25) } } return r;
+}
 /** Two fades at once, as one. */
 function times(a: Part, b: Part): Part {
   const t0 = Math.min(a.delay, b.delay), T = Math.max(partEnd(a), partEnd(b)) - t0, marks = [a, b].flatMap(p => (p.track.kind === 'keys' ? p.track.times.map(t => p.delay + t * p.duration) : [p.delay, partEnd(p)])).map(t => (t - t0) / T).filter(u => u > 0 && u < 1), go = (v: number) => Math.min(1, Math.max(0, v));
@@ -257,7 +266,7 @@ export function perform(raw: Spec, clock: Clock, kept: boolean, simple: boolean,
   const late = Math.max(0, ...Object.values(parts).map(q => partEnd(q))) - Math.max(land, s.opacity ? partEnd(s.opacity) : 0); if (s.opacity && (late > 0 || wait) && !(p.fade && !p.fadeOut)) { const o = s.opacity, more = Math.max(0, late); if (o.track.kind === 'keys') { const T = o.duration + wait + more, edge = o.track.times[1] * o.duration; s.opacity = { delay: -wait, duration: ms(T), track: { ...o.track, times: [0, ms(edge / T), ms(1 - edge / T), 1] } } } else s.opacity = { ...o, delay: first(o.track) ? ms(o.delay + more) : -wait } }
   if (wait) { s.wait = wait; for (const k of [...LAYERS, ...EFFECTS, 'opacity'] as const) if (s[k]) s[k] = { ...s[k], delay: ms(s[k].delay + wait) } }
   if (dim) { const d = { ...dim, delay: ms(dim.delay + wait) }; s.opacity = s.opacity ? times(s.opacity, d) : d }
-  return s;
+  if (p.delay) s.delay = p.delay; if (p.loop && p.loop.times !== 1) s.loop = p.loop; return s;
 }
 /** The value of one effect at a moment, for its control. */
 export const mix = (a: string, b: string, u: number) => { const h = (c: string, i: number) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16); return `#${[0, 1, 2].map(i => Math.round(h(a, i) + (h(b, i) - h(a, i)) * u).toString(16).padStart(2, '0')).join('')}` };
@@ -271,11 +280,11 @@ export function restart(samples: Sample[], from: Point, to: Point, end: Point): 
 }
 
 /** A saved take, from any version of Syzygy. */
-export type Saved = { take: Take; start: Point & Partial<Record<LayerId, number>> & Effects; version: VersionId; speed: number; /** Exact seconds, instead of a speed. */ length?: number; bounce: number | null; pauses?: boolean; lead?: LeadId; fade?: boolean; fadeIn?: boolean; fadeOut?: boolean; layers?: Partial<Record<LayerId, LayerTake | null>>; muted?: Partial<Record<LeadId, boolean>>; /** The performance was deleted, in takes from before there were steps. */ gone?: boolean; poses?: Dot[]; end?: Partial<End>; baked?: boolean; steps?: Step[]; own?: Own; origin?: [number, number]; wipe?: Wipe };
+export type Saved = { take: Take; start: Point & Partial<Record<LayerId, number>> & Effects; version: VersionId; speed: number; /** Exact seconds, instead of a speed. */ length?: number; bounce: number | null; pauses?: boolean; lead?: LeadId; fade?: boolean; fadeIn?: boolean; fadeOut?: boolean; layers?: Partial<Record<LayerId, LayerTake | null>>; muted?: Partial<Record<LeadId, boolean>>; /** The performance was deleted, in takes from before there were steps. */ gone?: boolean; poses?: Dot[]; end?: Partial<End>; baked?: boolean; steps?: Step[]; own?: Own; origin?: [number, number]; wipe?: Wipe; delay?: number; loop?: Loop | null };
 /** Everything a saved take needs to play, with what older ones didn't have yet filled in. */
 export function playOf(t: Saved): Play {
   const lead = t.lead ?? 'move', hidden = { move: false, scale: false, rotate: false, ...t.muted }; if (t.gone) hidden[lead] = true;
-  return { start: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1, ...t.start }, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1, ...t.end }, lead, fade: !!t.fade, fadeIn: !!t.fadeIn, fadeOut: !!t.fadeOut, hands: t.layers, hidden, poses: t.poses ?? [], baked: !!t.baked, steps: t.steps ?? [], ...(t.own && { own: t.own }), ...(t.origin && { origin: t.origin }), ...(t.wipe && { wipe: t.wipe }) };
+  return { start: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1, ...t.start }, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1, ...t.end }, lead, fade: !!t.fade, fadeIn: !!t.fadeIn, fadeOut: !!t.fadeOut, hands: t.layers, hidden, poses: t.poses ?? [], baked: !!t.baked, steps: t.steps ?? [], ...(t.own && { own: t.own }), ...(t.origin && { origin: t.origin }), ...(t.wipe && { wipe: t.wipe }), ...(t.delay && { delay: t.delay }), ...(t.loop && { loop: t.loop }) };
 }
 /** What a saved take looks like. */
 export function open(t: Saved): Spec | null {

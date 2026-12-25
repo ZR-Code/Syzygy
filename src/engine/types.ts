@@ -28,6 +28,9 @@ export type Spec = {
   /** The colors that `color` runs through, and what they paint. */
   palette?: string[];
   paint?: Paint;
+  /** Seconds before anything happens, once. */
+  delay?: number;
+  loop?: Loop;
   /** What casts the extra shadow, and the one it has already. */
   cast?: Cast;
   /** Which way it is revealed. */
@@ -37,6 +40,8 @@ export type Spec = {
 } & /** Layers on top of the movement. 1 is the normal size, angles are in degrees. */ Partial<Record<Prop, Part>>;
 /** One layer: when it begins and how long it runs, in seconds from the start of the movement. */
 export type Part = { track: Track; delay: number; duration: number };
+/** How often it plays (0 is forever), and whether every other time runs backwards. */
+export type Loop = { times: number; back: boolean };
 export type Cast = { on: 'boxShadow' | 'textShadow'; own: string };
 export type Wipe = 'right' | 'left' | 'down' | 'up' | 'middle';
 export type Paint = 'backgroundColor' | 'color';

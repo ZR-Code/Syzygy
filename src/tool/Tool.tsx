@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
-import { NORMAL, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { toCss, toMotion, toNote, type Group } from '../engine/export.ts';
+import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { toCss, toMotion, toNote, type Group } from '../engine/export.ts';
 import { Session, type At, type State } from './session.ts'; import { find, item, type FxId, type Item } from './effects.ts';
 
 const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Close', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
@@ -59,7 +59,7 @@ function Num({ value, unit, label, set, min = -Infinity, max = Infinity, per = 1
 /** What has been added. A click opens it, the cross takes it out. */
 function Chips({ s }: { s: State }) {
   const all = session.fx, off = s.mode === 'live'; if (!all.length) return null;
-  const more: Partial<Record<FxId, string>> = { duration: ms(session.lasts), bounce: `${Math.round((s.bounce ?? 0) * 100)}%`, group: s.others.length ? `${s.others.length + 1} together` : '', code: FORMATS[s.format][0] };
+  const more: Partial<Record<FxId, string>> = { duration: ms(session.lasts), delay: s.delay ? ms(s.delay) : '', repeat: s.loop ? `${s.loop.times ? `${s.loop.times} times` : 'forever'}${s.loop.back ? ', back and forth' : ''}` : '', bounce: `${Math.round((s.bounce ?? 0) * 100)}%`, group: s.others.length ? `${s.others.length + 1} together` : '', code: FORMATS[s.format][0] };
   return <div className="chips" role="group" aria-label="Added">{all.map(id => { const i = item(id); return <span key={id} className={`chip ${s.open === id ? 'on' : ''}`}><button disabled={off} aria-expanded={s.open === id} onClick={() => session.open(s.open === id ? null : id)}>{i.name}{more[id] && <small>{more[id]}</small>}</button>{id !== 'saved' && <button className="x" disabled={off} aria-label={`Remove ${i.name}`} title="Remove" onClick={() => session.remove(id)}><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M5 5l10 10M15 5 5 15" /></svg></button>}</span> })}</div>;
 }
 const ms = (sec: number) => `${Math.round(sec * 1000)} ms`;
@@ -82,11 +82,14 @@ function Control({ s, id }: { s: State; id: FxId }) {
   else if (id === 'color') { const c = session.value('color') as string; body = <>{when}<label className="tint"><span>{s.own?.paint === 'color' ? 'Text color' : 'Color'}</span><input type="color" value={c} onPointerDown={session.hold} onChange={e => session.effect('color', e.target.value)} /><Hex value={c} set={v => { session.hold(); session.effect('color', v) }} /></label></> }
   else if (id === 'duration') { const v = session.lasts; body = <Slider label="It takes" value={Math.log2(v)} min={Math.log2(0.1)} max={Math.log2(5)} step={0.02} set={q => session.lasting(2 ** q)} num={<Num label="Duration" value={v} unit="ms" per={1000} set={session.lasting} />} /> }
   else if (id === 'bounce') { const v = s.bounce ?? bounceOf(session.base); body = <Slider label="Bounce" value={v} min={0} max={0.8} step={0.01} set={session.bouncy} num={<Num label="Bounce" value={v} unit="%" per={100} min={0} max={0.9} set={session.bouncy} />} /> }
+  else if (id === 'delay') body = <Slider label="Wait first" value={Math.min(2, s.delay)} min={0} max={2} step={0.01} set={session.later} num={<Num label="Delay" value={s.delay} unit="ms" per={1000} min={0} max={60} set={session.later} />} />;
+  else if (id === 'repeat') { const l = s.loop ?? { times: 0, back: false }, set = (p: Partial<Loop>) => session.looping({ ...l, ...p }); body = <><Choice label="How often" all={[['Forever', !l.times, () => set({ times: 0 })], ['A few times', !!l.times, () => set({ times: l.times || 3 })]]} />{!!l.times && <Num label="Times" value={l.times} unit="times" min={2} max={999} set={v => set({ times: Math.round(v) })} />}<Choice label="Which way" all={[['Start over', !l.back, () => set({ back: false })], ['Back and forth', l.back, () => set({ back: true })]]} /></> }
   else if (id === 'group') return <Together s={s} />;
   else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div><button className="plain" aria-expanded={s.code} onClick={() => session.write({ code: !s.code })}>{s.code ? 'Hide code' : 'Show code'}</button></>;
   else if (id === 'saved') body = <><p>{session.saved === 1 ? '1 take is' : `${session.saved} takes are`} saved, only on this computer.</p><Forget /></>;
   return <div className="now edit">{body}{done}</div>;
 }
+const Choice = ({ label, all }: { label: string; all: [string, boolean, () => void][] }) => <div className="formats" role="radiogroup" aria-label={label}>{all.map(([t, on, set]) => <button key={t} role="radio" aria-checked={on} onClick={set}>{t}</button>)}</div>;
 const WIPES: [Wipe, string, string][] = [['right', 'To the right', 'M4 10h12M11 5l5 5-5 5'], ['left', 'To the left', 'M16 10H4M9 5l-5 5 5 5'], ['down', 'Downwards', 'M10 4v12M5 11l5 5 5-5'], ['up', 'Upwards', 'M10 16V4M5 9l5-5 5 5'], ['middle', 'From the middle', 'M7 10H2M13 10h5M4 7.500 1.500 10 4 12.500M16 7.500 18.500 10 16 12.500M10 8v4']];
 /** A color can be typed too. */
 function Hex({ value, set }: { value: string; set: (v: string) => void }) {

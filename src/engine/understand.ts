@@ -244,7 +244,7 @@ export function short(k: 'scale' | 'rotate', p: Part): string {
 }
 export function describe(s: Spec, name = 'It'): string {
   const more = PROPS.flatMap(k => (s[k] ? [says[k](s[k])] : [])), none = [s.x, s.y].every(k => k.kind !== 'keys' && k.from === k.to), base = none ? `${name} ${more.length ? 'stays in place' : 'doesn’t move'}.` : movement(s, name);
-  return more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base;
+  const l = s.loop, again = l ? ` It ${l.times ? `plays ${l.times} times` : 'repeats forever'}${l.back ? ', back and forth' : ''}.` : ''; return `${more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base}${again}`;
 }
 const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v === 1 ? 'its normal size' : pct(v)), swings = (p: Part) => (p.track.kind === 'keys' ? p.track.values.length - 2 : 0), over = (p: Part) => (p.track.kind === 'spring' ? ' with a bounce' : ''), beats = (p: Part, lim: number) => (p.track.kind === 'keys' ? turns(p.track.values, lim).length - 2 : 0);
 const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
