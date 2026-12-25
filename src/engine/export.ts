@@ -4,11 +4,12 @@ import { clip, EYE, first, INNER, last, settle, shadow, spring, still, stop, who
 import { even } from './layers.ts';
 import { describe } from './understand.ts';
 import { complete, returns, roams, type Trigger } from './trigger.ts';
+import { gsapBody, gsapHead, toGsap } from './gsap.ts';
 import { alike, css as paint, draw, isFill, placed, read } from './paint.ts';
 
-const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
-const same = (a: Bezier, b: Bezier) => a.every((v, i) => v === b[i]), LINEAR: Bezier = [0, 0, 1, 1];
-const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_, __, c) => c.toUpperCase()).replace(/[^a-z0-9]/gi, ''), kebab = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
+export const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
+export const same = (a: Bezier, b: Bezier) => a.every((v, i) => v === b[i]), LINEAR: Bezier = [0, 0, 1, 1];
+export const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_, __, c) => c.toUpperCase()).replace(/[^a-z0-9]/gi, ''), kebab = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
 /** A key-framed value that begins or rests at one place is written once. */
 const jsEase = (e: Bezier) => (same(e, LINEAR) ? '"linear"' : `[${e.map(v => n(v, 2)).join(', ')}]`);
@@ -25,7 +26,7 @@ type Line = Part & { key: keyof Pose };
 /** Everything the animation touches, in the order Motion applies it. */
 const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, track: s[key], delay: (s.wait ?? 0) + (s.delay ?? 0), duration: s.duration })), ...PROPS.flatMap(key => (s[key] ? [{ key, ...s[key], delay: s[key].delay + (s.delay ?? 0), track: short(s[key].track) }] : []))].filter(l => !(still(l.track) && first(l.track) === NORMAL[l.key]));
 /** One of them, even when it does nothing. */
-const lineOf = (q: Spec, k: keyof Pose): Line | undefined => lines(q).find(l => l.key === k) ?? (k === 'x' || k === 'y' ? { key: k, track: q[k], delay: (q.wait ?? 0) + (q.delay ?? 0), duration: q.duration } : q[k] && { key: k, ...q[k], delay: q[k].delay + (q.delay ?? 0), track: short(q[k].track) });
+export const lineOf = (q: Spec, k: keyof Pose): Line | undefined => lines(q).find(l => l.key === k) ?? (k === 'x' || k === 'y' ? { key: k, track: q[k], delay: (q.wait ?? 0) + (q.delay ?? 0), duration: q.duration } : q[k] && { key: k, ...q[k], delay: q[k].delay + (q.delay ?? 0), track: short(q[k].track) });
 /** Where a value rests. Whole turns look like none. */
 const rests = (l: Line, s: Spec) => { const v = stop(s) ? last(l.track) : first(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
 const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100, shadow: 1, reveal: 2 }; // about how many px one unit moves an edge
@@ -40,31 +41,31 @@ function coarse({ track: k, key }: Line): boolean {
 export type Group = { gap: number; names: string[]; /** How many come before each of them. In the order of the names when there is none. */ places?: number[]; /** It is one element, and its words or letters take turns. `tag` is what the element is. */ text?: Text };
 export type Text = { by: 'word' | 'letter'; tag: string };
 /** Who does it, at the start of a sentence. */
-const whom = (name: string, g?: Group) => (g?.text ? `Each ${g.text.by} of the ${name.toLowerCase()}` : `The ${name.toLowerCase()}`);
-const place = (g: Group, i: number) => g.places?.[i] ?? i, order = (g: Group) => g.names.map((q, i) => `${place(g, i)} ${q}`).join(', '), turnBy = (g: Group) => [...new Set(g.names.map((_, i) => place(g, i)))].sort((a, b) => a - b).map(p => g.names.filter((_, i) => place(g, i) === p).join(' and ')).join(', ');
+export const whom = (name: string, g?: Group) => (g?.text ? `Each ${g.text.by} of the ${name.toLowerCase()}` : `The ${name.toLowerCase()}`);
+const place = (g: Group, i: number) => g.places?.[i] ?? i; export const order = (g: Group) => g.names.map((q, i) => `${place(g, i)} ${q}`).join(', '), turnBy = (g: Group) => [...new Set(g.names.map((_, i) => place(g, i)))].sort((a, b) => a - b).map(p => g.names.filter((_, i) => place(g, i) === p).join(' and ')).join(', ');
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
 const srgb = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? paint(s.palette![Math.round(v)], css ? undefined : srgb) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
+export const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? paint(s.palette![Math.round(v)], css ? undefined : srgb) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
 /** Does its color use a gradient? */
-const filled = (s?: Spec | null) => !!s?.color && s.palette!.some(isFill), onText = (...all: (Spec | null | undefined)[]) => all.some(s => filled(s) && s!.paint === 'color');
+export const filled = (s?: Spec | null) => !!s?.color && s.palette!.some(isFill), onText = (...all: (Spec | null | undefined)[]) => all.some(s => filled(s) && s!.paint === 'color');
 /** A way in and a way out write their colors the same way, so one can go on from the other. */
 export function matched(s: Spec, exit?: Spec | null): [Spec, Spec | null | undefined] {
   if (!exit || !(filled(s) || filled(exit))) return [s, exit]; const a = s.palette ?? [], all = alike([...a, ...(exit.palette ?? [])]); return [{ ...s, ...(a.length && { palette: all.slice(0, a.length) }) }, { ...exit, ...(exit.palette && { palette: all.slice(a.length) }) }];
 }
 const hexes = (all: string[]) => all.flatMap(c => (isFill(c) ? read(c).stops.map(q => q.color) : [c])).filter((c, i, a) => (all.some(isFill) ? a.indexOf(c) === i : c !== a[i - 1]));
-const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s) ? 'backgroundImage' : s.paint!) : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
+export const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s) ? 'backgroundImage' : s.paint!) : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
 
 /** What each part of a transform is called, as a CSS variable. */
-const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
+export const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
 /** Motion puts these in an order of its own, which stretches a turned element out of shape and tilts it differently across the page. Then the code writes the transform itself, in the order of the preview. Null when the order makes no difference. */
-function ordered(keys: (keyof Pose)[]): string | null {
-  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY'))) return null;
+export function ordered(keys: (keyof Pose)[], /** GSAP has one more: it leans differently, and stretching is resizing there. */ gsap = false): string | null {
+  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY')) && !(gsap && (has('skewX', 'skewY') || (has('scaleX', 'scaleY') && has('scale'))))) return null;
   const one = (k: keyof Pose) => (has(k) ? [`${k === 'x' || k === 'y' ? `translate${k.toUpperCase()}` : k}(var(${VARS[k]![0]}))`] : []); return [...one('x'), ...one('y'), ...one('rotate'), ...one('scale'), ...(tilt ? [`perspective(${EYE}px)`] : []), ...INNER.flatMap(one)].join(' ');
 }
 
 /** Where the entrance leaves a value, so that the exit can go on from there. */
-const after = (s: Spec, k: keyof Pose) => (k === 'x' || k === 'y' ? (stop(s) ? last(s[k]) : first(s[k])) : s[k] ? (stop(s) ? last(s[k].track) : first(s[k].track)) : NORMAL[k]);
+export const after = (s: Spec, k: keyof Pose) => (k === 'x' || k === 'y' ? (stop(s) ? last(s[k]) : first(s[k])) : s[k] ? (stop(s) ? last(s[k].track) : first(s[k].track)) : NORMAL[k]);
 /** What the exit has to do. Parts that only hold what is there already are left out, and what has to jump back is put in. */
 function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else than where it is. */ jump: boolean })[] {
   const all = lines(exit), key = (q: Spec, k: keyof Pose, v: number) => (k === 'color' && v >= 0 ? q.palette![Math.round(v)] : Math.round(v * 1000) / 1000), gone = lines(s).filter(l => after(s, l.key) !== NORMAL[l.key] && !all.some(q => q.key === l.key) && l.key !== 'radius' && l.key !== 'color').map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } }));
@@ -72,7 +73,7 @@ function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else th
 }
 
 /** What starts it, in one line for whoever reads the code. */
-const START: Partial<Record<Trigger, string>> = { hover: 'It plays every time the mouse comes to it.', press: 'It plays every time it is pressed.', view: 'It plays once, when it scrolls into view.', open: 'It plays when it opens, and leaves when it closes: set `open`.' };
+export const START: Partial<Record<Trigger, string>> = { hover: 'It plays every time the mouse comes to it.', press: 'It plays every time it is pressed.', view: 'It plays once, when it scrolls into view.', open: 'It plays when it opens, and leaves when it closes: set `open`.' };
 export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load'): string {
   const [spec, exit0] = matched(from, goes), turns = when === 'open' && !!exit0, both = !!exit0 && (turns || returns(when)), whole = both ? complete(spec, exit0) : spec, s = whole.loop ? even(whole) : whole, exit = turns ? complete(exit0, spec) : exit0, all = turns ? [...new Set([...lines(s), ...lines(exit!)].map(l => l.key))] : [], out = turns ? all.map(k => ({ ...lineOf(exit!, k)!, jump: leaving(s, exit!).some(l => l.key === k && l.jump) })) : exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
   // With a written-out transform, everything in it needs a value from the start.
@@ -397,6 +398,7 @@ export type Solo = { name: string; spec: Spec; exit: Spec | null; wait: number }
 /** Everything there is: what most of them do, then what single ones do on their own. */
 export function toAll(write: Write, main: { spec: Spec; exit: Spec | null; name: string; group?: Group } | null, solos: Solo[], when: Trigger = 'load'): string {
   const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)), all = [...(main ? [write(main.spec, main.name, main.group, main.exit, when)] : []), ...one];
+  if (write === toGsap) { const text = [...(main ? [gsapBody(main.spec, main.name, main.group, main.exit, when)] : []), ...solos.map(q => `// Only for ${q.name}.\n${gsapBody(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)}`)].join('\n'); return `${gsapHead(text)}\n${text}` }
   const js = write === toMotion; return all.map((t, i) => (i && js ? t.replace(/^import .*\n/m, '').replace(/(const |: )moves(?= =|\))/g, `$1moves${i + 1}`) : t)).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
 }
 /** One animation in words and numbers. */

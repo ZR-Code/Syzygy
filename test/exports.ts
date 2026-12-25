@@ -60,6 +60,7 @@ if (!only || only === 'exits') {
     const show = (w: Way, leaves: boolean) => whole(adjust(w.reading!.joined[v], 1, w.bounce), w.reading!.clock, false, v !== 'close', { ...w, hidden: {}, own, leaves, ...(origin && { origin }), ...(!w.delay && { delay: undefined }) }), a = show(enter, false), z = show(out, true); cases.push({ id: `${what}-${name}-${v}`, spec: a, exit: carry(a, z), ...(i % 4 === 1 && { group: { gap: 0.09, names: ['A', 'B', 'C'] }, order: i % 3 }) }); i++ }
 }
 for (const c of cases) if (c.exit) { const [spec, exit] = matched(c.spec, c.exit); c.spec = spec; c.exit = exit! } // the same colors, written with as many of them on the way in as on the way out
+if (process.env.CASES) { writeFileSync(process.env.CASES, JSON.stringify(cases)); process.exit(0) } // for test/gsap.ts
 const shift = (c: (typeof cases)[number]) => (c.group ? c.group.gap * c.order! : 0), whole2 = (c: (typeof cases)[number]) => (c.spec.delay ?? 0) + total(c.spec) * (c.spec.loop ? c.spec.loop.times || 3 : 1) + shift(c), when = (c: (typeof cases)[number], t: number) => seen(c.spec, round(c.spec, t - shift(c)));
 /** At the very moment a round ends and the next begins, the end and the start are both right. */
 const fair = (c: (typeof cases)[number], t: number, a: Seen) => { const q = when(c, t); if (!c.spec.loop || c.spec.loop.back) return q; return [when(c, t - 1e-5), when(c, t + 1e-5)].reduce((b, w) => (off(a, w) < off(a, b) ? w : b), q) }; let hue = 0, hueMotion = 0;

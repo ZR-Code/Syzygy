@@ -53,7 +53,7 @@ export const REST: Item[] = [
   { id: 'over', name: 'Start over', what: 'Takes this animation away', words: 'reset clear delete remove restart', plain: true },
   { id: 'saved', name: 'Recordings', what: 'Everything you acted out, only on this computer', words: 'saved takes delete forget history privacy' },
   { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
-  { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
+  { id: 'code', name: 'Code', what: 'Copy as Motion, CSS, GSAP or a note for your agent', words: 'export format show react css motion gsap agent' },
 ];
 export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
 /** What a search asks for although it can't be added here. */

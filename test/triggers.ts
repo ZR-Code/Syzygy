@@ -12,6 +12,7 @@ else for (const [name, t] of Object.entries(hands)) for (const [what, { origin, 
   const show = (w: Way, leaves: boolean) => perform(adjust(w.reading!.joined[v], 1, w.bounce), w.reading!.clock, false, v !== 'close', { ...w, hidden: {}, own, leaves, ...(origin && { origin }), ...(!w.delay && { delay: undefined }) }), a = show(enter, false), z = carry(a, show(out, true)), exit = when !== 'view' && (goes(a) || when === 'open') && i % 7 !== 3 ? (returns(when) ? back(a, z) : z) : null; if (!exit && a.loop) continue;
   const [spec, way] = matched(a, exit); cases.push({ id: `${when}-${what}-${name}-${v}${exit ? '' : '-through'}`, when, spec, exit: way ?? null });
 }
+if (process.env.CASES) { writeFileSync(process.env.CASES, JSON.stringify(cases)); process.exit(0) } // for test/gsap.ts
 const dir = mkdtempSync(path.join(root, 'tmp-export-')); let failed = 0; const bad = (s: string) => { failed = 1; console.log(s) };
 try {
   cases.forEach((c, i) => writeFileSync(path.join(dir, `m${i}.tsx`), toMotion(c.spec, `Box ${i}`, undefined, c.exit, c.when)));

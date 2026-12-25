@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
-import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { LATE, NEEDS, SCRIPT, SPLIT, toCss, toMotion, toNote, type Write } from '../engine/export.ts'; import { returns, type Trigger } from '../engine/trigger.ts'; import { css, isFill, MOST, plainest, read, widen, write, type Fill } from '../engine/paint.ts';
+import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { LATE, NEEDS, SCRIPT, SPLIT, toCss, toMotion, toNote, type Write } from '../engine/export.ts'; import { toGsap } from '../engine/gsap.ts'; import { returns, type Trigger } from '../engine/trigger.ts'; import { css, isFill, MOST, plainest, read, widen, write, type Fill } from '../engine/paint.ts';
 import { Session, type At, type Order, type State } from './session.ts'; import { asked, find, item, REST, type FxId, type Row, type Use } from './effects.ts';
 
 const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Natural', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
 if (import.meta.env.DEV) (window as any).__syzygy = session;
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
-const FORMATS: [string, Write][] = [['React, with Motion', toMotion], ['CSS', toCss], ['Note for an agent', toNote]];
+const FORMATS: [string, Write][] = [['React, with Motion', toMotion], ['CSS', toCss], ['GSAP', toGsap], ['Note for an agent', toNote]];
 
 export function Tool() {
   const s = useSyncExternalStore(session.subscribe, session.get), [list, setList] = useState(false), adjusting = s.mode === 'playing' || s.mode === 'live';
@@ -122,7 +122,7 @@ function Control({ s, id }: { s: State; id: FxId }) {
   else if (id === 'solo') body = <p role="status">Click the one that should be different.</p>;
   else if (id === 'group') return <Together s={s} />;
   else if (id === 'text') body = <><Scope s={s} all /><Choice label="Split into" all={[['Words', s.text === 'word', () => session.split('word')], ['Letters', s.text === 'letter', () => session.split('letter')]]} /><Slider label="Each one starts later by" value={Math.min(0.3, s.beat)} min={0} max={0.3} step={0.005} set={session.pacing} num={<Num label="Spacing" value={s.beat} unit="ms" per={1000} min={0} max={5} set={session.pacing} />} /></>;
-  else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div>{s.format === 1 && (s.leaves || s.text || session.blends || s.trigger !== 'load') && <small className="limit">{s.text && `${SPLIT} `}{s.trigger !== 'load' && `${SCRIPT} ${s.leaves && s.trigger !== 'view' ? `${LATE} ` : ''}`}{s.leaves && (s.trigger === 'load' || s.trigger === 'view') && 'CSS can’t remove an element. The one line of script that does is in the code. '}{session.blends && NEEDS}</small>}</>;
+  else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div>{s.format === 2 && <small className="limit">For pages without React. It needs the gsap package, which is free.</small>}{s.format === 1 && (s.leaves || s.text || session.blends || s.trigger !== 'load') && <small className="limit">{s.text && `${SPLIT} `}{s.trigger !== 'load' && `${SCRIPT} ${s.leaves && s.trigger !== 'view' ? `${LATE} ` : ''}`}{s.leaves && (s.trigger === 'load' || s.trigger === 'view') && 'CSS can’t remove an element. The one line of script that does is in the code. '}{session.blends && NEEDS}</small>}</>;
   else if (id === 'saved') body = <><p>{session.saved === 1 ? '1 recording is' : `${session.saved} recordings are`} on this computer, and nowhere else.</p><Forget /></>;
   return <div className="now edit">{['duration', 'bounce', 'strength', 'delay', 'repeat'].includes(id) && whole}{body}{done}</div>;
 }
@@ -175,8 +175,8 @@ function PlayBar({ s }: { s: State }) {
 
 /** What is copied is on the button. The code itself is one click away. */
 function Copy({ s }: { s: State }) {
-  const format = s.format, shown = s.open === 'code', [said, say] = useState(''), copy = async () => { const text = session.code(FORMATS[format][1]); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${session.code(toNote)}*/\n`); say('Copied') } catch { say('Select it above'); session.open('code') } setTimeout(() => say(''), 1800) };
-  return <div className="take"><button className="soft" aria-expanded={shown} disabled={s.mode === 'live'} onClick={() => session.open(shown ? null : 'code')}>{shown ? 'Hide code' : 'Show code'}</button><button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || `Copy ${['React code', 'CSS', 'note'][format]}`}</button></div>;
+  const format = s.format, shown = s.open === 'code', [said, say] = useState(''), copy = async () => { const text = session.code(FORMATS[format][1]); try { await navigator.clipboard.writeText(format === 3 ? text : `${text}\n/*\nFor your agent:\n${session.code(toNote)}*/\n`); say('Copied') } catch { say('Select it above'); session.open('code') } setTimeout(() => say(''), 1800) };
+  return <div className="take"><button className="soft" aria-expanded={shown} disabled={s.mode === 'live'} onClick={() => session.open(shown ? null : 'code')}>{shown ? 'Hide code' : 'Show code'}</button><button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || `Copy ${['React code', 'CSS', 'GSAP code', 'note'][format]}`}</button></div>;
 }
 
 const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 'Resize'], ['sw', 'Resize'], ['e', 'Stretch sideways'], ['s', 'Stretch up and down'], ['turn', 'Turn']];

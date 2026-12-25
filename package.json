@@ -13,7 +13,7 @@
     "typecheck": "tsc -p .",
     "test:flow": "node test/flow.ts && node test/flow-poses.ts goals && node test/flow-poses.ts more && node test/flow-takes.ts && node test/flow-parts.ts && node test/flow-add.ts && node test/flow-more.ts && node test/flow-color.ts && node test/flow-easy.ts && node test/flow-when.ts && node test/flow-text.ts && node test/flow-reuse.ts",
     "tune": "node test/hands.ts tune",
-    "test": "tsc -p . && node test/engine.test.ts && node test/layers.test.ts && node test/parts.test.ts && node test/exit.test.ts && node test/exports.ts moves && node test/exports.ts layers && node test/exports.ts parts && node test/exports.ts more && node test/exports.ts exits && node test/triggers.ts && node test/text.ts"
+    "test": "tsc -p . && node test/engine.test.ts && node test/layers.test.ts && node test/parts.test.ts && node test/exit.test.ts && node test/exports.ts moves && node test/exports.ts layers && node test/exports.ts parts && node test/exports.ts more && node test/exports.ts exits && node test/triggers.ts && node test/text.ts && for s in moves layers parts exits more triggers text; do node test/gsap.ts $s || exit 1; done && node test/gsap.ts triggers halfway && node test/gsap.ts text halfway"
   },
   "dependencies": {
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",
@@ -27,6 +27,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "esbuild": "^0.28.2",
+    "gsap": "^3.15.1",
     "playwright": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
