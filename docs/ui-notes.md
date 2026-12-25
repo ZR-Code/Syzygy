@@ -37,6 +37,7 @@ After the first-time check:
 - An exit can't repeat. A bounce at the end of an entrance becomes a wind-up at the start of its exit, not the exact bounce backwards.
 - Strength leaves fades, opacity, reveals, colors and whole turns as they are.
 - The entrance, the exit and every element of a group share one pivot.
+- **One animation per element:** an entrance, or a hover, not both. Choosing **On hover** for an entrance says so.
 - **When it plays:** CSS can't notice the mouse, a press, scrolling or a button by itself. The code has the lines of script that do, and says so before you copy.
 - **GSAP:** plain JavaScript for pages without React, and it turns round halfway like Motion. It needs the `gsap` package, which is free but has a license of its own. Syzygy only uses it in its tests. Tested in Chromium with the same animations as the other two.
 - **Save to use again:** it keeps the animation, not the elements: other elements that joined in and changes to a single one are left out. Distances stay the same number of pixels. What was used is a copy, so changing the saved one later doesn't change it. Undo never removes a saved one, so deleting asks first.
