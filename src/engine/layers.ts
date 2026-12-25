@@ -1,10 +1,14 @@
 // Size, rotation and fades on top of a movement. Every layer runs on the movement's clock, so all of them stay lined up.
-import type { Part, Spec, Track } from './types.ts';
+import { NORMAL, type Bezier, type Part, type Point, type Sample, type Spec, type Track } from './types.ts';
 import { clean, STEP } from './clean.ts';
-import { partAt, still } from './play.ts';
-import { pauses, rule, type Clock } from './understand.ts';
+import { keys, turns } from './fit.ts';
+import { first, partAt, partEnd, settle, still, trackAt } from './play.ts';
+import { pauses, rule, scale, type Clock } from './understand.ts';
 
 export type LayerId = 'scale' | 'rotate';
+/** What was grabbed first. Everything else follows it. */
+export type LeadId = 'move' | LayerId;
+export type Start = Point & Record<LayerId, number>;
 /** `t` is a share of the time the hand took for the movement, pauses included. `v` is how far the pointer was from the normal value, in px. */
 export type LayerTake = { samples: { t: number; v: number }[]; /** Where it settles when it clearly ends at normal (or after full turns), in px. */ end: number | null };
 type Timed = { t: number; v: number }[];
@@ -78,6 +82,19 @@ function values(id: LayerId, k: Track, goal: number, simple: boolean): Track {
   return k.kind === 'keys' ? { ...k, values: k.values.map(go) } : { ...k, from: go(k.from), to: go(k.to) };
 }
 
+export const follow = (id: LayerId, start: number, left: number) => NORMAL[id] + (start - NORMAL[id]) * left;
+/** What the hand does is added to what a part does already by following. */
+export const both = (id: LayerId, under: number, hand: number) => (id === 'scale' ? Math.max(0, under * hand) : under + hand);
+/** The two as one rule: the hand's own beats stay, and in between it runs along with the performance. */
+function onTop(id: LayerId, under: Part, hand: Part): Part {
+  const T = Math.max(partEnd(under), partEnd(hand)), n = 400, at = (t: number) => both(id, partAt(under, t), partAt(hand, t)), v = Array.from({ length: n + 1 }, (_, i) => toPull(id, at((i / n) * T))), marks = (p: Part) => (p.track.kind === 'keys' ? p.track.times.map(t => p.delay + t * p.duration) : [p.delay, partEnd(p)]);
+  const size = Math.max(...v) - Math.min(...v), must = [...marks(hand), ...(under.track.kind === 'spring' ? [] : marks(under))].map(t => Math.round((t / T) * n)), nodes = [0, n]; for (const i of [...must, ...turns(v, Math.max(2, size * 0.02))]) if (nodes.every(q => Math.abs(q - i) > n * 0.025)) nodes.push(i); nodes.sort((a, b) => a - b);
+  const gapAt = (k: Track) => { let w = 0, i = 0; for (let j = 0; j <= n; j++) { const e = Math.abs(trackAt(k, j, n) - v[j]); if (e > w) { w = e; i = j } } return { w, i } }; let k = keys(v, nodes, false).track, g = gapAt(k);
+  // One more point where it is furthest off, for as long as that shows.
+  for (let r = 0; r < 6 && g.w > Math.max(1.5, size * 0.02); r++) { const next = [...nodes]; if (next.some(q => Math.abs(q - g.i) < n * 0.02)) break; next.push(g.i); next.sort((a, b) => a - b); const t = keys(v, next, false).track, h = gapAt(t); if (h.w >= g.w) break; nodes.splice(0, nodes.length, ...next); k = t; g = h }
+  return { delay: 0, duration: ms(T), track: scale(k, q => round(toValue(id, q), fine[id])) };
+}
+
 const cache = new WeakMap<LayerTake, WeakMap<Clock, Map<string, Part | null>>>();
 export function layer(id: LayerId, l: LayerTake, c: Clock, kept: boolean, simple: boolean): Part | null {
   let by = cache.get(l); if (!by) cache.set(l, (by = new WeakMap())); let m = by.get(c); if (!m) by.set(c, (m = new Map())); const key = `${kept}${simple}`; if (!m.has(key)) m.set(key, readLayer(id, l, c, kept, simple)); return m.get(key)!;
@@ -95,4 +112,42 @@ export function compose(base: Spec, seconds: number, mix: Mix): Spec {
       : { delay: mix.fadeIn ? 0 : ms(end - len), duration: ms(len), track: { kind: 'ease', from: mix.fadeIn ? 0 : 1, to: mix.fadeIn ? 1 : 0, ease: line } };
   }
   return s;
+}
+
+/** Softens a rule until the size never goes below zero, however far the movement overshoots. */
+function safe(k: Track): Track {
+  const ends = k.kind === 'keys' ? { ...k, values: k.values.map(v => Math.max(0, v)) } : { ...k, from: Math.max(0, k.from), to: Math.max(0, k.to) };
+  for (let q = 1; q >= 0; q -= 0.05) {
+    const soft = ([a, b, c, d]: Bezier): Bezier => { const f = (v: number) => { const w = Math.min(1, Math.max(0, v)); return Math.round((w + (v - w) * q) * 100) / 100 }; return [a, f(b), c, f(d)] };
+    const t: Track = ends.kind === 'keys' ? { ...ends, eases: ends.eases.map(soft) } : ends.kind === 'ease' ? { ...ends, ease: soft(ends.ease) } : { ...ends, bounce: Math.round(ends.bounce * q * 100) / 100 }, T = t.kind === 'spring' ? settle(t.bounce, t.visual) : 1;
+    let low = 0; for (let i = 0; i <= 200; i++) low = Math.min(low, trackAt(t, (i / 200) * T, T)); if (low > -0.001) return t;
+  } return ends;
+}
+const round = (v: number, n: number) => Math.round(v * n) / n + 0, fine = { scale: 1000, rotate: 10 };
+
+export type Play = { start: Start; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; hands: Record<LayerId, LayerTake | null>; hidden: Record<LeadId, boolean> };
+/** The whole animation: the performance leads, the rest follows from its start, and what was acted out separately goes on top. `base` is the performance after the sliders. */
+export function perform(base: Spec, clock: Clock, kept: boolean, simple: boolean, p: Play): Spec {
+  const { start, lead: id, hidden } = p, L = base.lead!, by = (f: (left: number) => number) => scale(L, f), parts: Partial<Record<LayerId, Part>> = {}, d = base.duration, hand: Partial<Record<LayerId, Part | null>> = {};
+  for (const k of ['scale', 'rotate'] as const) {
+    if (hidden[k]) continue; const moved = start[k] !== NORMAL[k], take = p.hands[k];
+    if (k === id) { const n = simple ? { scale: 100, rotate: 1 }[k] : fine[k]; parts[k] = { delay: 0, duration: d, track: scale(base.x, v => round(k === 'scale' ? 1 + v * UNIT.scale : v * UNIT.rotate, n)) } }
+    else {
+      const own: Part = { delay: 0, duration: d, track: by(q => round(follow(k, start[k], q), fine[k])) }, h = take && layer(k, take, clock, kept, simple); if (!h) { if (moved) parts[k] = own; continue }
+      if (moved) parts[k] = onTop(k, own, compose(base, span(clock, kept) / 1000, { move: true, [k]: h, fadeIn: false, fadeOut: false })[k]!); else hand[k] = h;
+    }
+  }
+  const mine = id === 'move' ? base : { ...base, x: by(q => round(start.x * q, 1)), y: by(q => round(start.y * q, 1)), straight: true };
+  const s = compose(mine, span(clock, kept) / 1000, { move: !hidden.move, scale: hand.scale, rotate: hand.rotate, fadeIn: !!p.fadeIn || (p.fade && !!p.fadeOut), fadeOut: !!p.fadeOut });
+  Object.assign(s, parts); if (s.scale) s.scale = { ...s.scale, track: safe(s.scale.track) };
+  if (p.fade && !p.fadeOut) s.opacity = { delay: 0, duration: d, track: by(q => round(Math.min(1, Math.max(0, 1 - q)), 100)) };
+  for (const k of ['scale', 'rotate'] as const) if (s[k] && still(s[k].track) && first(s[k].track) === NORMAL[k]) delete s[k];
+  return s;
+}
+
+/** The same performance from another start. The path keeps its shape and its end. */
+export function restart(samples: Sample[], from: Point, to: Point, end: Point): Sample[] {
+  const a = { x: from.x - end.x, y: from.y - end.y }, b = { x: to.x - end.x, y: to.y - end.y }, d = a.x * a.x + a.y * a.y, t0 = samples[0].t, T = samples[samples.length - 1].t - t0 || 1; let reach = 0; for (const s of samples) reach = Math.max(reach, Math.hypot(s.x - end.x, s.y - end.y));
+  if (d < 144 || Math.sqrt(d) < reach * 0.35) return samples.map(s => { const q = (1 - (s.t - t0) / T) ** 2; return { t: s.t, x: s.x + (to.x - from.x) * q, y: s.y + (to.y - from.y) * q } });
+  const re = (b.x * a.x + b.y * a.y) / d, im = (b.y * a.x - b.x * a.y) / d; return samples.map(s => { const x = s.x - end.x, y = s.y - end.y; return { t: s.t, x: end.x + x * re - y * im, y: end.y + x * im + y * re } });
 }

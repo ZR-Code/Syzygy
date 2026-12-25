@@ -17,11 +17,13 @@ npm run dev
 
 Open http://127.0.0.1:5180.
 
-1. Hold **Option** and drag something to where its movement begins.
-2. Grab it again and act out the movement. Go as slowly as you like.
-3. Press **S** for size or **T** for rotation, then press anywhere and drag. Drag up or down for size, and right or left for rotation, while the movement replays. Each layer can be redone, muted or deleted.
-4. Use the **Fade in** and **Fade out** switches to add fades.
-5. Pick a version with **1**, **2** or **3**, adjust Speed and Bounce, and copy the code.
+Whatever you grab leads, and everything else follows.
+
+1. Hold **Option** and click something. Handles appear on it.
+2. Set how it begins: move it, resize it, tilt it, or switch on **Fade**. Nothing is recorded yet.
+3. Press **Enter**, then act it out. Move it into place, pull a corner or turn the round handle. Size, tilt and fade return to normal in step with your hand.
+4. To add a pop or a wobble, hold a handle while the animation replays. Only that part changes.
+5. Pick a version with **1**, **2** or **3**, adjust Speed and Bounce, and copy the code. **Edit start** changes how it begins and keeps your performance.
 
 **P** keeps or removes pauses, when there are any. They are removed at first. **R** acts it again, **Escape** cancels, **⌘Z** undoes.
 
