@@ -1,0 +1,330 @@
+{
+ "cases": 30,
+ "rightKind": 29,
+ "rightEasing": "5/5",
+ "path": {
+  "middle": 0.1,
+  "worst": 2.6
+ },
+ "timing": {
+  "middle": 7.2,
+  "worst": 30
+ },
+ "close": {
+  "path": 0.2,
+  "timing": 6.8
+ },
+ "msPerTake": 23,
+ "rows": [
+  {
+   "i": 0,
+   "kind": "easing",
+   "got": "easing",
+   "ok": true,
+   "ease": "in",
+   "easeGot": "in",
+   "path": 0,
+   "timing": 8.2,
+   "closePath": 0,
+   "closeTiming": 6.8
+  },
+  {
+   "i": 1,
+   "kind": "curve",
+   "got": "curve",
+   "ok": true,
+   "path": 0.7,
+   "timing": 14.1,
+   "closePath": 0.3,
+   "closeTiming": 14.2
+  },
+  {
+   "i": 2,
+   "kind": "spring",
+   "got": "spring",
+   "ok": true,
+   "path": 0,
+   "timing": 0.3,
+   "closePath": 0,
+   "closeTiming": 0.3
+  },
+  {
+   "i": 3,
+   "kind": "windup",
+   "got": "windup",
+   "ok": true,
+   "path": 0.2,
+   "timing": 7.5,
+   "closePath": 0,
+   "closeTiming": 4.5
+  },
+  {
+   "i": 4,
+   "kind": "pause",
+   "got": "pause",
+   "ok": true,
+   "path": 0.1,
+   "timing": 3.5,
+   "closePath": 0.1,
+   "closeTiming": 3.6
+  },
+  {
+   "i": 5,
+   "kind": "shake",
+   "got": "shake",
+   "ok": true,
+   "path": 0.5,
+   "timing": 30,
+   "closePath": 0.3,
+   "closeTiming": 22.2
+  },
+  {
+   "i": 6,
+   "kind": "hop",
+   "got": "hop",
+   "ok": true,
+   "path": 0.1,
+   "timing": 10.7,
+   "closePath": 0.1,
+   "closeTiming": 11.5
+  },
+  {
+   "i": 7,
+   "kind": "easing",
+   "got": "easing",
+   "ok": true,
+   "ease": "in",
+   "easeGot": "in",
+   "path": 0,
+   "timing": 11.6,
+   "closePath": 0,
+   "closeTiming": 10.1
+  },
+  {
+   "i": 8,
+   "kind": "curve",
+   "got": "curve",
+   "ok": true,
+   "path": 0.7,
+   "timing": 10.9,
+   "closePath": 0.3,
+   "closeTiming": 11.3
+  },
+  {
+   "i": 9,
+   "kind": "spring",
+   "got": "spring",
+   "ok": true,
+   "path": 0.3,
+   "timing": 7.4,
+   "closePath": 0.2,
+   "closeTiming": 7.3
+  },
+  {
+   "i": 10,
+   "kind": "windup",
+   "got": "windup",
+   "ok": true,
+   "path": 0.4,
+   "timing": 9.6,
+   "closePath": 0,
+   "closeTiming": 8.1
+  },
+  {
+   "i": 11,
+   "kind": "pause",
+   "got": "pause",
+   "ok": true,
+   "path": 0,
+   "timing": 2.9,
+   "closePath": 0,
+   "closeTiming": 2.3
+  },
+  {
+   "i": 12,
+   "kind": "shake",
+   "got": "shake",
+   "ok": true,
+   "path": 0.3,
+   "timing": 2.9,
+   "closePath": 0.2,
+   "closeTiming": 8.4
+  },
+  {
+   "i": 13,
+   "kind": "hop",
+   "got": "hop",
+   "ok": true,
+   "path": 0.1,
+   "timing": 6.2,
+   "closePath": 0.1,
+   "closeTiming": 5.8
+  },
+  {
+   "i": 14,
+   "kind": "easing",
+   "got": "easing",
+   "ok": true,
+   "ease": "out",
+   "easeGot": "out",
+   "path": 0,
+   "timing": 7.2,
+   "closePath": 0,
+   "closeTiming": 7.4
+  },
+  {
+   "i": 15,
+   "kind": "curve",
+   "got": "curve",
+   "ok": true,
+   "path": 2.6,
+   "timing": 28.9,
+   "closePath": 1.2,
+   "closeTiming": 6
+  },
+  {
+   "i": 16,
+   "kind": "spring",
+   "got": "easing",
+   "ok": false,
+   "path": 1.1,
+   "timing": 20.2,
+   "closePath": 1.1,
+   "closeTiming": 20.6
+  },
+  {
+   "i": 17,
+   "kind": "windup",
+   "got": "windup",
+   "ok": true,
+   "path": 0.4,
+   "timing": 4.3,
+   "closePath": 0.4,
+   "closeTiming": 3.7
+  },
+  {
+   "i": 18,
+   "kind": "pause",
+   "got": "pause",
+   "ok": true,
+   "path": 0.1,
+   "timing": 4.6,
+   "closePath": 0.1,
+   "closeTiming": 4.6
+  },
+  {
+   "i": 19,
+   "kind": "shake",
+   "got": "shake",
+   "ok": true,
+   "path": 0.5,
+   "timing": 24.5,
+   "closePath": 0.3,
+   "closeTiming": 18.7
+  },
+  {
+   "i": 20,
+   "kind": "hop",
+   "got": "hop",
+   "ok": true,
+   "path": 0.1,
+   "timing": 5.5,
+   "closePath": 0.2,
+   "closeTiming": 5.4
+  },
+  {
+   "i": 21,
+   "kind": "easing",
+   "got": "easing",
+   "ok": true,
+   "ease": "in",
+   "easeGot": "in",
+   "path": 0,
+   "timing": 11.5,
+   "closePath": 0,
+   "closeTiming": 10.3
+  },
+  {
+   "i": 22,
+   "kind": "curve",
+   "got": "curve",
+   "ok": true,
+   "path": 2.1,
+   "timing": 8.5,
+   "closePath": 0.5,
+   "closeTiming": 9.5
+  },
+  {
+   "i": 23,
+   "kind": "spring",
+   "got": "spring",
+   "ok": true,
+   "path": 0.1,
+   "timing": 1.1,
+   "closePath": 0.2,
+   "closeTiming": 2
+  },
+  {
+   "i": 24,
+   "kind": "windup",
+   "got": "windup",
+   "ok": true,
+   "path": 0,
+   "timing": 6.2,
+   "closePath": 0.5,
+   "closeTiming": 6.5
+  },
+  {
+   "i": 25,
+   "kind": "pause",
+   "got": "pause",
+   "ok": true,
+   "path": 0,
+   "timing": 3.5,
+   "closePath": 0,
+   "closeTiming": 3.2
+  },
+  {
+   "i": 26,
+   "kind": "shake",
+   "got": "shake",
+   "ok": true,
+   "path": 0.7,
+   "timing": 4.1,
+   "closePath": 0.5,
+   "closeTiming": 21.1
+  },
+  {
+   "i": 27,
+   "kind": "hop",
+   "got": "hop",
+   "ok": true,
+   "path": 0.1,
+   "timing": 3.6,
+   "closePath": 0.1,
+   "closeTiming": 3.1
+  },
+  {
+   "i": 28,
+   "kind": "easing",
+   "got": "easing",
+   "ok": true,
+   "ease": "both",
+   "easeGot": "both",
+   "path": 0,
+   "timing": 3.5,
+   "closePath": 0.2,
+   "closeTiming": 4
+  },
+  {
+   "i": 29,
+   "kind": "curve",
+   "got": "curve",
+   "ok": true,
+   "path": 1,
+   "timing": 5.1,
+   "closePath": 0.8,
+   "closeTiming": 4.6
+  }
+ ]
+}
