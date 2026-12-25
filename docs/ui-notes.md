@@ -1,34 +1,30 @@
-# UI problems to fix later
+# UI notes
 
-The feel is approved. The screen still needs work, and nothing here has been changed since the version that was tested.
-Each note says who noticed it. Notes from the comparison attempts go at the bottom.
+What people noticed, what was fixed on 25 December 2026, and what is left. The user hasn't approved these fixes yet.
 
-## Fix next
-- **Size and angle only change while something moves.** Syzygy can't change them before a movement starts or after it ends, so "grow in place, then move" and "land, then sway straight" can't be made. It drops the wait before a movement, and the last pose always sits where the movement ends. Two of the six comparison animations were replaced because of it.
+## Fixed
+From the comparison and the user:
+- **Too little to customize** (the user's worst point). Paths can be bent, each step has its own feel and length, elements can stretch, and there is blur, corners, color and more than one element.
+- **Pauses were removed without saying so.** Adjust now says "2 pauses removed. Keep them?" with a button, and it's no longer under More.
+- **Separate steps became one curve.** Steps with a corner between them stay separate, even without their pauses.
+- **Size and angle only changed while something moved.** The bar now has room before and after the movement.
 
-## Said by the user
-- The UI still needs work overall. (After trying the poses version.)
-- Earlier versions weren't intuitive: Option, separate recording keys and a multi-row track panel. Don't bring them back.
+Seen while building:
+- Dragging the element in Adjust did nothing. When paused, it bends the path.
+- Handles covered small elements. They now sit outside the element.
+- Nothing said that holding a handle while it plays records it, or that double-clicking reaches something inside. Both are now said on screen.
+- Saved takes could only be opened by address. "Open the last one" opens the latest.
 
-## Seen while building and testing
-- Handles cover small elements. On the "Listen live" button the corners and round handle hide the text around it.
-- The round handle can land on top of something else on the page.
+## Left
+- A pause in the middle of a straight slide still joins into one smooth slide when pauses are removed. Only corners keep steps apart.
+- Elements added with "Add others" copy the same animation. They can't each have their own.
+- Color can look slightly different halfway through in Motion than in the preview. Start and end colors match, and CSS matches throughout.
+- The round handle can still land on top of something else on the page.
 - Grabbing a handle on a moving element is fiddly when the animation is short.
-- Nothing on screen says that holding a handle while it plays records it live.
-- In Adjust, dragging the element itself does nothing except show a sentence. Someone may expect it to change the path.
-- Double-clicking to reach something inside (the cover in the card) isn't shown anywhere.
-- Below about 1420 px wide, More opens above the bar and can cover the element being adjusted.
+- Below about 1420 px wide, More opens above the bar and can cover the element.
 - With a bouncy movement the bar runs until the bounce has settled, so halfway along the bar isn't halfway through the visible movement.
-- Saved takes can only be opened by address (`?take=name`), not from the page.
+- Only the latest take can be opened from the page. Older ones still need `?take=name`.
+- Only tested in Chromium.
 
-## From the comparison
-From the six attempts. "The UI got in my way" was never ticked and no notes were left. Details in [phase-1-puppet.md](phase-1-puppet.md).
-
-Said by the user:
-- Best: "Smooth/easy to follow UI".
-- Worst: "Not to much customizability in terms of what you can do with the animations".
-
-Seen in the saved takes:
-- **A wait between two steps is removed as if it were hesitation.** The Logo was acted out in steps and came back as one curve. The switch that keeps pauses is under More and was not used.
-- Bounce was added in two of three attempts where the original had none.
-- No attempt used a pose, though the Card leans partway and the Logo shrinks partway.
+## Don't bring back
+Option, separate recording keys and a multi-row track panel. The user found them unintuitive.
