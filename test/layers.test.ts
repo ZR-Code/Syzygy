@@ -1,5 +1,5 @@
 // Size, rotation and fades: what is understood, and whether every layer stays lined up with the movement.
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict'; import { existsSync, readdirSync, readFileSync } from 'node:fs'; import path from 'node:path';
 import type { Part, Spec } from '../src/engine/types.ts'; import { first, last, pose, partEnd } from '../src/engine/play.ts'; import { adjust, understand, describe, type Reading } from '../src/engine/understand.ts';
 import { compose, layer, place, rebase, span, type LayerId, type LayerTake } from '../src/engine/layers.ts'; import { perform, ramp, slide, io, clamp } from './perform.ts';
 const move = understand({ samples: slide({ x: -300, y: 0 }, 1800), entrance: true })!, rested = understand({ samples: slide({ x: -300, y: 0 }, 2600, [0.35, 0.65]), entrance: true })!; assert.ok(rested.kept);
@@ -40,4 +40,10 @@ for (const made of [false, true]) { const scale = perform('scale', L, made, link
   const late = mix(move, { scale: perform('scale', move.clock, false, ramp(1, 0.5, 1.1, 1.5), 1.6) }, false, 'clean', 1, { fadeOut: true }); assert.ok(pose(late, late.duration).opacity > 0.5, 'fades out at the very end, not before a late layer'); assert.equal(pose(late, 99).opacity, 0); ok('fades') }
 { const s = mix(move, { scale: perform('scale', move.clock, false, ramp(0.6, 1, 0, 1)), rotate: perform('rotate', move.clock, false, ramp(-90, 0, 0, 1)) }, false, 'clean', 1, { fadeIn: true }), t = describe(s, 'The card'); console.log('  ', t); assert.match(t, /left.*grows from 60% to its normal size, turns 90° clockwise and fades in\.$/);
   const still = mix(move, { scale: perform('scale', move.clock, false, ramp(0.6, 1, 0, 1)) }, false, 'clean', 1, { move: false }); assert.equal(pose(still, 0).x, 0); assert.match(describe(still, 'The card'), /stays in place/); ok('one plain sentence') }
+{ // The same on every saved take: a size recorded to follow the movement still follows it after switching pauses.
+  const dir = path.join(import.meta.dirname, '../.syzygy/takes'); let n = 0, worst = 0;
+  for (const f of existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')) : []) { const g = understand(JSON.parse(readFileSync(path.join(dir, f), 'utf8')).take); if (!g?.kept) continue; n++;
+    const follow = (v: Spec) => { const a = pose(v, 0), p = Array.from({ length: 201 }, (_, i) => pose(v, (i / 200) * v.duration)), m = Math.max(...p.map(q => Math.hypot(q.x - a.x, q.y - a.y))); return (u: number) => { const q = pose(v, clamp(u) * v.duration); return 1 + Math.hypot(q.x - a.x, q.y - a.y) / m } };
+    for (const made of [false, true]) { const l = perform('scale', g.clock, made, follow((made ? g.kept : g.joined).close), 1.05); for (const kept of [false, true]) { const s = mix(g, { scale: l }, kept, 'close'), want = follow((kept ? g.kept : g.joined).close); let w = 0; for (let i = 0; i <= 200; i++) w += (pose(s, (i / 200) * s.duration).scale - want(i / 200)) ** 2; w = Math.sqrt(w / 201); worst = Math.max(worst, w); console.log(`   ${f.slice(0, 20)} recorded ${made ? 'on' : 'off'}, played ${kept ? 'on' : 'off'}: ${(w * 100).toFixed(1)}% apart`); assert.ok(w < 0.12) } } }
+  ok(`${n} saved takes with pauses, at most ${(worst * 100).toFixed(1)}% apart`) }
 assert.ok(io(0.5) === 0.5);
