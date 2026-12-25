@@ -222,6 +222,13 @@ type Versions = Record<VersionId, Spec>;
 export type Clock = { hand: number; joined: number; pos: number[]; rests: { from: number; to: number }[] };
 export type Reading = { clock: Clock; /** ms before the performance really began */ from: number; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
 
+/** The same movement backwards. What sprang back at the end now winds up at the start. */
+export function reverse(s: Spec): Spec {
+  const n = (v: number) => Math.round(v * 1000) / 1000 + 0, turn = ([a, b, c, d]: Bezier): Bezier => [n(1 - c), n(1 - d), n(1 - a), n(1 - b)], springs = [s.x, s.y].filter(k => k.kind === 'spring' && k.from !== k.to), duration = springs.length && springs[0].kind === 'spring' ? springs[0].visual : s.duration;
+  const go = (k: Track): Track => (k.kind === 'keys' ? { kind: 'keys', values: [...k.values].reverse(), times: k.times.map(t => n(1 - t)).reverse(), eases: k.eases.map(turn).reverse() } : { kind: 'ease', from: k.to, to: k.from, ease: k.kind === 'ease' ? turn(k.ease) : [0.36, 0, 0.66, n(-1.6 * Math.min(0.5, k.bounce))] });
+  const swap = { overshoot: 'windup', windup: 'overshoot' } as Partial<Record<Feature, Feature>>, { lead, cuts, ...rest } = s; return { ...rest, duration, x: go(s.x), y: go(s.y), features: s.features.map(f => swap[f] ?? f), ...(lead && { lead: scale(go(lead), v => n(1 - v)) }), ...(cuts && { cuts: cuts.map(([a, b]): [number, number] => [n(1 - b), n(1 - a)]).reverse() }) };
+}
+
 export function understand(take: Take): Reading | null {
   const m = clean(take); if (!m) return null; const even = !!line(straighten(m, take.entrance), 'clean'), rests: Stop[] = pauses(m).map(s => ({ ...s, corner: !s.turning && !even && bend(m, s.from, s.to) > 35 })), stops = [...rests, ...(even ? [] : corners(m, rests))].sort((a, b) => a.from - b.from);
   const all = (m: Motion, at: [number, number][], flow: boolean): Versions => {
@@ -231,7 +238,9 @@ export function understand(take: Take): Reading | null {
     return { clean: a, close: b, snappy };
   };
   const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: rests.map(s => ({ from: s.from, to: s.to })) }, steps = stops.filter(s => s.corner).map((s): [number, number] => { const i = Math.round((pos[s.from] + pos[s.to]) / 2); return [i, i] });
-  return { clock, from: m.from, joined: all(motion, steps, rests.some(s => !s.corner)), kept: rests.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
+  const q = take.gain ?? 1, off = take.shift ?? { x: 0, y: 0 }, far = (v: Versions): Versions => { const go = (s: Spec): Spec => { const r = take.back ? reverse(adjust(s, 1, take.back.bounce)) : s; return q === 1 && !take.shift ? r : { ...r, x: whole(scale(r.x, n => (n + off.x) * q)), y: whole(scale(r.y, n => (n + off.y) * q)) } }; return { clean: go(v.clean), close: go(v.close), snappy: go(v.snappy) } }; // the hand is always read as it was, so only the distance changes
+  const n = pos.length - 1, J = motion.ms / STEP; if (take.back) Object.assign(clock, { pos: pos.map((_, i) => J - pos[n - i]), rests: clock.rests.map(r => ({ from: n - r.to, to: n - r.from })).reverse() });
+  return { clock, from: m.from, joined: far(all(motion, steps, rests.some(s => !s.corner))), kept: rests.length ? far(all(m, stops.map(s => [s.from, s.to]), false)) : null };
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
@@ -244,17 +253,21 @@ export function short(k: 'scale' | 'rotate', p: Part): string {
 }
 export function describe(s: Spec, name = 'It'): string {
   const more = PROPS.flatMap(k => (s[k] ? [says[k](s[k])] : [])), none = [s.x, s.y].every(k => k.kind !== 'keys' && k.from === k.to), base = none ? `${name} ${more.length ? 'stays in place' : 'doesn’t move'}.` : movement(s, name);
-  return more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base;
+  const l = s.loop, again = l ? ` It ${l.times ? `plays ${l.times} times` : 'repeats forever'}${l.back ? ', back and forth' : ''}.` : ''; return `${more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base}${again}`;
 }
 const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v === 1 ? 'its normal size' : pct(v)), swings = (p: Part) => (p.track.kind === 'keys' ? p.track.values.length - 2 : 0), over = (p: Part) => (p.track.kind === 'spring' ? ' with a bounce' : ''), beats = (p: Part, lim: number) => (p.track.kind === 'keys' ? turns(p.track.values, lim).length - 2 : 0);
 const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
   scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}${beats(p, 0.03) > 1 ? ' with a pulse' : beats(p, 0.03) ? ' with a pop' : ''}` : swings(p) > 1 ? `pulses to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
   rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}${beats(p, 1.5) > 1 ? ' with a wobble' : ''}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
   scaleX: p => stretch(p, 'sideways'), scaleY: p => stretch(p, 'up and down'),
+  rotateX: p => tilts(p, 'forward or back'), rotateY: p => tilts(p, 'to the side'), skewX: p => leans(p, 'sideways'), skewY: p => leans(p, 'up or down'),
   blur: p => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return first(p.track) > last(p.track) ? 'comes into focus' : last(p.track) ? 'goes out of focus' : `blurs by up to ${Math.max(...v)}px and back` },
+  shadow: p => (first(p.track) > last(p.track) ? 'comes down from above, with a shadow' : last(p.track) ? 'lifts up, with a shadow' : 'lifts up and comes down again, with a shadow'), reveal: p => (first(p.track) > 0 && last(p.track) <= 0 ? 'is revealed from one side' : last(p.track) > 0 ? 'is covered up' : 'is covered for a moment'),
   radius: () => 'changes how round its corners are', color: () => 'changes color',
-  opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
+  opacity: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b]; return a === b ? (a ? `fades to ${pct(Math.min(...v))} and back` : 'fades in and out') : a > b ? `fades ${b ? `to ${pct(b)}` : 'out'}` : `fades in${a ? ` from ${pct(a)}` : ''}` },
 };
+const most = (p: Part) => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return Math.round(Math.max(...v.map(Math.abs))) };
+const tilts = (p: Part, way: string) => `tilts up to ${most(p)}° ${way} in 3D`, leans = (p: Part, way: string) => `leans up to ${most(p)}° ${way}`;
 function stretch(p: Part, way: string): string { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)], lo = Math.min(...v), hi = Math.max(...v); return `${lo < 0.99 && hi > 1.01 ? `squashes to ${pct(lo)} and stretches to ${pct(hi)}` : lo < 0.99 ? `squashes to ${pct(lo)}` : `stretches to ${pct(hi)}`} ${way}` }
 function movement(s: Spec, name: string): string {
   const a = { x: first(s.x), y: first(s.y) }, b = { x: last(s.x), y: last(s.y) }, dx = b.x - a.x, dy = b.y - a.y, d = Math.round(Math.hypot(dx, dy)), home = !b.x && !b.y, f = s.features;

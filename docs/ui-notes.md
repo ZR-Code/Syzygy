@@ -1,6 +1,6 @@
 # UI notes
 
-What people noticed, what was fixed on 25 December 2026, and what is left. The user hasn't approved these fixes yet.
+What people noticed, what was fixed on 25 December 2026, and what is left. The user approved Batch 1 the same day, on the condition of gradients and an interface that explains itself. How that was checked is in [first-time-check.md](first-time-check.md).
 
 ## Fixed
 From the comparison and the user:
@@ -15,13 +15,36 @@ Seen while building:
 - Nothing said that holding a handle while it plays records it, or that double-clicking reaches something inside. Both are now said on screen.
 - Saved takes could only be opened by address. "Open the last one" opens the latest.
 
+With + Add:
+- **More is gone.** Adjust has one new button, + Add. A control appears only after you add it, as a chip, and only one is open at a time.
+- **Color in Motion** was off by up to 49 of 255 halfway through. Now it's off by 1 at most.
+- Undo in Set the start moves the element back on the page.
+- A saved group with a turned element opens with the right elements.
+
+After the first-time check:
+- Clicking another element goes to it. Nothing is lost by that, or by Close. **Start over**, at the foot of + Add, takes an animation away.
+- The panel always says what is selected and whether a change touches the start, one moment, the end or the whole animation.
+- Every chip shows its value. There is one blue button in each step.
+- The color an element gets under the mouse is no longer taken for its own.
+- Turning something by hand after its Angle was removed works again.
+
+## Limits to know
+- A gradient is straight or circular for the whole animation, because one can't blend into the other.
+- In CSS a changing gradient needs Chrome 85, Safari 16.4 or Firefox 128. Older ones show it without blending. The code control says so before you copy.
+- A gradient on words leaves icons in their own color, and a shadow shows through the words. A gradient covers a background picture.
+- CSS can't remove an element after its exit. The code has the line of script that does, and the Code control says so before you copy.
+- Motion needs the element inside `AnimatePresence` for its exit. The code says so.
+- An exit can't repeat. A bounce at the end of an entrance becomes a wind-up at the start of its exit, not the exact bounce backwards.
+- Strength leaves fades, opacity, reveals, colors and whole turns as they are.
+- The entrance, the exit and every element of a group share one pivot.
+
 ## Left
 - A pause in the middle of a straight slide still joins into one smooth slide when pauses are removed. Only corners keep steps apart.
-- Elements added with "Add others" copy the same animation. They can't each have their own.
-- Color can look slightly different halfway through in Motion than in the preview. Start and end colors match, and CSS matches throughout.
+- The outline with the handles moves, turns and grows with the element, but doesn't tilt or skew with it.
+- With many chips the panel gets a second row of them.
 - The round handle can still land on top of something else on the page.
 - Grabbing a handle on a moving element is fiddly when the animation is short.
-- Below about 1420 px wide, More opens above the bar and can cover the element.
+- The + Add list opens above the bar and can cover the element while it's open.
 - With a bouncy movement the bar runs until the bounce has settled, so halfway along the bar isn't halfway through the visible movement.
 - Only the latest take can be opened from the page. Older ones still need `?take=name`.
 - Only tested in Chromium.

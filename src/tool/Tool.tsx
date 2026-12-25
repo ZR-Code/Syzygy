@@ -1,25 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
-import type { Spec, VersionId } from '../engine/types.ts'; import { bounceOf, describe } from '../engine/understand.ts'; import type { Effects, Feel, LeadId } from '../engine/layers.ts'; import { toCss, toMotion, toNote, type Group } from '../engine/export.ts';
-import { Session, type At, type State } from './session.ts';
+import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { NEEDS, toCss, toMotion, toNote, type Group } from '../engine/export.ts'; import { css, isFill, MOST, plainest, read, widen, write, type Fill } from '../engine/paint.ts';
+import { Session, type At, type Order, type State } from './session.ts'; import { find, item, REST, type FxId, type Item } from './effects.ts';
 
-const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Close', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
+const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Natural', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
 if (import.meta.env.DEV) (window as any).__syzygy = session;
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
-const FORMATS: [string, (s: Spec, n: string, g?: Group) => string][] = [['Motion', toMotion], ['CSS', toCss], ['For an agent', toNote]];
+const FORMATS: [string, (s: Spec, n: string, g?: Group, exit?: Spec | null) => string][] = [['React, with Motion', toMotion], ['CSS', toCss], ['Note for an agent', toNote]];
 
 export function Tool() {
-  const s = useSyncExternalStore(session.subscribe, session.get), [more, setMore] = useState(false), [format, setFormat] = useState(0), [code, setCode] = useState(false), adjusting = s.mode === 'playing' || s.mode === 'live';
+  const s = useSyncExternalStore(session.subscribe, session.get), [list, setList] = useState(false), adjusting = s.mode === 'playing' || s.mode === 'live';
   useEffect(() => session.attach(), []);
-  useEffect(() => { if (!adjusting) { setMore(false); setCode(false) } }, [adjusting]);
+  useEffect(() => { if (s.mode !== 'playing') setList(false) }, [s.mode]);
   useLayoutEffect(() => { const d = document.documentElement.dataset; d.grip = s.grip ?? ''; d.choosing = String(s.mode === 'choosing'); session.settle() }, [s]);
   return <div data-tool-root><Overlay s={s} />{s.name && <Handles s={s} />}
-    <section className={`dock ${s.mode} ${adjusting && more ? 'open' : ''}`} data-tool aria-label="Syzygy">
-      {adjusting && more && <More s={s} format={format} setFormat={setFormat} code={code} setCode={setCode} />}
-      {adjusting && more && code && <pre tabIndex={0}>{FORMATS[format][1](session.spec!, s.name, session.group)}</pre>}
-      {s.name ? <Steps s={s} more={adjusting ? <button className="plain" aria-expanded={more} onClick={() => setMore(!more)}>More</button> : null} /> : null}
-      <Now s={s} />
+    <section className={`dock ${s.mode}`} data-tool aria-label="Syzygy">
+      {adjusting && s.open === 'code' && <pre tabIndex={0}>{session.code(FORMATS[s.format][1])}</pre>}
+      {s.name ? <Steps s={s} more={adjusting ? <button className="plain" aria-expanded={list} aria-haspopup="dialog" disabled={s.mode === 'live'} onClick={() => setList(!list)}><Icon d="M10 4v12M4 10h12" />Add</button> : null} /> : null}
+      {list && <Add s={s} close={() => setList(false)} />}
+      {adjusting && s.open ? <Control key={s.open} s={s} id={s.open} /> : <Now s={s} />}
+      {adjusting && <Chips s={s} />}
       {adjusting && <><PlayBar s={s} /><div className="last">{session.leg ? <Leg s={s} /> : <div className="versions" role="radiogroup" aria-label="Version">{VERSIONS.map(([id, title, sub]) => <button key={id} role="radio" aria-checked={s.version === id} onClick={() => session.choose(id)}><b>{title}</b> <small>{sub}</small></button>)}</div>}
-        {s.at === null && <button className="plain" aria-pressed={s.adding} onClick={() => session.adding()}><Icon d="M3 6h8v8H3zM7 3h10v9" />{s.others.length ? `${s.others.length + 1} together` : 'Add others'}</button>}<Copy s={s} format={format} blocked={() => { setMore(true); setCode(true) }} /></div></>}
+        <Copy s={s} /></div></>}
     </section></div>;
 }
 
@@ -27,45 +28,115 @@ export function Tool() {
 function Steps({ s, more }: { s: State; more: ReactNode }) {
   const step = s.mode === 'setting' ? 0 : s.mode === 'ready' || s.mode === 'acting' ? 1 : 2, done = !!s.reading, go = [session.toStart, session.toPerform, session.toAdjust];
   return <div className="top-row"><ol className="steps">{['Set the start', 'Perform', 'Adjust'].map((t, i) => <li key={t}><button aria-current={i === step ? 'step' : undefined} disabled={i === 2 && !done} onClick={i === step ? undefined : go[i]}><i aria-hidden>{i + 1}</i>{t}</button></li>)}</ol>
-    <div>{more}<button className="plain" onClick={session.undo} disabled={!session.canUndo}><Icon d="M7 4 3.500 7.500 7 11M4 7.500h8a4.500 4.500 0 0 1 0 9H8" />Undo</button><button className="plain" onClick={session.close}><Icon d="M5 5l10 10M15 5 5 15" />Close</button></div></div>;
+    <div>{more}<button className="plain" onClick={session.undo} disabled={!session.canUndo}><Icon d="M7 4 3.500 7.500 7 11M4 7.500h8a4.500 4.500 0 0 1 0 9H8" />Undo</button>{session.canRedo && <button className="plain" onClick={session.redo}><Icon d="M13 4l3.500 3.500L13 11M16 7.500H8a4.500 4.500 0 0 0 0 9h3" />Redo</button>}<button className="plain" title={s.reading ? 'Your animation is kept' : undefined} onClick={session.close}><Icon d="M5 5l10 10M15 5 5 15" />Close</button></div></div>;
 }
 
-const EFFECTS: [keyof Effects, string][] = [['blur', 'Blur'], ['radius', 'Corners'], ['color', 'Color']], WHAT: Partial<Record<LeadId, string>> = { rotate: 'angle', scale: 'size', scaleX: 'width', scaleY: 'height', move: 'path' };
+/** What is selected, and what a change will touch: the start, one moment, the end or the whole animation. */
+function Scope({ s, all, tip }: { s: State; /** It is about the whole animation, wherever it is paused. */ all?: boolean; tip?: string }) {
+  const at = all || (s.at === null && s.open === null) ? null : session.moment, name = s.who ? session.label(s.who) : s.others.length ? `${s.others.length + 1} × ${s.name}` : s.name; return <span className="when"><b>{name}</b><small>{at === null ? 'whole animation' : at === 0 ? 'at the start' : at === 'end' ? 'at the end' : 'at this moment'}</small>{tip && <small className="tip">{tip}</small>}</span>;
+}
+const WHAT: Partial<Record<LeadId, string>> = { rotate: 'angle', scale: 'size', scaleX: 'width', scaleY: 'height', move: 'path' };
 /** One sentence: what to do next, and what can be done about it right here. */
 function Now({ s }: { s: State }) {
-  const n = s.name.toLowerCase(), o = s.start, away = session.away, moved = o.x || o.y, on = s.mode === 'playing' ? session.on : null, what = WHAT[s.grip ?? 'scale'], paused = s.mode === 'playing' && s.at !== null, bar = paused ? session.bar : null, t = paused ? session.progress : 0, rests = s.reading?.kept ? s.reading.clock.rests.length : 0;
-  if (s.adding) return <Together s={s} />; if (paused && s.fx) return <Effect key={s.fx} s={s} id={s.fx} />;
+  const n = session.called.toLowerCase(), o = s.start, away = session.away, moved = o.x || o.y, on = s.mode === 'playing' ? session.on : null, what = WHAT[s.grip ?? 'scale'], paused = s.mode === 'playing' && s.at !== null, bar = paused ? session.bar : null, t = paused ? session.progress : 0, rests = s.reading?.kept ? s.reading.clock.rests.length : 0;
   const T = bar ? session.length : 1, zone = bar && s.at !== 0 && s.at !== 'end' ? (t * T < bar.start - 0.001 ? 'Before it moves. ' : t * T > bar.land + 0.001 ? 'After it lands. ' : '') : '', travels = s.lead === 'move';
-  const text = s.note || { idle: 'Press Animate to begin.', choosing: 'Click what you want to animate.',
-    setting: moved ? 'Resize, stretch or turn it too, if it should begin that way.' : session.inner ? `Drag the ${n} to where it should begin. Double-click to pick something inside it.` : `Drag the ${n} to where it should begin. Or leave it there.`,
+  const text = s.note || { idle: session.shelved.length ? `Kept: ${session.shelved.join(', ')}. Press Animate, then click one to go on.` : 'Press Animate to begin.', choosing: 'Click what you want to animate.',
+    setting: moved ? 'Resize, stretch or turn it too, if it should begin that way.' : session.alike.length ? `Drag this ${n} to where it should begin. The other ${session.alike.length} can follow later.` : session.inner ? `Drag the ${n} to where it should begin. Double-click to pick something inside it.` : `Drag the ${n} to where it should begin. Or leave it there.`,
     ready: away ? 'It starts off the page. Press anywhere and drag it in.' : moved ? `Now drag the ${n} into place, the way it should move.` : `Move the ${n}, or pull a handle.`,
     acting: s.landing ? 'Let go to end in its normal place.' : 'Recording. Let go when it’s done.',
     live: `Recording the ${what}. Let go when it’s done.`,
-    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause anywhere to change that moment. Or hold a handle while it plays to record.') : on === 0 ? 'This is the start. Move, resize, stretch or turn it.' : on === 'end' ? `This is the end. ${travels ? 'Move, resize' : 'Resize'}, stretch or turn it.` : zone ? `${zone}Resize, stretch or turn it.` : travels ? 'Drag it to bend its path. Or resize, stretch or turn it.' : 'Resize, stretch or turn it at this moment.' }[s.mode];
-  return <div className="now"><p role="status">{(s.mode === 'acting' || s.mode === 'live') && <i className="rec" aria-hidden />}{text}</p>
+    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? s.who && !(rests && s.part === 'in') ? `Only ${session.label(s.who)} changes now. The others stay as they are.` : s.part === 'out' && !(rests && !s.take?.back) ? (session.matches ? 'This is the entrance backwards. Change anything, or perform another exit.' : 'This is how it leaves. The entrance stays as it was.') : (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause to change one moment, or click something else to animate it too.') : on === 0 ? 'Move, resize, stretch or turn it to change how it starts.' : on === 'end' ? `${travels ? 'Move, resize' : 'Resize'}, stretch or turn it to change how it ends.` : zone ? `${zone}Pull a handle to change it, or wiggle one to record that.` : travels ? 'Drag it to bend its path. Pull a handle to change it, or wiggle one to record that.' : 'Pull a handle to change it, or wiggle one to record that.' }[s.mode];
+  const more = s.mode === 'playing' && !paused && !s.others.length && !s.who && !s.note && !rests ? session.alike.length : 0;
+  return <div className="now">{s.mode === 'playing' && <Scope s={s} />}<p role="status">{(s.mode === 'acting' || s.mode === 'live') && <i className="rec" aria-hidden />}{text}</p>
     {(s.mode === 'idle' || s.mode === 'choosing') && <div className="here">{s.mode === 'idle' && !!session.saved && session.last && <button className="plain" onClick={() => void session.load(session.last)}>Open the last one</button>}<button className="main big" aria-pressed={s.mode === 'choosing'} onClick={session.animate}>{s.mode === 'choosing' ? 'Cancel' : 'Animate'}</button></div>}
     {s.mode === 'setting' && <button className="main big" onClick={s.back ? session.toAdjust : session.toPerform}>{s.back ? 'Done' : 'Next'}</button>}
-    {s.mode === 'playing' && !paused && !!rests && !s.note && <button className="main" onClick={() => session.keepPauses(!s.pauses)}>{s.pauses ? `Remove ${rests > 1 ? 'them' : 'it'}` : `Keep ${rests > 1 ? 'them' : 'it'}`}</button>}
-    {paused && !s.grip && <div className="here">{EFFECTS.map(([id, t]) => <button key={id} className="plain" onClick={() => session.openFx(id)}>{t}</button>)}{typeof on === 'number' && on !== 0 && <button className="plain" aria-label="Delete pose" title="Delete pose" onClick={session.drop}><Icon d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.600L14 6" /></button>}</div>}</div>;
+    {s.mode === 'playing' && !paused && !!rests && !s.note && !(s.part === 'out' && s.take?.back) && <button className="soft" onClick={() => session.keepPauses(!s.pauses)}>{s.pauses ? `Remove ${rests > 1 ? 'them' : 'it'}` : `Keep ${rests > 1 ? 'them' : 'it'}`}</button>}
+    {!!more && <button className="soft" onClick={session.addAlike}>{`Animate the other ${more} too`}</button>}
+    {paused && !s.grip && <div className="here">{typeof on === 'number' && on !== 0 && <button className="plain" onClick={session.drop}><Icon d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.600L14 6" />Delete pose</button>}</div>}</div>;
 }
-/** The control of one effect, at the moment it is paused on. */
-function Effect({ s, id }: { s: State; id: keyof Effects }) {
-  const v = session.value(id), top = id === 'blur' ? 24 : Math.max(24, Math.round(Math.min(s.home!.w, s.home!.h) / 2)), name = EFFECTS.find(q => q[0] === id)![1];
-  return <div className="now">{id === 'color' ? <label className="tint"><span>{s.own?.paint === 'color' ? 'Text color' : 'Color'} at this moment</span><input type="color" value={v as string} onPointerDown={session.hold} onChange={e => session.effect(id, e.target.value)} /></label>
-    : <Slider label={`${name} at this moment`} value={Math.min(top, v as number)} shown={`${Math.round(v as number)} px`} min={0} max={top} step={1} set={q => session.effect(id, q)} />}<button className="main" onClick={() => session.openFx(null)}>Done</button></div>;
+/** A number that can be clicked and typed over. `per` is how many of what is shown make one unit. */
+function Num({ value, unit, label, set, min = -Infinity, max = Infinity, per = 1 }: { value: number; unit: string; label: string; set: (v: number) => void; min?: number; max?: number; per?: number }) {
+  const [text, write] = useState<string | null>(null), shown = +(value * per).toFixed(per === 1 ? 1 : 0) + 0;
+  const done = () => { if (text !== null) { const v = parseFloat(text.replace(',', '.')) / per; if (Number.isFinite(v) && Math.abs(v * per - shown) > 1e-6) { session.hold(); set(Math.min(max, Math.max(min, v))) } } write(null) };
+  return <input className="num" data-typing inputMode="decimal" aria-label={`${label}, exact`} title="Click to type a number" style={{ width: `${(text ?? `${shown}${unit}`).length + 1.2}ch` }} value={text ?? `${shown}${unit === '°' || unit === '%' ? unit : ` ${unit}`}`}
+    onFocus={e => { write(String(shown)); const el = e.target; requestAnimationFrame(() => el.select()) }} onChange={e => write(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { write(null); const el = e.currentTarget; requestAnimationFrame(() => el.blur()) } }} />;
 }
+
+/** What has been added. A click opens it, the cross takes it out. */
+function Chips({ s }: { s: State }) {
+  const all = session.fx, off = s.mode === 'live'; if (!all.length) return null;
+  const more: Partial<Record<FxId, string>> = { duration: ms(session.lasts), delay: s.delay ? ms(s.delay) : '', repeat: s.loop ? `${s.loop.times ? `${s.loop.times} times` : 'forever'}${s.loop.back ? ', back and forth' : ''}` : '', bounce: `${Math.round((s.bounce ?? 0) * 100)}%`, strength: `${Math.round(s.strength * 100)}%`, group: s.others.length ? `${s.others.length + 1} elements` : '' }, tell = (id: FxId) => more[id] ?? session.tells(id);
+  const cross = (id: FxId, name: string) => <button className="x" disabled={off} aria-label={`Remove ${name}`} title="Remove" onClick={() => session.remove(id)}><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M5 5l10 10M15 5 5 15" /></svg></button>;
+  return <div className="chips" role="group" aria-label="Added">{all.map(id => { const i = item(id); if (id === 'exit') return <span key={id} className="chip pair"><span role="radiogroup" aria-label="Which one to change">{([['in', 'Entrance'], ['out', 'Exit']] as const).map(([p, t]) => <button key={p} role="radio" aria-checked={s.part === p} disabled={off} onClick={() => session.side(p)}>{t}</button>)}</span>{cross(id, i.name)}</span>;
+    if (id === 'solo' && session.singles.length) return <span key={id} className="chip pair"><span role="radiogroup" aria-label="Who to change">{[null, ...session.singles].map((e, i) => <button key={i} role="radio" aria-checked={s.who === e} disabled={off} onClick={() => session.solo(e)}>{e ? session.label(e) : 'All'}</button>)}</span>{cross(id, i.name)}</span>;
+    return <span key={id} className={`chip ${s.open === id ? 'on' : ''}`}><button disabled={off} aria-expanded={s.open === id} onClick={() => session.open(s.open === id ? null : id)}>{i.name}{id === 'color' && <i className="swatch" aria-hidden>{session.colors.map((c, n) => <b key={n} style={{ background: css(c) }} />)}</i>}{tell(id) && <small>{tell(id)}</small>}<svg className="open" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={s.open === id ? 'M2 8l4-4 4 4' : 'M2 4l4 4 4-4'} /></svg></button>{id !== 'saved' && cross(id, i.name)}</span> })}</div>;
+}
+const ms = (sec: number) => `${Math.round(sec * 1000)} ms`;
+
+/** The list behind + Add. */
+function Add({ s, close }: { s: State; close: () => void }) {
+  const [q, type] = useState(''), [at, go] = useState(0), box = useRef<HTMLDivElement>(null), found = find(q).map(([t, all]) => [t, all.filter(i => session.can(i.id))] as const).filter(([, all]) => all.length), flat = found.flatMap(([, all]) => all), pick = (i: Item) => { session.taste(null); close(); session.add(i.id) };
+  useEffect(() => { const out = (e: Event) => { const t = e.target as Element; if (!box.current?.contains(t) && !t.closest?.('[aria-haspopup=dialog]')) close() }; window.addEventListener('pointerdown', out, true); return () => window.removeEventListener('pointerdown', out, true) }, []);
+  // Only the arrow keys scroll the list. Pointing at a row must never move it.
+  const jump = (n: number) => { go(n); requestAnimationFrame(() => box.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })) }, [aim, take] = useState<FxId | null>(null);
+  // Resting on an effect shows it on the element itself.
+  useEffect(() => { const t = setTimeout(() => session.taste(aim), aim ? 140 : 60); return () => clearTimeout(t) }, [aim]); useEffect(() => () => session.taste(null), []);
+  const h = s.home, dock = Math.min(900, innerWidth - 32), left = (innerWidth - dock) / 2, over = (x: number) => (h ? Math.max(0, Math.min(x + 360, h.x + h.w) - Math.max(x, h.x)) : 0), away = over(left + dock - 360) > over(left);
+  return <div className={`add ${away ? 'left' : ''}`} ref={box} onPointerLeave={() => take(null)} role="dialog" aria-label="Add" data-typing onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = (at + (e.key === 'ArrowDown' ? 1 : flat.length - 1)) % (flat.length || 1); jump(n); take(flat[n]?.id ?? null) } else if (e.key === 'Enter' && flat[at]) { e.preventDefault(); pick(flat[at]) } }}>
+    <input autoFocus type="search" placeholder="Search" aria-label="Search what to add" role="combobox" aria-expanded aria-controls="add-list" value={q} onChange={e => { type(e.target.value); go(0) }} />
+    <div id="add-list" role="listbox" aria-label="What to add">{found.map(([t, all]) => <div key={t} role="group" aria-label={t}><p>{t}</p>{all.map(i => { const n = flat.indexOf(i), has = session.has(i.id); return <button key={i.id} role="option" tabIndex={-1} aria-selected={n === at} onPointerMove={() => { if (n !== at) go(n); if (aim !== i.id) take(i.id) }} onClick={() => pick(i)}><i className={`tiny ${i.id}`} style={i.id === 'color' ? { ['--from' as string]: css(session.colors[0] ?? session.fresh), ['--to' as string]: css(session.colors.at(-1) ?? s.own!.color) } : undefined} aria-hidden><b /></i><span><b>{i.name}</b><small>{i.what}</small></span>{has && <em>Added</em>}</button> })}</div>)}{!flat.length && <p className="none">Nothing called “{q}”.</p>}</div>
+    {!q && <div className="foot">{REST.filter(i => i.id !== 'code' && session.can(i.id)).map(i => <button key={i.id} title={i.what} onClick={() => pick(i)}>{i.name}</button>)}</div>}</div>;
+}
+
+/** The control of one chip. It takes the place of the sentence, so there is only ever one. */
+function Control({ s, id }: { s: State; id: FxId }) {
+  const i = item(id),  name = session.called.toLowerCase(), when = <Scope s={s} tip={i.drag ? `drag the ${name} to ${i.name.toLowerCase()} it` : undefined} />, whole = <Scope s={s} all />, done = <button className="soft" onClick={() => session.open(null)}>Done</button>; let body: ReactNode = <p>{i.what}.</p>;
+  if (i.knobs) body = <>{when}{i.knobs.map(k => { const v = k.key === 'reveal' ? Math.max(0, session.value(k.key) as number) : session.value(k.key) as number, set = (q: number) => session.effect(k.key, k.key === 'reveal' && q <= 0 ? NORMAL.reveal : q), max = session.top(k.key, k.max), pc = k.unit === '%' && k.max <= 2; return <Slider key={k.key} label={k.name} value={Math.min(max, Math.max(k.min, v))} min={k.min} max={max} step={pc ? 0.01 : 1} set={set} num={<Num label={k.name} value={v} unit={k.unit} per={pc ? 100 : 1} min={k.unit === '°' ? (k.key.startsWith('skew') ? -80 : -3600) : 0} max={k.unit === '°' ? (k.key.startsWith('skew') ? 80 : 3600) : k.key === 'opacity' ? 1 : k.key === 'reveal' ? 100 : pc ? 10 : 999} set={set} />} /> })}{id === 'reveal' && <div className="formats" role="radiogroup" aria-label="Direction">{WIPES.map(([w, t, d]) => <button key={w} role="radio" aria-label={t} title={t} aria-checked={s.wipe === w} onClick={() => session.wiping(w)}><Icon d={d} /></button>)}</div>}</>;
+  else if (id === 'pivot') { const [x, y] = s.origin; body = <><Scope s={s} all tip="drag the orange dot" />{([['Across', x, (v: number) => session.turnAround(v, y)], ['Down', y, (v: number) => session.turnAround(x, v)]] as const).map(([n, v, set]) => <Slider key={n} label={n} value={Math.min(100, Math.max(0, v))} min={0} max={100} step={1} set={set} num={<Num label={n} value={v} unit="%" min={-200} max={300} set={set} />} />)}</> }
+  else if (id === 'color') return <Tint s={s} done={done} />;
+  else if (id === 'duration') { const v = session.lasts; body = <Slider label="It takes" value={Math.log2(v)} min={Math.log2(0.1)} max={Math.log2(5)} step={0.02} set={q => session.lasting(2 ** q)} num={<Num label="Duration" value={v} unit="ms" per={1000} set={session.lasting} />} /> }
+  else if (id === 'bounce') { const v = s.bounce ?? bounceOf(session.base); body = <Slider label="Bounce" value={v} min={0} max={0.8} step={0.01} set={session.bouncy} num={<Num label="Bounce" value={v} unit="%" per={100} min={0} max={0.9} set={session.bouncy} />} /> }
+  else if (id === 'strength') body = <Slider label="Strength" value={Math.min(2, s.strength)} min={0.1} max={2} step={0.01} set={session.strong} num={<Num label="Strength" value={s.strength} unit="%" per={100} min={0.1} max={3} set={session.strong} />} />;
+  else if (id === 'delay') body = <Slider label="Wait first" value={Math.min(2, s.delay)} min={0} max={2} step={0.01} set={session.later} num={<Num label="Delay" value={s.delay} unit="ms" per={1000} min={0} max={60} set={session.later} />} />;
+  else if (id === 'repeat') { const l = s.loop ?? { times: 0, back: false }, set = (p: Partial<Loop>) => session.looping({ ...l, ...p }); body = <><Choice label="How often" all={[['Forever', !l.times, () => set({ times: 0 })], ['A few times', !!l.times, () => set({ times: l.times || 3 })]]} />{!!l.times && <Num label="Times" value={l.times} unit="times" min={2} max={999} set={v => set({ times: Math.round(v) })} />}<Choice label="Which way" all={[['Start over', !l.back, () => set({ back: false })], ['Back and forth', l.back, () => set({ back: true })]]} /></> }
+  else if (id === 'solo') body = <p role="status">Click the one that should be different.</p>;
+  else if (id === 'group') return <Together s={s} />;
+  else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div>{s.format === 1 && (s.leaves || session.blends) && <small className="limit">{s.leaves && 'CSS can’t remove an element. The one line of script that does is in the code. '}{session.blends && NEEDS}</small>}</>;
+  else if (id === 'saved') body = <><p>{session.saved === 1 ? '1 take is' : `${session.saved} takes are`} saved, only on this computer.</p><Forget /></>;
+  return <div className="now edit">{['duration', 'bounce', 'strength', 'delay', 'repeat'].includes(id) && whole}{body}{done}</div>;
+}
+const Choice = ({ label, all }: { label: string; all: [string, boolean, () => void][] }) => <div className="formats" role="radiogroup" aria-label={label}>{all.map(([t, on, set]) => <button key={t} role="radio" aria-checked={on} onClick={set}>{t}</button>)}</div>;
+const WIPES: [Wipe, string, string][] = [['right', 'To the right', 'M4 10h12M11 5l5 5-5 5'], ['left', 'To the left', 'M16 10H4M9 5l-5 5 5 5'], ['down', 'Downwards', 'M10 4v12M5 11l5 5 5-5'], ['up', 'Upwards', 'M10 16V4M5 9l5-5 5 5'], ['middle', 'From the middle', 'M7 10H2M13 10h5M4 7.500 1.500 10 4 12.500M16 7.500 18.500 10 16 12.500M10 8v4']];
+/** A color can be typed too. */
+function Hex({ value, set }: { value: string; set: (v: string) => void }) {
+  const [text, write] = useState<string | null>(null), done = () => { const v = text?.trim().replace(/^#?/, '#').toLowerCase(); if (v && /^#[\da-f]{6}$/.test(v) && v !== value) set(v); write(null) };
+  return <input className="num" data-typing aria-label="Color, exact" style={{ width: '9ch' }} value={text ?? value} onFocus={e => { write(value); e.target.select() }} onChange={e => write(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />;
+}
+const OTHER = ['#ffb020', '#2f6bff', '#d9480f'];
+/** One color, or a gradient of up to five. The second line is only there for a gradient. */
+function Tint({ s, done }: { s: State; done: ReactNode }) {
+  const c = session.value('color') as string, f = isFill(c) ? read(c) : null, [i, pick] = useState(0), k = Math.min(i, (f?.stops.length ?? 1) - 1), one = f ? f.stops[k].color : c, line = useRef<HTMLDivElement>(null), held = useRef<{ x: number; moved: boolean } | null>(null);
+  const put = (g: Fill) => session.effect('color', write(g)), paint = (v: string) => (f ? put({ ...f, stops: f.stops.map((q, j) => (j === k ? { ...q, color: v } : q)) }) : session.effect('color', v));
+  const blend = () => { if (f) return; const kind = session.kind, far = (q: string) => [1, 3, 5].reduce((d, j) => d + Math.abs(parseInt(q.slice(j, j + 2), 16) - parseInt(c.slice(j, j + 2), 16)), 0); session.hold(); pick(1); put({ kind, place: kind === 'linear' ? [135] : [50, 50], stops: [{ color: c, at: 0 }, { color: OTHER.reduce((a, b) => (far(b) > far(a) ? b : a)), at: 100 }] }) }, solid = () => { if (f) { session.hold(); session.effect('color', plainest(c)) } };
+  const slide = (to: number) => { if (!f) return; const me = { ...f.stops[k], at: Math.round(Math.min(100, Math.max(0, to))) }, stops = f.stops.map((q, j) => (j === k ? me : q)).sort((a, b) => a.at - b.at); pick(stops.indexOf(me)); put({ ...f, stops }) }, less = () => { if (!f || f.stops.length < 3) return; session.hold(); pick(Math.max(0, k - 1)); put({ ...f, stops: f.stops.filter((_, j) => j !== k) }) }, more = () => { if (!f || f.stops.length >= MOST) return; const w = widen(f); session.hold(); pick(w.i); put(w.fill) };
+  const move = (e: PointerEvent) => { const h = held.current, r = line.current!.getBoundingClientRect(); if (!h) return; if (!h.moved) { if (Math.abs(e.clientX - h.x) < 3) return; h.moved = true; session.hold() } slide(((e.clientX - r.x) / r.width) * 100) }, up = () => { held.current = null };
+  const well = <label className="tint"><span>{f ? `Color ${k + 1}` : s.own?.paint === 'color' ? 'Text color' : 'Color'}</span><input type="color" aria-label={f ? `Color ${k + 1}` : 'Color'} value={one} onPointerDown={session.hold} onChange={e => paint(e.target.value)} /><Hex value={one} set={v => { session.hold(); paint(v) }} /></label>;
+  return <div className="now edit fill"><Scope s={s} tip={f ? (f.kind === 'linear' ? `drag across the ${session.called.toLowerCase()} to turn the colors` : 'drag the ring to move the colors') : undefined} /><Choice label="Fill" all={[['Solid', !f, solid], ['Gradient', !!f, blend]]} />{f ? <><Choice label="Gradient shape, for the whole animation" all={[['Straight', f.kind === 'linear', () => session.shapes('linear')], ['Circular', f.kind === 'radial', () => session.shapes('radial')]]} />{f.kind === 'linear' && <Num label="Gradient angle" value={f.place[0]} unit="°" min={-360} max={360} set={v => put({ ...f, place: [v] })} />}</> : well}{done}
+    {f && <div className="grade"><div className="ramp" ref={line} data-typing role="group" aria-label="Colors of the gradient" style={{ background: css(write({ ...f, kind: 'linear', place: [90] })) }} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>{f.stops.map((q, j) => <button key={j} aria-label={`Color ${j + 1}, at ${Math.round(q.at)}%`} aria-pressed={j === k} style={{ left: `${q.at}%`, background: q.color }} onPointerDown={e => { if (e.button) return; pick(j); line.current!.setPointerCapture(e.pointerId); held.current = { x: e.clientX, moved: false } }} onClick={() => pick(j)} onKeyDown={e => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { e.preventDefault(); if (!e.repeat) session.hold(); slide(q.at + by) } if (e.key === 'Delete' || e.key === 'Backspace') less() }} />)}</div>{well}<button className="plain" disabled={f.stops.length >= MOST} onClick={more}>Add color</button><button className="plain" disabled={f.stops.length < 3} onClick={less}>Remove</button></div>}</div>;
+}
+const ORDERS: [Order, string][] = [['clicked', 'As I clicked them'], ['first', 'First to last'], ['last', 'Last to first'], ['middle', 'From the middle']];
 /** Other elements that do the same. */
 function Together({ s }: { s: State }) {
   const n = s.others.length, more = session.alike.length;
-  return <div className="now">{n ? <Slider label={s.gap ? `${n + 1} together, one after another` : `${n + 1} at the same time`} value={s.gap} shown={`${Math.round(s.gap * 1000)} ms apart`} min={0} max={0.5} step={0.01} set={session.spread} /> : <p role="status">Click what should do the same.</p>}
-    <div className="here">{!!more && <button className="plain" onClick={session.addAlike}>{`Add ${more} more like it`}</button>}<button className="main" onClick={() => session.adding(false)}>Done</button></div></div>;
+  return <div className="now edit">{!!n && <Scope s={s} all />}{n ? <Slider label={s.joining ? 'Click others to add them. Each starts later by' : s.gap ? 'Each one starts later by' : 'All start together'} value={Math.min(0.5, s.gap)} min={0} max={0.5} step={0.01} set={session.spread} num={<Num label="Spacing" value={s.gap} unit="ms" per={1000} min={0} max={10} set={session.spread} />} /> : <p role="status">Click what should do the same.</p>}
+    <div className="here">{n > 0 &&  <label className="order">Order<select className="pick" aria-label="Who goes first" value={s.order} onChange={e => session.sort(e.target.value as Order)}>{ORDERS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>}{!!more && <button className="soft" onClick={session.addAlike}>{`Animate the other ${more} too`}</button>}{n > 0 && !more && !s.joining && <button className="soft" onClick={() => session.invite(true)}>Add others</button>}<button className="soft" onClick={() => session.open(null)}>Done</button></div></div>;
 }
 const FEELS: [Feel | undefined, string][] = [[undefined, 'Original'], ['smooth', 'Smooth'], ['soft', 'Soft end'], ['rush', 'Speeds up'], ['bouncy', 'Bouncy']];
 /** The step it is paused on: how it feels and how long it takes. */
 function Leg({ s }: { s: State }) {
   const l = session.leg!, off = s.mode === 'live';
   return <div className="leg"><span>{l.rest ? 'This pause' : l.of > 1 ? `Step ${l.n} of ${l.of}` : 'Movement'}</span>{!l.rest && <div className="versions" role="radiogroup" aria-label="Feel of this step">{FEELS.map(([id, t]) => <button key={t} role="radio" aria-checked={l.edit?.feel === id} disabled={off} onClick={() => session.feel(id)}>{t}</button>)}</div>}
-    <div className="time"><button aria-label="Shorter" title="Shorter" onClick={() => session.hurry(1.25)}><Icon d="M5 10h10" /></button><output>{Math.round((l.till - l.at) * 1000)} ms</output><button aria-label="Longer" title="Longer" onClick={() => session.hurry(0.8)}><Icon d="M5 10h10M10 5v10" /></button></div></div>;
+    <div className="time"><button aria-label="Shorter" title="Shorter" onClick={() => session.hurry(1.25)}><Icon d="M5 10h10" /></button><Num label="Length of this step" value={l.till - l.at} unit="ms" per={1000} min={0.02} max={20} set={v => session.hurry((l.till - l.at) / v)} /><button aria-label="Longer" title="Longer" onClick={() => session.hurry(0.8)}><Icon d="M5 10h10M10 5v10" /></button></div></div>;
 }
 
 /** Like a video player. Dots are poses. */
@@ -76,27 +147,14 @@ function PlayBar({ s }: { s: State }) {
   const move = (e: PointerEvent) => { const h = held.current; if (!h) return; if (!h.moved) { if (Math.abs(e.clientX - h.x) < 4) return; h.moved = true; if (h.dot) session.hold() } if (h.dot) session.shift(u(e)); else session.scrub(u(e)) }, up = () => { const h = held.current; held.current = null; if (h?.dot && h.moved) session.letGo() };
   return <div className="player"><button className="play" disabled={live} aria-label={paused ? 'Play' : 'Pause'} title="Space" onClick={session.toggle}><svg viewBox="0 0 20 20" width="22" height="22" fill="currentColor" aria-hidden><path d={paused ? 'M6 3.500v13L16.500 10Z' : 'M5 4h3.500v12H5zM11.500 4H15v12h-3.500z'} /></svg></button>
     <div className="bar" ref={line} onPointerDown={e => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><i className="zone" style={{ left: 0, width: `calc(${before}% - 3px)` }}>before</i>{session.legs.map((l, i) => { const a = session.toBar(l.from) * 100, b = session.toBar(l.to) * 100; return <div key={i} className={`rail ${l.rest ? 'rest' : ''} ${leg?.i === i ? 'on' : ''}`} style={{ left: `${a}%`, width: `calc(${b - a}% - ${i < session.legs.length - 1 ? 3 : 0}px)` }} /> })}<i className="zone" style={{ right: 0, width: `calc(${after}% - 3px)` }}>after</i>
-      {dots.map((d, i) => <button key={i} className={`dot ${d.at === 0 || d.at === 'end' ? 'edge' : d.rest ? 'rest' : ''}`} aria-label={name(d.at, i)} aria-current={paused && d.at === s.at ? 'true' : undefined} style={{ left: `${session.toBar(d.u) * 100}%` }} onPointerDown={e => down(e, d.at)} onClick={e => { if (!e.detail) session.goTo(d.at) }} onKeyDown={e => { const by = { ArrowLeft: -0.01, ArrowRight: 0.01 }[e.key]; if (by && typeof d.at === 'number' && d.at !== 0) { e.preventDefault(); session.goTo(d.at); session.hold(); session.shift(d.u + by); session.letGo() } }} />)}
+      {dots.map((d, i) => <button key={i} className={`dot ${d.at === 0 || d.at === 'end' ? 'edge' : d.rest ? 'rest' : ''}`} aria-label={name(d.at, i)} aria-current={paused && d.at === s.at ? 'true' : undefined} style={{ left: `${session.toBar(d.u) * 100}%`, ...(s.open === 'color' && { ['--tone' as string]: session.toneOf(d.at) }) }} onPointerDown={e => down(e, d.at)} onClick={e => { if (!e.detail) session.goTo(d.at) }} onKeyDown={e => { const by = { ArrowLeft: -0.01, ArrowRight: 0.01 }[e.key]; if (by && typeof d.at === 'number' && d.at !== 0) { e.preventDefault(); session.goTo(d.at); session.hold(); session.shift(d.u + by); session.letGo() } }} />)}
       <div className="head" ref={e => { session.head = e }} role="slider" tabIndex={0} aria-label="Moment" aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} onKeyDown={e => { const by = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key]; if (by) { e.preventDefault(); session.scrub(session.progress + by, 0) } }} /></div></div>;
 }
 
-function Copy({ s, format, blocked }: { s: State; format: number; blocked: () => void }) {
-  const [said, say] = useState(''), copy = async () => { const spec = session.spec!, text = FORMATS[format][1](spec, s.name, session.group); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(spec, s.name, session.group)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
-  return <button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || 'Copy code'}</button>;
-}
-
-const Switch = ({ on, set, children }: { on: boolean; set: () => void; children: ReactNode }) => <button className="switch" role="switch" aria-checked={on} onClick={set}><i aria-hidden />{children}</button>;
-/** Everything that isn't needed most of the time. */
-function More({ s, format, setFormat, code, setCode }: { s: State; format: number; setFormat: (n: number) => void; code: boolean; setCode: (v: boolean) => void }) {
-  const base = session.base, spec = session.spec!, bounce = s.bounce ?? bounceOf(base), T = Math.max(...[base.x, base.y].map(k => (k.kind === 'spring' && k.from !== k.to ? k.visual : 0))) || base.duration;
-  return <div className="more">
-    <div className="cols"><div><Slider label="Speed" value={Math.log2(s.speed)} shown={T < 1 ? `${Math.round(T * 1000)} ms` : `${T.toFixed(2)} s`} min={-2} max={3} step={0.05} set={v => session.tune({ speed: 2 ** v })} />
-      <Slider label="Bounce" value={bounce} shown={`${Math.round(bounce * 100)}%`} min={0} max={0.8} step={0.01} set={v => session.tune({ bounce: v })} /></div>
-      <div className="switches"><Switch on={s.fade || s.fadeIn} set={session.setFade}>Fade in</Switch><Switch on={s.fadeOut} set={session.fadeOut}>Fade out</Switch></div>
-      <div className="switches">{([['move', 'Movement'], ['scale', 'Size'], ['scaleX', 'Width'], ['scaleY', 'Height'], ['rotate', 'Angle']] as const).filter(([id]) => s.muted[id] || (id === 'move' ? s.lead === 'move' || s.start.x || s.start.y : spec[id])).map(([id, t]) => <Switch key={id} on={!s.muted[id]} set={() => session.mute(id)}>{t}</Switch>)}</div></div>
-    <div className="row"><span>Copy as</span><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], i) => <button key={t} role="radio" aria-checked={i === format} onClick={() => setFormat(i)}>{t}</button>)}</div><button className="plain" aria-expanded={code} onClick={() => setCode(!code)}>{code ? 'Hide code' : 'Show code'}</button><Forget /></div>
-    <div className="row said"><p>{describe(spec, `The ${s.name.toLowerCase()}`)}</p><button className="plain" aria-pressed={s.wrong} onClick={session.wrong}>{s.wrong ? 'Marked as misunderstood' : 'Not what I meant'}</button></div>
-  </div>;
+/** What is copied is on the button. The code itself is one click away. */
+function Copy({ s }: { s: State }) {
+  const format = s.format, shown = s.open === 'code', [said, say] = useState(''), copy = async () => { const text = session.code(FORMATS[format][1]); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${session.code(toNote)}*/\n`); say('Copied') } catch { say('Select it above'); session.open('code') } setTimeout(() => say(''), 1800) };
+  return <div className="take"><button className="soft" aria-expanded={shown} disabled={s.mode === 'live'} onClick={() => session.open(shown ? null : 'code')}>{shown ? 'Hide code' : 'Show code'}</button><button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || `Copy ${['React code', 'CSS', 'note'][format]}`}</button></div>;
 }
 
 const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 'Resize'], ['sw', 'Resize'], ['e', 'Stretch sideways'], ['s', 'Stretch up and down'], ['turn', 'Turn']];
@@ -104,16 +162,21 @@ const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 
 function Handles({ s }: { s: State }) {
   return <div className={`frame ${s.mode} ${s.at !== null ? 'paused' : ''} ${s.landing ? 'near' : ''}`} data-tool ref={e => { session.frame = e }} aria-hidden>
     {HANDLES.map(([id, title]) => <i key={id} data-handle={id} className={id} title={title}>{id === 'turn' && <Icon d="M15.500 6.500A6.500 6.500 0 1 0 16.500 11M16 3v4h-4" />}</i>)}
+    {s.open === 'color' && session.drags && <Ray c={session.value('color') as string} />}
+    {s.open === 'pivot' && <i data-handle="pivot" className="pivot" title="Pivot" style={{ left: `${s.origin[0]}%`, top: `${s.origin[1]}%` }} />}
   </div>;
 }
+
+/** Which way a straight gradient runs, or where the middle of a circular one is. */
+function Ray({ c }: { c: string }) { const { kind, place } = read(c); return kind === 'linear' ? <i className="ray" style={{ rotate: `${place[0]}deg` }} /> : <i className="ray middle" style={{ left: `${place[0]}%`, top: `${place[1]}%` }} /> }
 
 function Forget() {
   const [sure, setSure] = useState(false), n = session.saved; if (!n) return null;
   return <button className="plain" onBlur={() => setSure(false)} onClick={() => { if (sure) { void session.forget(); setSure(false) } else setSure(true) }}>{sure ? `Delete ${n} for good?` : `Delete saved takes (${n})`}</button>;
 }
 
-function Slider({ label, value, shown, min, max, step, set }: { label: string; value: number; shown: string; min: number; max: number; step: number; set: (v: number) => void }) {
-  return <label className="slider"><span>{label}</span><output>{shown}</output><input type="range" aria-label={label} aria-valuetext={shown} min={min} max={max} step={step} value={value} style={{ ['--fill' as string]: `${((value - min) / (max - min)) * 100}%` }} onPointerDown={session.hold} onChange={e => set(+e.target.value)} /></label>;
+function Slider({ label, value, num, min, max, step, set }: { label: string; value: number; /** The number beside it, which can be typed. */ num: ReactNode; min: number; max: number; step: number; set: (v: number) => void }) {
+  return <div className="slider"><span>{label}</span>{num}<input type="range" aria-label={label} min={min} max={max} step={step} value={value} style={{ ['--fill' as string]: `${((value - min) / (max - min)) * 100}%` }} onPointerDown={session.hold} onKeyDown={e => { if (!e.repeat && /^(Arrow|Page|Home|End)/.test(e.key)) session.hold() }} onChange={e => set(+e.target.value)} /></div>;
 }
 
 function Overlay({ s }: { s: State }) {

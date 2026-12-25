@@ -1,10 +1,14 @@
 // The whole flow: choose something, set the start, perform, adjust. Moves elements directly, so nothing waits for React.
 // While performing, whatever is grabbed leads and everything else follows. After that, a pose can be set at any moment.
-import { NORMAL, type Point, type Pose, type Sample, type Spec, type Take, type VersionId } from '../engine/types.ts';
-import { pose, still, total } from '../engine/play.ts';
-import { adjust, understand, type Reading } from '../engine/understand.ts';
+import { NORMAL, type Loop, type Point, type Pose, type Sample, type Spec, type Take, type VersionId, type Wipe } from '../engine/types.ts';
+import { ITEMS, item, type FxId, type Key } from './effects.ts';
+import { clip, inner, pose, round, shadow, still, total } from '../engine/play.ts';
+import { adjust, bounceOf, understand, type Reading } from '../engine/understand.ts';
+import { toAll } from '../engine/export.ts';
+import { carry, flip } from '../engine/exit.ts';
+import { css, isFill, mix, read, simple, turnInto, write, type Kind } from '../engine/paint.ts';
 import { resample, smooth, STEP } from '../engine/clean.ts';
-import { colorAt, EFFECTS, follow, holds, LAYERS, mix, moment, moments, perform, restart, shape, simplify, span, toPull, toValue, TURN, playOf, type Dot, type Effects, type End, type Feel, type LayerId, type LayerTake, type Leg, type Own, type Saved, type Shaped, type LeadId, type Start, type Step } from '../engine/layers.ts';
+import { AMOUNTS, colorAt, follow, holds, LAYERS, moment, moments, perform, plain, restart, seems, shape, speedFor, simplify, span, stronger, toPull, toValue, TURN, playOf, type Amount, type Dot, type Effects, type End, type Feel, type LayerId, type LayerTake, type Leg, type Own, type Saved, type Shaped, type LeadId, type Start, type Step } from '../engine/layers.ts';
 
 export type Mode = 'idle' | 'choosing' | 'setting' | 'ready' | 'acting' | 'playing' | 'live'; // live: a handle is held while it plays
 /** A moment of the animation: its start, its end, or a share of the hand's time. */
@@ -14,33 +18,116 @@ export type State = {
   mode: Mode; name: string; home: Rect | null; start: Start; fade: boolean; take: Take | null; lead: LeadId; reading: Reading | null; pauses: boolean;
   version: VersionId; speed: number; bounce: number | null; wrong: boolean; note: string; id: string; hover: { rect: Rect; name: string } | null; landing: boolean;
   end: End; /** From takes made before there were poses: a size or angle recorded on top, and the older fade. */ hands: Partial<Record<LayerId, LayerTake | null>>; fadeIn: boolean; poses: Dot[]; /** The leading size or angle was turned into poses. */ baked: boolean; muted: Partial<Record<LeadId, boolean>>; fadeOut: boolean;
-  /** Steps with their own feel or speed. */ steps: Step[]; /** What the element looks like by itself. */ own: Own | undefined; /** The effect whose control is open. */ fx: keyof Effects | null;
-  /** Elements that do the same, each `gap` seconds after the one before, and whether a click adds one now. */ others: HTMLElement[]; gap: number; adding: boolean;
+  /** Steps with their own feel or speed. */ steps: Step[]; /** What the element looks like by itself. */ own: Own | undefined; /** The point it turns and grows around, in % of its box. */ origin: [number, number]; /** Which way it is revealed. */ wipe: Wipe; /** Seconds before it starts, and how often it plays. */ delay: number; loop: Loop | null;
+  /** Exact seconds, once they are set. */ length: number | null; /** How far everything goes, compared to how it was made. The values themselves already have it in them. */ strength: number;
+  /** What was added by name, in case it doesn't change anything yet. */ chips: FxId[]; /** The one whose control is open. */ open: FxId | null; /** Motion, CSS or a note, and whether the code shows. */ format: number; code: boolean;
+  /** Elements that do the same, each `gap` seconds after the one before. */ others: HTMLElement[]; /** A click on the page adds one more, or takes it out. */ joining: boolean; gap: number; order: Order; /** The one that is changed on its own, or null for all of them. */ who: HTMLElement | null;
+  /** Is there a way out, and is it the one being changed? */ leaves: boolean; part: Part;
+  /** The animations that aren't being changed now. */ plans: Kept[]; /** What the one being changed looked like when it was made from another. As long as nothing is different, it follows that one. */ twin: Plan | null;
   /** Where it is paused, or null while it plays. */ at: At | null;
   /** What the hand is on right now. */ grip: LeadId | null; /** The animation to return to when a change is given up. */ back: State | null;
 };
+export type Part = 'in' | 'out';
+/** Who goes first: as they were clicked, as they are on the page, the other way round, or outwards from the middle. */
+export type Order = 'clicked' | 'first' | 'last' | 'middle';
+/** Everything that belongs to one animation. The rest of the state is about the element, or the tool. */
+const PLAN = ['take', 'start', 'end', 'poses', 'steps', 'lead', 'reading', 'pauses', 'version', 'speed', 'length', 'strength', 'bounce', 'fade', 'fadeIn', 'fadeOut', 'hands', 'baked', 'muted', 'wipe', 'delay', 'loop'] as const;
+export type Plan = Pick<State, (typeof PLAN)[number]>;
+type Kept = { who: HTMLElement | null; part: Part; plan: Plan; twin: Plan | null };
+const planOf = (s: Plan): Plan => Object.fromEntries(PLAN.map(k => [k, s[k]])) as Plan, differs = (a: Plan, b: Plan) => PLAN.some(k => a[k] !== b[k]);
 const HOME: Start = { x: 0, y: 0, scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, FIRM = 8; // px or units: less than this is no real distance to the start
 const SMALL = 48; // px: the handles stay this far apart, however small the element gets
-const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, fx: null, others: [], gap: 0.08, adding: false, at: null, grip: null, back: null };
+const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, origin: [50, 50], wipe: 'right', delay: 0, loop: null, length: null, strength: 1, chips: [], open: null, format: 0, code: false, others: [], joining: false, gap: 0.08, order: 'clicked', who: null, leaves: false, part: 'in', plans: [], twin: null, at: null, grip: null, back: null };
 const PIECE = '[data-piece]';
 /** The poses without one size or angle, everywhere or only where asked. */
 const without = (poses: Dot[], id: LayerId, where: (q: Dot) => boolean = () => true): Dot[] => poses.map(q => (where(q) ? { ...q, [id]: undefined } : q)).filter(holds);
-type Drag = { id: number; from: Point; grip: LeadId; /** Setting the start, acting, setting a pose, or changing one part while it plays. */ kind: 'set' | 'act' | 'pose' | 'live'; at: (x: number, y: number) => Point; samples: Sample[]; before: State; moved: boolean; way: number; /** Live: what the hand did, and when. */ track: { t: number; v: number }[] };
+type Packed = Saved & { strength?: number }; type Alone = Partial<Record<Part, Packed>>;
+type Drag = { id: number; from: Point; grip: LeadId; /** Setting the start, acting, setting a pose, changing one part while it plays, moving the pivot, or tilting it by hand. */ kind: 'set' | 'act' | 'pose' | 'live' | 'pin' | 'lean'; at: (x: number, y: number) => Point; samples: Sample[]; before: State; moved: boolean; way: number; /** Live: what the hand did, and when. */ track: { t: number; v: number }[]; /** The gradient when the drag began. */ color?: string; /** It is being recorded, although it was paused. */ wild?: boolean };
 
 export class Session {
   state = EMPTY; saved = 0; trail: SVGPolylineElement | null = null; /** Follows time on the play bar. */ head: HTMLElement | null = null; /** Shows the value next to the hand. */ meter: HTMLElement | null = null; /** The outline with the handles. */ frame: HTMLElement | null = null; /** Shows the path while it is paused. */ way: SVGPolylineElement | null = null; last = '';
-  private el: HTMLElement | null = null; private past: { s: State; el: HTMLElement | null }[] = []; private future: { s: State; el: HTMLElement | null }[] = [];
+  private el: HTMLElement | null = null; private past: { s: State; el: HTMLElement | null; main: HTMLElement | null }[] = []; private future: typeof this.past = [];
   private subs = new Set<() => void>(); private raf = 0; /** Seconds into the animation. Below zero and past the end it rests. */ private time = 0; private drag: Drag | null = null;
   private offs: (() => void)[] = []; private saver = 0;
 
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } };
-  get = () => this.state;
+  get = () => this.trial ?? this.state;
+  /** What there really is, while something is only being tried. */
+  private trial: State | null = null;
+  /** Shows an effect on the element without adding it. Null goes back to how it was. */
+  taste = (id: FxId | null) => {
+    if (this.trial) { this.state = this.trial; this.trial = null; if (!id) { this.set({}); this.show() } } const s = this.state; if (!id || s.mode !== 'playing') return; if (this.has(id) || ['group', 'solo', 'code', 'saved', 'wrong', 'over', 'pivot'].includes(id)) { this.show(); return }
+    this.trial = s; this.add(id); if (this.state.at !== null) this.state = { ...this.state, at: null }; this.play(0);
+  };
   private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
-  private made: { key: unknown[]; spec: Spec | null } | null = null;
-  get spec(): Spec | null { const s = this.state, key = [s.reading, s.start, s.end, s.hands, s.fadeIn, s.poses, s.baked, s.lead, s.version, s.speed, s.bounce, s.pauses, s.muted, s.fade, s.fadeOut, s.steps, s.own]; if (!this.made?.key.every((q, i) => q === key[i])) this.made = { key, spec: this.build(s) }; return this.made!.spec }
+  private made: { key: unknown[]; spec: Spec | null; bare: Spec | null } | null = null;
+  private specs: { key: unknown[]; spec: Spec | null }[] = [];
+  /** Built once for as long as nothing in it changes. */
+  private cached(s: State): Spec | null { const key = [...PLAN.map(k => s[k]), s.own, s.origin, s.part], had = this.specs.find(q => q.key.every((v, i) => v === key[i])); if (had) return had.spec; const spec = this.build(s); this.specs = [{ key, spec }, ...this.specs].slice(0, 24); return spec }
+  private get now() { const s = this.state, key = [...PLAN.map(k => s[k]), s.own, s.origin, s.part, s.who, s.plans]; if (!this.made?.key.every((q, i) => q === key[i])) { const bare = this.build(s); this.made = { key, bare, spec: bare && s.part === 'out' ? carry(this.specOf(s.who, 'in')!, bare) : bare } } return this.made! }
+  /** The animation that is being changed. */
+  get spec(): Spec | null { return this.now.spec }
+
+  // The way in and the way out, for all of them and for single ones. Whatever isn't changed by itself follows: one follows the group, and an exit its entrance.
+  private stored(who: HTMLElement | null, part: Part): Kept | undefined { const s = this.state; return s.part === part && s.who === who ? { who, part, plan: planOf(s), twin: s.twin } : s.plans.find(q => q.part === part && q.who === who) }
+  private own(who: HTMLElement | null, part: Part) { const k = this.stored(who, part); return !!k && (!k.twin || differs(k.plan, k.twin)) }
+  private planFor(who: HTMLElement | null, part: Part): Plan {
+    if (this.own(who, part)) return this.stored(who, part)!.plan; if (who && (part === 'in' || !this.own(who, 'in'))) return this.planFor(null, part);
+    const plan = this.planFor(who, 'in'), had = this.flips.find(q => !differs(q.was, plan)); if (had) return had.plan; const s = { ...this.state, ...plan }, out = planOf(flip(LAYERS.some(q => s.hands[q]) ? { ...plan, poses: this.posed(s), ...this.plain } : plan)); this.flips = [{ was: plan, plan: out }, ...this.flips].slice(0, 12); return out;
+  }
+  private flips: { was: Plan; plan: Plan }[] = [];
+  private specOf(who: HTMLElement | null, part: Part): Spec | null { const s = this.state; if (s.who === who && s.part === part) return this.spec; const spec = this.cached({ ...s, ...this.planFor(who, part), part, own: this.ownOf(who ?? this.main!) }); return spec && part === 'out' ? carry(this.specOf(who, 'in')!, spec) : spec }
+  /** Its way in and its way out: of one of them, or of all. */
+  pair(who: HTMLElement | null = null): { enter: Spec; exit: Spec | null } { return { enter: this.specOf(who, 'in')!, exit: this.state.leaves ? this.specOf(who, 'out') : null } }
+  /** Does the way out still follow the way in? */
+  get matches() { return !this.own(this.state.who, 'out') }
+  /** Shows another one, to change it. */
+  private go(who: HTMLElement | null, part: Part) {
+    const s = this.state; if (s.mode !== 'playing' || (who === s.who && part === s.part)) return; const plan = this.planFor(who, part), had = this.stored(who, part), base = who === null && part === 'in', own = this.own(who, part), keep = (s.who === null && s.part === 'in') || this.own(s.who, s.part);
+    const el = who ?? this.members.find(e => !this.single(e)) ?? this.main!, plans = [...s.plans.filter(q => !(q.who === who && q.part === part) && !(q.who === s.who && q.part === s.part)), ...(keep ? [this.stored(s.who, s.part)!] : [])]; if (el !== this.el) this.stand(el);
+    this.set({ ...plan, who, part, plans, twin: base ? null : own ? had!.twin : plan, own: this.ownOf(who ?? this.main!), at: null, open: null, chips: [], note: '' }); this.show();
+  }
+  side = (part: Part) => this.go(this.state.who, part);
+  solo = (who: HTMLElement | null) => this.go(who, this.state.part);
+  /** Has it anything of its own? */
+  private single(e: HTMLElement) { return this.own(e, 'in') || this.own(e, 'out') }
+  /** The handles go to another one of the group. */
+  private stand(el: HTMLElement) { this.el?.classList.remove('syz-live'); this.el = el; el.classList.add('syz-live'); this.set({ home: this.spotOf(el) }) }
+  /** Where it is on the page when nothing moves it. */
+  private spotOf(el: HTMLElement): Rect { return this.bare(el, () => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }) }
+  /** Looks at an element without what the animation does to it. */
+  private bare<T>(el: HTMLElement, f: () => T): T { const was = el.getAttribute('style'), worn = this.worn.has(el); if (worn) this.dress(el, null); const r = f(); if (worn) { el.setAttribute('style', was ?? ''); this.worn.add(el) } return r }
+  private owns = new WeakMap<HTMLElement, Own>();
+  private ownOf(el: HTMLElement): Own { let o = this.owns.get(el); if (!o) this.owns.set(el, (o = this.bare(el, () => this.looks(el)))); return o }
+  /** The first one chosen, and the others. */
+  private main: HTMLElement | null = null;
+  get members(): HTMLElement[] { return this.main ? [this.main, ...this.state.others] : [] }
+  /** What it is called. Several with the same name are numbered as they are on the page. */
+  label = (e: HTMLElement) => { const n = e.dataset.piece!, same = [...document.querySelectorAll<HTMLElement>(PIECE)].filter(q => q.dataset.piece === n); return this.members.filter(q => q.dataset.piece === n).length > 1 ? `${n} ${same.indexOf(e) + 1}` : n };
+  /** Those with something of their own, and the one that is getting it. */
+  get singles() { return this.members.filter(e => e === this.state.who || this.single(e)) }
+  /** What the handles are on. */
+  get called() { return this.el?.dataset.piece ?? this.state.name }
+  /** How many go before it. */
+  private rank(e: HTMLElement) { const all = this.members, n = all.length, o = this.state.order; if (o === 'clicked') return Math.max(0, all.indexOf(e)); const i = [...all].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)).indexOf(e); return o === 'first' ? i : o === 'last' ? n - 1 - i : Math.abs(i - (n - 1) / 2) - (n % 2 ? 0 : 0.5) }
+  private slot(e: HTMLElement) { return this.state.others.length ? this.rank(e) * this.state.gap : 0 }
+  private casting: { state: State; all: { el: HTMLElement; spec: Spec; wait: number; wipe: Wipe; own: Own | undefined }[] } | null = null;
+  /** Everyone on stage, with what they do and when. */
+  private get cast() { const s = this.state; if (this.casting?.state !== s) this.casting = { state: s, all: this.members.map(el => { const who = el === s.who || (this.single(el) && el !== this.el) ? el : null; return { el, wait: this.slot(el), ...(el === this.el ? { spec: this.spec!, wipe: s.wipe, own: s.own } : { spec: this.specOf(who, s.part)!, wipe: this.planFor(who, s.part).wipe, own: this.ownOf(who ?? this.main!) }) } }) }; return this.casting.all }
+  /** The code for all of it, in one of the formats. */
+  code = (write: Parameters<typeof toAll>[0]) => {
+    const s = this.state, all = this.members, same = all.filter(e => !this.single(e)), name = same.length && same.length < all.length ? this.label(same[0]) : s.name, wait = same.length === 1 ? this.slot(same[0]) : 0, late = (q: Spec | null) => q && (wait ? { ...q, delay: Math.round(((q.delay ?? 0) + wait) * 1000) / 1000 } : q);
+    return toAll(write, same.length ? { name: same.length > 1 ? s.name : name, spec: late(this.pair().enter)!, exit: late(this.pair().exit), ...(same.length > 1 && { group: { gap: s.gap, names: same.map(this.label), places: same.map(e => this.rank(e)) } }) } : null, all.filter(e => this.single(e)).map(e => ({ name: this.label(e), spec: this.pair(e).enter, exit: this.pair(e).exit, wait: this.slot(e) })));
+  };
   private keeps(s: State) { return s.pauses && !!s.reading?.kept }
   /** The performance alone, after the sliders. When size or rotation leads, it is in `x`. */
-  private lead(s: State): Spec { const g = s.reading!; return adjust((this.keeps(s) ? g.kept! : g.joined)[s.version], s.speed, s.bounce) }
+  private lead(s: State): Spec { const g = s.reading!, raw = (this.keeps(s) ? g.kept! : g.joined)[s.version]; return adjust(raw, this.speed(s, raw), s.bounce) }
+  /** An exact length wins over a speed, in every version. */
+  private speed(s: State, raw: Spec) { if (s.length === null) return s.speed; const k = this.sped; if (k?.raw !== raw || k.steps !== s.steps || k.bounce !== s.bounce) this.sped = { raw, steps: s.steps, bounce: s.bounce, long: speedFor(raw, s.reading!.clock, this.keeps(s), s.steps, s.bounce, 1) }; return this.sped!.long / s.length }
+  private sped: { raw: Spec; steps: Step[]; bounce: number | null; long: number } | null = null;
+  /** How long the movement seems to take, in seconds. */
+  get lasts() { return seems(this.shaped().spec) }
+  lasting = (sec: number) => { this.set({ length: Math.min(20, Math.max(0.05, Math.round(sec * 1000) / 1000)) }); if (this.state.at !== null) this.look(); this.save() };
   get base() { return this.lead(this.state) }
   /** The performance with its steps changed, and how to get from its time to the time on screen. */
   private shaped(s = this.state): Shaped { return shape(this.lead(s), s.reading!.clock, this.keeps(s), s.steps) }
@@ -52,7 +139,7 @@ export class Session {
   /** From a share of the animation to a share of the bar, and back. */
   toBar = (u: number) => { const b = this.bar; return (u * total(this.spec!) - b.from) / (b.to - b.from) };
   fromBar = (v: number) => { const b = this.bar; return (b.from + v * (b.to - b.from)) / total(this.spec!) };
-  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, ...(s.own && { own: s.own }) }) }
+  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, leaves: s.part === 'out', origin: s.origin, wipe: s.wipe, delay: s.delay, loop: s.loop, ...(s.own && { own: s.own }) }) }
 
   /** The poses there are. A size or angle that led the performance shows its own turning points, which become poses once one is changed. */
   private posed(s: State): Dot[] {
@@ -93,24 +180,34 @@ export class Session {
   /** The click that follows a drag isn't meant for the page. */
   private ignoreClick(ms: number) { this.swallow = true; clearTimeout(this.calm); this.calm = window.setTimeout(() => { this.swallow = false }, ms) }
   private worn = new Set<HTMLElement>();
-  private dress(e: HTMLElement, p: Partial<Pose> | null, color: string | null = null) {
-    const s = e.style, q = { ...NORMAL, ...p }, paint = this.state.own?.paint ?? 'backgroundColor', wide = q.scale * q.scaleX, tall = q.scale * q.scaleY; s.translate = q.x || q.y ? `${q.x}px ${q.y}px` : ''; s.scale = wide === 1 && tall === 1 ? '' : wide === tall ? String(wide) : `${wide} ${tall}`; s.rotate = q.rotate ? `${q.rotate}deg` : ''; s.opacity = q.opacity === 1 ? '' : String(q.opacity);
-    s.filter = q.blur ? `blur(${q.blur}px)` : ''; s.borderRadius = q.radius < 0 ? '' : `${q.radius}px`; if (color) s[paint] = color; else s.backgroundColor = s.color = ''; if (p) this.worn.add(e); else this.worn.delete(e);
+  private dress(e: HTMLElement, p: Partial<Pose> | null, color: string | null = null, wipe = this.state.wipe, own = this.state.own) {
+    const s = e.style, q = { ...NORMAL, ...p }, paint = own?.paint ?? 'backgroundColor', deep = q.rotateX || q.rotateY || q.skewX || q.skewY, wide = q.scale * (deep ? 1 : q.scaleX), tall = q.scale * (deep ? 1 : q.scaleY), [ox, oy] = this.state.origin; s.transform = deep ? inner(q) : ''; const text = own?.paint === 'color'; s.clipPath = q.reveal > NORMAL.reveal ? clip(q.reveal, wipe) : ''; s.boxShadow = q.shadow && !text ? shadow(q.shadow, { on: 'boxShadow', own: own?.shadow ?? '' }) : ''; s.textShadow = q.shadow && text ? shadow(q.shadow) : ''; s.transformOrigin = p && (ox !== 50 || oy !== 50) ? `${ox}% ${oy}%` : ''; s.translate = q.x || q.y ? `${q.x}px ${q.y}px` : ''; s.scale = wide === 1 && tall === 1 ? '' : wide === tall ? String(wide) : `${wide} ${tall}`; s.rotate = q.rotate ? `${q.rotate}deg` : ''; s.opacity = q.opacity === 1 ? '' : String(q.opacity);
+    s.filter = q.blur ? `blur(${q.blur}px)` : ''; s.borderRadius = q.radius < 0 ? '' : `${q.radius}px`; s.backgroundColor = s.color = s.backgroundImage = s.backgroundClip = s.webkitTextFillColor = ''; if (isFill(color)) { s.backgroundImage = css(color); if (text) { s.backgroundClip = 'text'; s.webkitTextFillColor = 'transparent' } } else if (color) s[paint] = color; if (p) this.worn.add(e); else this.worn.delete(e);
   }
   private put(p: (Point & Partial<Pose>) | null, color: string | null = null) { if (!this.el) return; this.dress(this.el, p, color); this.place({ ...NORMAL, ...p }) }
-  /** The whole group at one moment, each one a little later than the one before. */
-  private pose(sec: number, solid = 0) { const s = this.spec!, T = total(s), at = (t: number) => { const q = Math.min(T, Math.max(0, t)), p = pose(s, q); return [{ ...p, opacity: Math.max(solid, p.opacity) }, colorAt(s, q)] as const }; this.put(...at(sec)); this.state.others.forEach((e, i) => this.dress(e, ...at(sec - (i + 1) * this.state.gap))) }
+  /** The whole group at one moment of the one with the handles. When it plays, that is the time since its own turn, with its delay and repeats. */
+  private pose(sec: number, solid = 0, ran = false) {
+    const all = this.cast, me = all.find(c => c.el === this.el)!, wait = (s: Spec) => (ran ? 0 : s.delay ?? 0); for (const c of all) {
+      const t = sec + me.wait - c.wait + wait(me.spec) - wait(c.spec), q = ran ? round(c.spec, t) : Math.min(total(c.spec), Math.max(0, t)), p = pose(c.spec, q), look = { ...p, opacity: Math.max(solid, p.opacity), ...(solid && { reveal: Math.min(75, p.reveal) }) }, color = colorAt(c.spec, q); if (c === me) this.put(look, color); else this.dress(c.el, look, color, c.wipe, c.own);
+    } }
   /** The others go back to how the page made them. */
-  private strip(all = false) { for (const e of [...this.worn]) if (e !== this.el && (all || !this.state.others.includes(e))) this.dress(e, null) }
+  private strip(all = false) { for (const e of [...this.worn]) if (e !== this.el && (all || !this.members.includes(e))) this.dress(e, null) }
+  /** The pivot on the page. Whatever the element does around it, it stays there. */
+  private pin(p: Point): Point { const h = this.state.home!, [ox, oy] = this.state.origin; return { x: h.x + (h.w * ox) / 100 + p.x, y: h.y + (h.h * oy) / 100 + p.y } }
+  /** Where the middle of the element is. */
+  private middle(p: Omit<Start, 'color'>): Point {
+    const h = this.state.home!, [ox, oy] = this.state.origin, c = this.pin(p), a = (p.rotate * Math.PI) / 180, tan = (d = 0) => Math.tan((d * Math.PI) / 180); let x = h.w * (0.5 - ox / 100) * p.scaleX, y = h.h * (0.5 - oy / 100) * p.scaleY;
+    y += tan(p.skewY) * x; x += tan(p.skewX) * y; x *= p.scale; y *= p.scale; return { x: c.x + x * Math.cos(a) - y * Math.sin(a), y: c.y + x * Math.sin(a) + y * Math.cos(a) };
+  }
   /** Keeps the handles on the element. */
   private place(p: Pose) {
-    const h = this.state.home, f = this.frame; if (!h || !f) return; const w = Math.max(SMALL, h.w * p.scale * p.scaleX), v = Math.max(SMALL, h.h * p.scale * p.scaleY), cx = h.x + h.w / 2 + p.x, cy = h.y + h.h / 2 + p.y, a = (p.rotate * Math.PI) / 180;
+    const h = this.state.home, f = this.frame; if (!h || !f) return; const w = Math.max(SMALL, h.w * p.scale * p.scaleX), v = Math.max(SMALL, h.h * p.scale * p.scaleY), { x: cx, y: cy } = this.middle(p), a = (p.rotate * Math.PI) / 180;
     f.style.width = `${w}px`; f.style.height = `${v}px`; f.style.transform = `translate(${cx - w / 2}px, ${cy - v / 2}px) rotate(${p.rotate}deg)`; if (!this.drag) f.classList.toggle('flip', cy - Math.cos(a) * (v / 2 + 60) < 8);
   }
   /** After React has drawn a new step, everything goes back to where it belongs. */
   settle = () => { const s = this.state; if (this.drag) return; if (s.mode === 'playing' && s.at !== null) this.look(); else if (s.mode === 'setting' || s.mode === 'ready') this.place(this.waiting()) };
-  /** Paused: shows that moment. Something faded out stays faintly visible, so it can be grabbed. */
-  private look() { const t = this.when(this.state.at!); this.time = t; this.pose(t, 0.35); this.mark(t); this.trace() }
+  /** Paused: shows that moment. Something faded out or covered stays a little visible, so it can be grabbed. */
+  private look() { const t = this.when(this.state.at!); this.time = t; this.pose(t, this.state.open === 'opacity' || this.state.open === 'reveal' ? 0 : 0.35); this.mark(t); this.trace() }
   /** Draws the path, so it is clear what dragging changes. */
   private trace() { const h = this.state.home, s = this.spec; if (!this.way || !h || !s) return; const T = total(s), n = 80, pts = Array.from({ length: n + 1 }, (_, i) => pose(s, (i / n) * T)); this.way.setAttribute('points', pts.map(q => `${(h.x + h.w / 2 + q.x).toFixed(1)},${(h.y + h.h / 2 + q.y).toFixed(1)}`).join(' ')) }
   private mark(t: number) { if (this.head) this.head.style.left = `${Math.min(1, Math.max(0, this.toBar(t / total(this.spec!)))) * 100}%` }
@@ -118,29 +215,47 @@ export class Session {
   /** The whole thing first. Inside what is selected already, one level deeper each time. */
   private piece(t: EventTarget | null) {
     if (!(t instanceof Element) || t.closest('[data-tool]')) return null; const all: HTMLElement[] = []; for (let e = t.closest<HTMLElement>(PIECE); e; e = e.parentElement?.closest<HTMLElement>(PIECE) ?? null) all.unshift(e);
-    const i = this.el && this.state.mode !== 'idle' ? all.indexOf(this.el) : -1; return all[Math.min(all.length - 1, i + 1)] ?? null;
+    const i = this.el && this.state.mode !== 'idle' ? all.findLastIndex(e => e.contains(this.el)) : -1; return all[Math.min(all.length - 1, i + 1)] ?? null;
   }
-  private inside(e: Point, p: Start) { const h = this.state.home; if (!h) return false; const a = (-p.rotate * Math.PI) / 180, x = e.x - h.x - h.w / 2 - p.x, y = e.y - h.y - h.h / 2 - p.y; return Math.abs(x * Math.cos(a) - y * Math.sin(a)) <= Math.max(SMALL, h.w * p.scale * p.scaleX) / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) <= Math.max(SMALL, h.h * p.scale * p.scaleY) / 2 }
+  private inside(e: Point, p: Start) { const h = this.state.home; if (!h) return false; const a = (-p.rotate * Math.PI) / 180, m = this.middle(p), x = e.x - m.x, y = e.y - m.y; return Math.abs(x * Math.cos(a) - y * Math.sin(a)) <= Math.max(SMALL, h.w * p.scale * p.scaleX) / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) <= Math.max(SMALL, h.h * p.scale * p.scaleY) / 2 }
 
   /** The start is off the page, so there is nothing to grab there. */
   get away() { const h = this.state.home, o = this.state.start; if (!h) return false; const w = Math.min(innerWidth, h.x + o.x + h.w) - Math.max(0, h.x + o.x), v = Math.min(innerHeight, h.y + o.y + h.h) - Math.max(0, h.y + o.y); return w < 24 || v < 24 }
 
-  private remember(s = this.state) { this.past.push({ s: { ...s, hover: null, landing: false, grip: null, fx: null, adding: false, mode: s.mode === 'choosing' ? 'idle' : s.mode }, el: this.el }); if (this.past.length > 100) this.past.shift(); this.future = [] }
+  private remember(s = this.state) { if (this.trial) return; this.past.push({ s: { ...s, hover: null, landing: false, grip: null, open: null, mode: s.mode === 'choosing' ? 'idle' : s.mode }, el: this.el, main: this.main }); if (this.past.length > 100) this.past.shift(); this.future = [] }
   get canUndo() { return this.past.length > 0 }
+  get canRedo() { return this.future.length > 0 }
   private restore(from: typeof this.past, to: typeof this.past) {
-    if (this.cancelDrag()) return; const b = from.pop(); if (!b) return; to.push({ s: this.state, el: this.el }); if (b.el !== this.el) this.select(b.el); this.state = b.s; this.set({}); this.show(); if (b.s.mode === 'playing') this.save();
+    if (this.cancelDrag()) return; const b = from.pop(); if (!b) return; to.push({ s: this.state, el: this.el, main: this.main }); if (b.el !== this.el) this.select(b.el); this.main = b.main; 
+    const on = this.state.mode === 'playing' && b.s.mode === 'playing' ? this.state.open : null; // what is open stays open
+    this.state = b.s; this.set({ open: on && (this.has(on) || b.s.chips.includes(on)) ? on : null });
+    this.show(); if (b.s.mode === 'playing') this.save();
   }
   undo = () => this.restore(this.past, this.future);
   redo = () => this.restore(this.future, this.past);
   private select(el: HTMLElement | null) { cancelAnimationFrame(this.raf); this.strip(true); this.put(null); this.el?.classList.remove('syz-live'); this.el = el; el?.classList.add('syz-live') }
   /** Puts the element where the current step wants it. A start that fades in stays faintly visible while it waits. */
   private show() { cancelAnimationFrame(this.raf); const s = this.state, m = s.mode; this.strip(m !== 'playing'); if (m === 'playing') { if (s.at === null) this.play(); else this.look() } else if (m === 'ready' || m === 'setting') this.put(this.waiting(), s.start.color ?? null); else this.put(null) }
-  private waiting(): Pose { const { color, blur, radius, ...o } = this.state.start; return { ...NORMAL, ...o, blur: blur ?? 0, radius: radius ?? -1, opacity: this.state.fade ? 0.4 : 1 } }
-  private looks(el: HTMLElement): Own { const c = getComputedStyle(el), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor' } }
+  private waiting(): Pose { const { color, ...o } = this.state.start; return { ...NORMAL, ...Object.fromEntries(Object.entries(o).filter(q => q[1] !== undefined)), opacity: this.state.fade ? 0.4 : Math.max(0.4, o.opacity ?? 1), reveal: Math.min(75, o.reveal ?? NORMAL.reveal) } }
+  /** Its colors, corners and shadow. The mouse is on it when it is chosen, so what it does under the mouse is left out: a copy beside it isn't hovered. */
+  private looks(el: HTMLElement): Own { if (!el.matches(':hover')) return this.styled(el, el); const copy = el.cloneNode(true) as HTMLElement; copy.style.position = 'absolute'; copy.style.visibility = 'hidden'; el.after(copy); try { return this.styled(copy, el) } finally { copy.remove() } }
+  private styled(of: HTMLElement, el: HTMLElement): Own { const c = getComputedStyle(of), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor', ...(c.boxShadow !== 'none' && { shadow: c.boxShadow }) } }
+
+  /** The animations of the other elements. Nothing is lost by going to another one, or by closing. */
+  private shelf = new Map<HTMLElement, { s: State; el: HTMLElement }>();
+  private shelve() { if (!this.main || !this.el) return; const s = this.state, keep = s.back ?? s; if (keep.take) this.shelf.set(this.main, { s: { ...keep, mode: 'playing', at: null, open: null, hover: null, grip: null, note: '', landing: false }, el: keep.who ?? this.main }); else this.shelf.delete(this.main) }
+  /** The one on the shelf that this belongs to. */
+  private kept4(t: Element | null) { for (const [main, q] of this.shelf) if (main !== this.main && t && [main, ...q.s.others].some(e => e.contains(t))) return { main, ...q }; return null }
+  /** What has an animation already, by name. */
+  get shelved() { return [...this.shelf].map(([e, q]) => (q.s.others.length ? `${q.s.others.length + 1} × ${e.dataset.piece}` : e.dataset.piece!)) }
+  /** Goes back to an element that has an animation. */
+  private resume(q: { main: HTMLElement; s: State; el: HTMLElement }) { this.remember(); this.shelve(); this.select(q.el); this.main = q.main; document.documentElement.classList.remove('picking'); this.state = { ...q.s, format: this.state.format }; this.set({ home: this.spotOf(q.el) }); this.show() }
+  /** What a click would go to: something that isn't part of this animation. */
+  private elsewhere(t: Element | null): HTMLElement | null { const s = this.state; if (!this.el || !(s.mode === 'playing' || s.mode === 'setting' || (s.mode === 'ready' && !this.away))) return null; const hit = this.piece(t); return hit && !this.members.some(e => e === hit || e.contains(t)) ? hit : null }
 
   private pick(el: HTMLElement) {
-    this.remember(); const version = this.state.version; this.select(el); document.documentElement.classList.remove('picking'); const r = el.getBoundingClientRect();
-    this.state = { ...EMPTY, version, mode: 'setting', own: this.looks(el), name: el.dataset.piece!, home: { x: r.x, y: r.y, w: r.width, h: r.height } }; this.set({}); this.show();
+    this.remember(); this.shelve(); const version = this.state.version; this.select(el); this.main = el; this.owns.set(el, this.looks(el)); document.documentElement.classList.remove('picking'); const r = el.getBoundingClientRect();
+    this.state = { ...EMPTY, version, format: this.state.format, mode: 'setting', own: this.ownOf(el), name: el.dataset.piece!, home: { x: r.x, y: r.y, w: r.width, h: r.height } }; this.set({}); this.show();
   }
 
   /** A double click selects what is inside. */
@@ -149,23 +264,33 @@ export class Session {
   /** Turns pointer positions into what the grip changes: an offset, a size (both as units from normal) or an angle. The pointer stays on the handle. */
   private reader(grip: LeadId, handle: string, from: Point, p: Start): Drag['at'] {
     if (grip === 'move') return (x, y) => ({ x: p.x + x - from.x, y: p.y + y - from.y });
-    const h = this.state.home!, c = { x: h.x + h.w / 2 + p.x, y: h.y + h.h / 2 + p.y };
-    if (grip === 'scaleX' || grip === 'scaleY') { const x = grip === 'scaleX', a = (p.rotate * Math.PI) / 180 + (x ? 0 : Math.PI / 2), u = { x: Math.cos(a), y: Math.sin(a) }, half = ((x ? h.w : h.h) / 2) * Math.max(0.1, p.scale); return (q, w) => ({ x: toPull(grip, Math.max(0, p[grip] + ((q - from.x) * u.x + (w - from.y) * u.y) / half)), y: 0 }) }
-    if (grip === 'scale') { const half = Math.hypot(h.w, h.h) / 2, a = Math.atan2(handle[0] === 'n' ? -h.h : h.h, handle[1] === 'w' ? -h.w : h.w) + (p.rotate * Math.PI) / 180, u = { x: Math.cos(a), y: Math.sin(a) };
+    const h = this.state.home!, c = this.pin(p), [ox, oy] = this.state.origin.map(q => q / 100), arm = (v: number, all: number) => (Math.abs(v) < all * 0.2 ? all / 2 : v); // a handle right at the pivot would have no arm to pull with
+    if (grip === 'scaleX' || grip === 'scaleY') { const x = grip === 'scaleX', a = (p.rotate * Math.PI) / 180 + (x ? 0 : Math.PI / 2), u = { x: Math.cos(a), y: Math.sin(a) }, half = (x ? arm(h.w * (1 - ox), h.w) : arm(h.h * (1 - oy), h.h)) * Math.max(0.1, p.scale); return (q, w) => ({ x: toPull(grip, Math.max(0, p[grip] + ((q - from.x) * u.x + (w - from.y) * u.y) / half)), y: 0 }) }
+    if (grip === 'scale') { const vx = handle[1] === 'w' ? -ox * h.w : (1 - ox) * h.w, vy = handle[0] === 'n' ? -oy * h.h : (1 - oy) * h.h, near = Math.hypot(vx, vy) < Math.hypot(h.w, h.h) * 0.2, half = near ? Math.hypot(h.w, h.h) / 2 : Math.hypot(vx, vy), a = (near ? Math.atan2(handle[0] === 'n' ? -h.h : h.h, handle[1] === 'w' ? -h.w : h.w) : Math.atan2(vy, vx)) + (p.rotate * Math.PI) / 180, u = { x: Math.cos(a), y: Math.sin(a) };
       // The handles of something tiny sit a little outside it. Pulling still reaches the real corner at full size.
-      const out = (from.x - c.x) * u.x + (from.y - c.y) * u.y, tiny = p.scale < 0.9 && Math.min(h.w, h.h) * p.scale < SMALL && out > p.scale * half && half - out > 20, per = tiny ? (1 - p.scale) / (half - out) : 1 / half;
+      const out = (from.x - c.x) * u.x + (from.y - c.y) * u.y, tiny = p.scale < 0.9 && Math.min(h.w, h.h) * p.scale < SMALL && out > p.scale * half && half - out > 20, rim = 4.5 * (Math.abs(u.x) + Math.abs(u.y)), per = tiny ? (1 - p.scale) / (half + rim - out) : 1 / half; // full size is between its real corner and where the handle was: people aim at either
       return (x, y) => ({ x: toPull('scale', Math.max(0, p.scale + ((x - from.x) * u.x + (y - from.y) * u.y) * per)), y: 0 }) }
     const angle = (x: number, y: number) => (Math.atan2(y - c.y, x - c.x) * 180) / Math.PI; let was = angle(from.x, from.y), sum = p.rotate; return (x, y) => { const a = angle(x, y); let d = a - was; d -= Math.round(d / 360) * 360; was = a; sum += d; return { x: toPull('rotate', sum), y: 0 } };
   }
 
   private down = (e: PointerEvent) => {
     if (e.button !== 0 || this.drag) return; const t = e.target instanceof Element ? e.target : null, handle = t?.closest<HTMLElement>('[data-handle]')?.dataset.handle; if (!handle && t?.closest('[data-tool]')) return;
-    const p = { x: e.clientX, y: e.clientY }, hit = this.piece(t); let s = this.state; const grip: LeadId = handle ? (handle === 'turn' ? 'rotate' : handle === 'e' ? 'scaleX' : handle === 's' ? 'scaleY' : 'scale') : 'move';
-    if (s.adding) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); const el = this.friend(t); if (el) this.together(el); return }
+    const p = { x: e.clientX, y: e.clientY }, hit = this.piece(t); let s = this.state; const grip: LeadId = handle ? (handle === 'turn' ? 'rotate' : handle === 'e' ? 'scaleX' : handle === 's' ? 'scaleY' : 'scale') : 'move', lean = !handle && s.mode === 'playing' && this.drags && !!this.el && !!t && this.el.contains(t);
+    if (s.open === 'solo' && !handle) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); const el = this.members.find(q => q.contains(t)); if (el) this.solo(el); return }
+    if (s.open === 'group' && s.joining) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); const el = this.friend(t); if (el) this.together(el); return }
     if (!handle) {
       const choosing = e.altKey || s.mode === 'choosing', onIt = !!this.el && !!t && this.el.contains(t);
+      const other = !onIt && !((s.mode === 'setting' || s.mode === 'ready') && this.inside(p, s.start)) ? this.elsewhere(t) : null, had = (choosing && !onIt) || other ? this.kept4(t) : null; if (other && !choosing) { // on a click, not a drag: that was meant for a handle
+        e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; this.going = { to: () => (had ? this.resume(had) : this.pick(other)), from: p }; return }
+      if (had) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); this.resume(had); return }
       if (choosing && hit && hit !== this.el) { this.pick(hit); s = this.state } else if (s.mode === 'choosing') { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); return }
       else if (!this.el || !(onIt || ((s.mode === 'setting' || s.mode === 'ready') && this.inside(p, s.start)) || (s.mode === 'ready' && this.away))) return;
+    }
+    if (handle === 'pivot' || lean) {
+      // The pivot, or the element itself while its tilt or skew is open. It stops there first, so it can be seen.
+      e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; const from = this.state; if (s.at === null) { this.goTo(handle ? this.nearest() : this.moment); s = this.state } const o = s.origin, h = s.home!;
+      try { (t as HTMLElement).setPointerCapture(e.pointerId) } catch { /* not needed for mice */ }
+      this.drag = { id: e.pointerId, from: p, grip: 'move', kind: handle ? 'pin' : 'lean', at: handle ? (x, y) => ({ x: o[0] + ((x - p.x) / h.w) * 100, y: o[1] + ((y - p.y) / h.h) * 100 }) : (x, y) => ({ x: x - p.x, y: y - p.y }), samples: [], before: from.at === null ? { ...from } : s, moved: false, way: 0, track: [], ...(s.open === 'color' && { color: this.value('color') as string }) }; return;
     }
     e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; const adjusting = s.mode === 'playing', before = s;
     if (adjusting && grip === 'move' && s.at !== 0) {
@@ -184,7 +309,7 @@ export class Session {
   private still: Spec = { duration: 1, x: { kind: 'ease', from: 0, to: 0, ease: [0, 0, 1, 1] }, y: { kind: 'ease', from: 0, to: 0, ease: [0, 0, 1, 1] }, straight: true, features: [] };
 
   private sample = (e: PointerEvent) => {
-    const d = this.drag; if (!d || d.id !== e.pointerId) return; const all = e.getCoalescedEvents?.() ?? [];
+    const d = this.drag; if (!d || d.id !== e.pointerId || !d.samples.length) return; const all = e.getCoalescedEvents?.() ?? [];
     for (const q of all.length ? all : [e]) { const l = d.samples[d.samples.length - 1]; if (q.timeStamp < l.t) continue; const v = d.at(q.clientX, q.clientY); d.way += Math.hypot(v.x - l.x, v.y - l.y); d.samples.push({ t: q.timeStamp, ...v }) }
   };
 
@@ -192,10 +317,22 @@ export class Session {
   private ahead(d: Drag, v: Point) { const o = this.state.start, a = d.grip === 'move' ? o : { x: toPull(d.grip, o[d.grip]), y: 0 }, n = a.x * a.x + a.y * a.y; return n > 144 ? (v.x * a.x + v.y * a.y) / n : Math.exp(-d.way / 90) }
   /** The whole element while one thing is being acted out: what is grabbed leads, the rest follows. */
   private live(d: Drag): Pose {
-    const s = this.state, o = s.start, v = d.samples[d.samples.length - 1], q = this.ahead(d, v), n = s.own?.radius ?? 0, size = (id: LayerId) => Math.max(0, follow(id, o[id], q, s.end[id])), p: Pose = { ...NORMAL, x: o.x * q, y: o.y * q, scale: size('scale'), scaleX: size('scaleX'), scaleY: size('scaleY'), rotate: follow('rotate', o.rotate, q, s.end.rotate), blur: Math.max(0, (o.blur ?? 0) * q + (s.end.blur ?? 0) * (1 - q)), radius: o.radius === undefined && s.end.radius === undefined ? -1 : Math.max(0, (o.radius ?? n) * q + (s.end.radius ?? n) * (1 - q)), opacity: s.fade ? Math.min(1, Math.max(0, 1 - q)) : 1 };
+    const s = this.state, o = s.start, v = d.samples[d.samples.length - 1], q = this.ahead(d, v), size = (id: LayerId) => Math.max(0, follow(id, o[id], q, s.end[id])), p: Pose = { ...NORMAL, x: o.x * q, y: o.y * q, scale: size('scale'), scaleX: size('scaleX'), scaleY: size('scaleY'), rotate: follow('rotate', o.rotate, q, s.end.rotate), opacity: s.fade ? Math.min(1, Math.max(0, 1 - q)) : 1 };
+    for (const k of AMOUNTS) if (o[k] !== undefined || s.end[k] !== undefined) { const n = plain(k, s.own), w = (o[k] ?? n) * q + (s.end[k] ?? n) * (1 - q); if (k === 'opacity') p.opacity *= Math.min(1, Math.max(0, w)); else p[k] = k === 'blur' || k === 'radius' || k === 'shadow' ? Math.max(0, w) : w }
     if (d.grip === 'move') { p.x = v.x; p.y = v.y } else p[d.grip] = toValue(d.grip, v.x); return p;
   }
   private tint(d: Drag) { const s = this.state, n = s.own?.color, a = s.start.color ?? n, b = s.end.color ?? n; return !n || (a === n && b === n) ? null : mix(b!, a!, Math.min(1, Math.max(0, this.ahead(d, d.samples[d.samples.length - 1])))) }
+  /** A straight gradient runs the way it is dragged, and jumps to every eighth of a turn. The middle of a circular one moves along. */
+  private pointed(kind: Kind, d: Drag, v: Point): number[] {
+    const h = this.state.home!, p = pose(this.spec!, Math.min(total(this.spec!), Math.max(0, this.time))), a = (-p.rotate * Math.PI) / 180, x = v.x * Math.cos(a) - v.y * Math.sin(a), y = v.x * Math.sin(a) + v.y * Math.cos(a);
+    if (kind === 'linear') { const g = ((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360, n = Math.round(g / 45) * 45; return [Math.round(Math.abs(g - n) <= 5 ? n : g) % 360] } const from = read(d.color!).place, go = (q: number) => { const n = Math.round(q / 50) * 50; return Math.min(100, Math.max(0, Math.abs(q - n) <= 4 ? n : Math.round(q))) };
+    return [go(from[0] + (x / (h.w * p.scale * p.scaleX || 1)) * 100), go(from[1] + (y / (h.h * p.scale * p.scaleY || 1)) * 100)];
+  }
+  /** Went there, back and there again: that is a movement, not one position. */
+  private wiggles(d: Drag) {
+    if (d.kind !== 'pose' || d.grip === 'move') return false; const lim = d.grip === 'rotate' ? 4 : 0.05, v = d.samples.map(q => toValue(d.grip as LayerId, q.x)); let n = 0, way = 0, top = v[0];
+    for (const q of v) { if ((q - top) * way > 0) top = q; if (Math.abs(q - top) >= lim) { const to = Math.sign(q - top); if (to !== way) { if (way) n++; way = to } top = q } } return n >= 2;
+  }
   private point(e: PointerEvent) { if (this.meter) this.meter.style.translate = `${e.clientX + 20}px ${e.clientY - 34}px` }
   private say(id: LayerId, v: number) { if (this.meter) this.meter.textContent = id === 'rotate' ? `${Math.round(v)}°` : `${id === 'scaleX' ? '↔ ' : id === 'scaleY' ? '↕ ' : ''}${Math.round(v * 100)}%` }
 
@@ -203,9 +340,11 @@ export class Session {
     this.point(e); const d = this.drag, s = this.state, p = { x: e.clientX, y: e.clientY };
     if (d && d.id === e.pointerId) {
       if (!d.moved) { if (Math.hypot(p.x - d.from.x, p.y - d.from.y) <= 3) return; d.moved = true; if (d.kind === 'act') this.set({ mode: 'acting' }) }
+      if (d.kind === 'pin') { const v = d.at(p.x, p.y), snap = (q: number) => { const w = Math.min(150, Math.max(-50, q)), n = Math.round(w / 50) * 50; return Math.abs(w - n) <= 5 ? n : Math.round(w) }; this.set({ origin: [snap(v.x), snap(v.y)] }); this.look(); return }
+      if (d.kind === 'lean') { const v = d.at(p.x, p.y), tilt = s.open === 'tilt', color = s.open === 'color' ? read(this.value('color') as string) : null, near = (q: number, lim: number) => Math.min(lim, Math.max(-lim, Math.abs(q) <= 2 ? 0 : Math.round(q))) + 0, set = (k: Amount, by: number, lim: number) => { const was = pose(this.build(d.before)!, this.when(s.at!))[k]; this.set(this.posing({ ...this.state, at: s.at }, k, near(was + by, lim))) }; if (color) { if (color.kind === 'linear' ? Math.hypot(v.x, v.y) >= 8 : true) this.set(this.posing({ ...this.state, at: s.at }, 'color', write({ ...color, place: this.pointed(color.kind, d, v) }))) } else if (tilt) { set('rotateY', v.x * 0.4, 180); set('rotateX', -v.y * 0.4, 180) } else { set('skewX', -v.x * 0.25, 80); set('skewY', v.y * 0.25, 80) } this.look(); return }
       if (d.kind === 'live') return; const v = d.samples[d.samples.length - 1];
       if (d.kind === 'pose' && d.grip === 'move') { this.set(this.bending(d, v)); this.look(); return }
-      if (d.kind === 'pose') { const id = d.grip as LayerId, q = toValue(id, v.x), n = NORMAL[id], to = e.shiftKey && id === 'rotate' ? Math.round(q / 15) * 15 + 0 : Math.abs(q - n) <= (id === 'rotate' ? 2 : 0.015) ? n : this.neat(id, q); this.set(this.posing({ ...d.before, at: s.at }, id, to)); this.look(); this.say(id, to); return }
+      if (d.kind === 'pose') { const id = d.grip as LayerId, q = toValue(id, v.x), n = NORMAL[id], to = e.shiftKey && id === 'rotate' ? Math.round(q / 15) * 15 + 0 : Math.abs(q - n) <= (id === 'rotate' ? 2 : 0.015) ? n : this.neat(id, q); this.set(this.posing({ ...d.before, at: s.at }, id, to)); this.look(); this.say(id, to); if (!d.wild && this.wiggles(d)) { d.wild = true; this.set({ note: `Recording the ${id === 'rotate' ? 'angle' : 'size'} from this moment. Let go when it’s done.` }) } return }
       if (d.kind === 'set') {
         // Close to its normal place, size or angle it snaps there.
         const o = { ...s.start }, near = (q: number, by: number) => (Math.abs(q) <= by ? 0 : Math.round(q)); if (d.grip === 'move') { o.x = near(v.x, 6); o.y = near(v.y, 6) } else if (d.grip !== 'rotate') { const q = Math.round(toValue(d.grip, v.x) * 100) / 100; o[d.grip] = Math.abs(q - 1) <= 0.025 ? 1 : q } else { const q = toValue('rotate', v.x); o.rotate = e.shiftKey ? Math.round(q / 15) * 15 + 0 : near(q, 2.5) }
@@ -215,8 +354,10 @@ export class Session {
       if (d.grip === 'move') { const h = s.home!; this.trail?.setAttribute('points', d.samples.map(q => `${(h.x + h.w / 2 + q.x).toFixed(1)},${(h.y + h.h / 2 + q.y).toFixed(1)}`).join(' ')) } else this.say(d.grip, toValue(d.grip, v.x));
       return;
     }
-    const choosing = e.altKey || s.mode === 'choosing' || s.adding; document.documentElement.classList.toggle('picking', choosing);
-    if (choosing) { const el = s.adding ? this.friend(e.target) : this.piece(e.target), r = el?.getBoundingClientRect(); if (el && r && el !== this.el) { this.set({ hover: { name: el.dataset.piece!, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return } }
+    const choosing = e.altKey || s.mode === 'choosing' || (s.open === 'group' && s.joining) || s.open === 'solo'; document.documentElement.classList.toggle('picking', choosing);
+    if (choosing) { const el = s.open === 'solo' ? this.members.find(q => q.contains(e.target as Node)) ?? null : s.open === 'group' && s.joining ? this.friend(e.target) : this.piece(e.target), r = el?.getBoundingClientRect(); if (el && r && (el !== this.el || s.open === 'solo')) { this.set({ hover: { name: el.dataset.piece!, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return } }
+    const next = !d && !(e.buttons & 1) && e.target instanceof Element ? this.elsewhere(e.target) : null;
+    if (next) { const q = this.kept4(e.target as Element), r = (q?.main ?? next).getBoundingClientRect(), name = q ? `${q.main.dataset.piece}, animated` : next.dataset.piece!; if (s.hover?.name !== name || s.hover.rect.x !== r.x || s.hover.rect.y !== r.y) this.set({ hover: { name, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return }
     if (s.hover) this.set({ hover: null });
   };
 
@@ -225,10 +366,16 @@ export class Session {
   /** The same for size and angle, where a full turn counts too. A handle is hard to bring back exactly, so this is generous. Gives where it lands, in units. */
   private back(id: LayerId, v: Sample[]): number | null { const e = v[v.length - 1].x, goal = id === 'rotate' ? Math.round(e / TURN) * TURN : 0; let reach = 0; for (const q of v) reach = Math.max(reach, Math.abs(q.x - goal)); return Math.abs(e - goal) <= Math.min(30, reach * 0.35) ? goal : null }
 
+  private going: { to: () => void; from: Point } | null = null;
   private up = (e: PointerEvent) => {
-    const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); this.sample(e); const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
+    const g = this.going; if (g) { this.going = null; e.stopPropagation(); this.ignoreClick(60); if (Math.hypot(e.clientX - g.from.x, e.clientY - g.from.y) <= 4) g.to(); return }
+    const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); if (d.kind === 'pin' || d.kind === 'lean') { this.drag = null; if (d.moved) { this.remember(d.before); this.save() } this.set({}); this.show(); return } this.sample(e); const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
     this.drag = null;
     if (d.kind === 'live') return this.keep(d);
+    if (d.kind === 'pose' && this.wiggles(d)) {
+      // From here on, at the pace of the hand. It is kept like something that was recorded while it plays.
+      const s = d.before, t = this.when(s.at!) - this.wait(), id = d.grip as LayerId, t0 = d.samples[0].t; this.time = Math.max(0, t + this.wait()); this.keep({ ...d, track: d.samples.map(q => ({ t: t + (q.t - t0) / 1000, v: toValue(id, q.x) })) }, 1); return;
+    }
     if (d.kind === 'pose') { if (d.moved) { this.remember(d.before); this.save() } this.set({ grip: null }); this.show(); return }
     if (d.kind === 'set') { if (d.before.mode === 'playing') { this.set({ grip: null }); if (d.moved) this.from(d.before, d.before); else this.show(); return } if (d.moved) this.remember(d.before); this.set({ grip: null }); this.show(); return }
     if (!d.moved) { this.state = { ...d.before, note: '' }; this.set({}); this.show(); return }
@@ -241,14 +388,22 @@ export class Session {
     const old = before.back ?? before; let poses: Dot[] = this.moved(old, this.posed(old), reading).map((q): Dot => ({ ...q, x: undefined, y: undefined })).filter(holds); const end: End = { ...before.end, x: undefined, y: undefined };
     if (lead !== 'move') { poses = without(poses, lead); end[lead] = take.entrance ? NORMAL[lead] : this.neat(lead, toValue(lead, take.samples[take.samples.length - 1].x)) }
     this.remember(before); const now = new Date();
-    this.set({ mode: 'playing', at: null, take, lead, start, end, reading, poses, baked: false, hands: EMPTY.hands, muted: { ...before.muted, [lead]: false }, pauses: false, speed: 1, bounce: null, wrong: false, steps: [], others: old.others, gap: old.gap, note: '', landing: false, grip: null, back: null, id: `${now.toISOString().replace(/[^\dT]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}` }); this.play(); this.save(0);
+    this.set({ mode: 'playing', at: null, take, lead, start, end, reading, poses, baked: false, hands: EMPTY.hands, muted: { ...before.muted, [lead]: false }, pauses: false, speed: 1, length: null, strength: 1, bounce: null, wrong: false, steps: [], others: old.others, gap: old.gap, note: '', landing: false, grip: null, back: null, id: `${now.toISOString().replace(/[^\dT]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}` }); this.play(); this.save(0);
   }
   /** Poses on another reading, at the same share of what was on screen. */
   private moved<T extends { t: number }>(s: State, poses: T[], to: Reading): T[] { if (!s.reading) return []; const u = moments(s.reading.clock, this.keeps(s), poses); return poses.map((q, i) => ({ ...q, t: moment(to.clock, false, u[i]) })) }
 
   // Poses.
   /** The state with one size or angle set at the moment it is paused on. */
-  private posing(s: State, id: LayerId | keyof Effects, v: number | string): Partial<State> {
+  private posing(was: State, id: LayerId | keyof Effects, v: number | string): Partial<State> {
+    const s = this.anew(was, id), fresh = s === was ? null : { start: s.start, end: s.end, poses: s.poses, baked: s.baked, hands: s.hands, muted: s.muted };
+    return { ...fresh, ...this.placing(s, id, v) };
+  }
+  /** A size or angle that was taken out begins again from nothing. What was acted out for it doesn't come back. */
+  private anew(s: State, id: LayerId | keyof Effects): State {
+    const k = LAYERS.find(q => q === id); if (!k || !s.muted[k]) return s; const at = { [k]: HOME[k] }; return { ...s, start: { ...s.start, ...at }, end: { ...s.end, ...at }, poses: without(this.posed(s), k), ...this.plain, muted: { ...s.muted, [k]: false } };
+  }
+  private placing(s: State, id: LayerId | keyof Effects, v: number | string): Partial<State> {
     const lead = LAYERS.find(q => q === id), bake = lead && ((id === s.lead && !s.baked) || s.hands[lead]) ? { poses: this.posed(s), ...this.plain } : { poses: s.poses };
     if (s.at === 0) return { ...bake, start: { ...s.start, [id]: v }, reading: s.reading }; if (s.at === 'end') return { ...bake, end: { ...s.end, [id]: v } }; return { ...bake, poses: this.join(this.anchored(s, bake.poses, id, s.at as number), { t: s.at as number, [id]: v }) };
   }
@@ -267,11 +422,13 @@ export class Session {
   get on(): At | null { const at = this.state.at; return at !== null && this.dots.some(q => q.at === at) ? at : null }
   /** Pauses at a place on the play bar, from 0 to 1. Close to a pose it goes there exactly. */
   scrub = (u: number, reach = 0.012) => { if (this.state.mode !== 'playing') return; const T = total(this.spec!), t = moment(this.state.reading!.clock, this.kept, this.shaped().back(u * T - this.wait()) / this.base.duration); const near = this.dots.reduce((a, b) => (Math.abs(b.u - u) < Math.abs(a.u - u) ? b : a)); this.goTo(Math.abs(near.u - u) <= reach ? near.at : Math.min(6, Math.max(-6, Math.abs(t) < 0.002 ? (t < 0 ? -0.002 : 0.002) : t))) };
-  goTo = (at: At) => { if (this.state.mode !== 'playing') return; cancelAnimationFrame(this.raf); this.set({ at, note: '', fx: at === this.state.at ? this.state.fx : null }); this.look() };
+  goTo = (at: At) => { if (this.state.mode !== 'playing') return; cancelAnimationFrame(this.raf); this.set({ at, note: '', open: this.state.open === 'group' || this.state.open === 'solo' ? null : this.state.open }); this.look() };
+  /** The start or the end, whichever is closer to what is shown. */
+  private nearest(): At { return this.progress > 0.5 ? 'end' : 0 }
   get length() { return total(this.spec!) }
   /** Where it is, as a share of the animation. Below 0 or past 1 it rests. */
   get progress() { return this.time / total(this.spec!) }
-  toggle = () => { const s = this.state; if (s.mode !== 'playing') return; if (s.at === null) { this.scrub(this.progress) } else { const t = this.when(s.at), from = t >= total(this.spec!) - 0.01 ? undefined : t; this.set({ at: null, note: '', fx: null }); this.play(from) } };
+  toggle = () => { const s = this.state; if (s.mode !== 'playing') return; if (s.at === null) { this.scrub(this.progress) } else { const t = this.when(s.at), from = t >= total(this.spec!) - 0.01 ? undefined : t; this.set({ at: null, note: '' }); this.play(from) } };
   /** Moves the pose it is paused on to another place on the bar, between its neighbours. */
   shift = (u: number) => {
     const s = this.state, at = s.at; if (typeof at !== 'number' || at === 0) return; const dots = this.dots, i = dots.findIndex(q => q.at === at); if (i < 1) return; const T = total(this.spec!), w = this.wait(), b = this.bar, land = this.land(), now = dots[i].u * T - w, gap = Math.max(0.02 * T, 0.012), prev = i > 1 ? dots[i - 1].u * T - w + gap : -Infinity, next = i < dots.length - 2 ? dots[i + 1].u * T - w - gap : Infinity;
@@ -282,18 +439,18 @@ export class Session {
   /** One undo step for everything until the hand lets go. */
   hold = () => this.remember();
   letGo = () => this.save();
-  drop = () => { const s = this.state, at = this.on; if (s.mode !== 'playing' || typeof at !== 'number' || at === 0) return; this.remember(); const left = this.posed(s).filter(q => q.t !== at), d = this.base.duration, land = this.shaped().back(this.land()) / d, u = moments(s.reading!.clock, this.kept, left); this.set({ fx: null, poses: left.filter((q, i) => !q.rest || left.some((_, k) => (q.t < 0.01 ? u[k] < 0 : u[k] > land + 0.002))), ...this.plain }); this.look(); this.save() };
+  drop = () => { const s = this.state, at = this.on; if (s.mode !== 'playing' || typeof at !== 'number' || at === 0) return; this.remember(); const left = this.posed(s).filter(q => q.t !== at), d = this.base.duration, land = this.shaped().back(this.land()) / d, u = moments(s.reading!.clock, this.kept, left); this.set({ poses: left.filter((q, i) => !q.rest || left.some((_, k) => (q.t < 0.01 ? u[k] < 0 : u[k] > land + 0.002))), ...this.plain }); this.look(); this.save() };
   /** How fast it plays while the hand performs along, compared to the preview. */
   private pace(s: State) { return Math.min(1, (this.lead(s).duration * 1000) / Math.max(1200, span(s.reading!.clock, this.keeps(s)))) }
   /** What the hand did while it played, as poses. Before and after that, everything stays as it was. */
-  private keep(d: Drag) {
-    const s = d.before, id = d.grip as LayerId, v = d.track, c = s.reading!.clock, stay = (note = '') => { this.state = { ...s, note }; this.set({}); this.play(Math.min(this.time, total(this.spec!))) }; if (!d.moved || v.length < 3) return stay('Keep hold of it while it plays, and move it when you want something to happen.');
+  private keep(d: Drag, pace = this.pace(d.before)) {
+    const id = d.grip as LayerId, s = this.anew(d.before, id), v = d.track, c = s.reading!.clock, stay = (note = '') => { this.state = { ...d.before, note }; this.set({}); this.play(Math.min(this.time, total(this.spec!))) }; if (!d.moved || v.length < 3) return stay('Keep hold of it while it plays, and move it when you want something to happen.');
     let to = v.length - 1; while (to > 1 && Math.abs(v[to - 1].v - v[to].v) < 1e-6) to--; const lim = id === 'rotate' ? 2 : 0.03; let i0 = 0; while (i0 < to - 3 && Math.abs(v[i0 + 1].v - v[0].v) < lim * 0.4) i0++; // holding still first is only waiting for the moment
-    const cut = v.slice(i0, to + 1), t0 = cut[0].t, k = this.pace(s) / 1000, x = smooth(resample(cut.map(q => ({ t: (q.t - t0) / k, x: q.v, y: 0 }))).x, 24), wide = Math.max(...x) - Math.min(...x); if (x.length < 3 || wide < lim) return stay('That was too small to read. Move it a little further.');
+    const cut = v.slice(i0, to + 1), t0 = cut[0].t, k = pace / 1000, x = smooth(resample(cut.map(q => ({ t: (q.t - t0) / k, x: q.v, y: 0 }))).x, 24), wide = Math.max(...x) - Math.min(...x); if (x.length < 3 || wide < lim) return stay('That was too small to read. Move it a little further.');
     const spec = this.build(s)!, T = total(spec), w = this.wait(spec), d0 = this.lead(s).duration, back = this.shaped(s).back, was = (t: number) => pose(spec, Math.min(T, Math.max(0, t + w)))[id], last = t0 + (x.length - 1) * STEP * k, home = was(last), e = x.length - 1; if (Math.abs(x[e] - home) <= Math.min(id === 'rotate' ? 9 : 0.12, wide * 0.3)) for (let i = 0; i <= e; i++) x[i] += (home - x[e]) * (i / e) ** 4; // about back: exactly back
     const at = (t: number) => { const q = moment(c, this.keeps(s), back(t) / d0); return Math.abs(q) < 0.002 ? 0.002 : q }, from = at(t0), till = at(last), all = id === s.lead || LAYERS.some(q => s.hands[q]), rest = without(this.posed(all ? s : { ...s, baked: true }), id, q => q.t >= from && q.t <= till);
     let poses = rest; for (const i of simplify(x, Math.max(lim, wide * 0.1))) { const t = t0 + i * STEP * k; if (i || Math.abs(t) > T * 0.012) poses = this.join(poses, { t: at(t), [id]: this.neat(id, x[i]) }) }
-    this.remember(s); this.state = { ...s, mode: 'playing', grip: null, landing: false, note: '', poses, ...(all && this.plain), muted: { ...s.muted, [id]: false } }; this.set({}); this.play(Math.min(this.time, total(this.spec!))); this.save(0);
+    this.remember(d.before); this.state = { ...s, mode: 'playing', at: null, grip: null, landing: false, note: '', poses, ...(all && this.plain), muted: { ...s.muted, [id]: false } }; this.set({}); this.play(Math.min(this.time, total(this.spec!))); this.save(0);
   }
 
   // Steps, effects, and other elements that do the same.
@@ -305,62 +462,133 @@ export class Session {
   /** The steps on the bar, as shares of the animation. */
   get legs(): { from: number; to: number; rest: boolean }[] { const T = total(this.spec!), w = this.wait(), all = this.shaped().legs, land = this.land(); return all.map((l, i) => ({ from: (l.at + w) / T, to: ((i === all.length - 1 ? land : l.till) + w) / T, rest: l.rest })) }
   private alter(p: Omit<Step, 't'>) {
-    const s = this.state, l = this.leg; if (!l || s.mode !== 'playing') return; const t = moment(s.reading!.clock, this.kept, (l.from + l.to) / 2 / this.base.duration), next: Step = { t, ...(l.edit?.feel && { feel: l.edit.feel }), ...(l.edit?.speed && { speed: l.edit.speed }), ...p }; if (!next.feel) delete next.feel; if (!next.speed || Math.abs(next.speed - 1) < 0.01) delete next.speed;
+    const s = this.state, l = this.leg; if (!l || s.mode !== 'playing') return; const t = moment(s.reading!.clock, this.kept, (l.from + l.to) / 2 / this.base.duration), next: Step = { t, ...(l.edit?.feel && { feel: l.edit.feel }), ...(l.edit?.speed && { speed: l.edit.speed }), ...p }; if (!next.feel) delete next.feel; if (!next.speed || Math.abs(next.speed - 1) < 0.002) delete next.speed;
     this.remember(); this.set({ steps: [...s.steps.filter(q => q !== l.edit), ...(next.feel || next.speed ? [next] : [])], ...(LAYERS.some(q => s.hands[q]) && { poses: this.posed(s), ...this.plain }), note: '' }); this.look(); this.save();
   }
   feel = (feel: Feel | undefined) => this.alter({ feel });
   /** Makes this step, or this pause, quicker or slower. */
-  hurry = (by: number) => this.alter({ speed: Math.min(6, Math.max(0.15, Math.round((this.leg?.edit?.speed ?? 1) * by * 100) / 100)) });
-  openFx = (fx: keyof Effects | null) => { if (this.state.at !== null) this.set({ fx, note: '' }) };
-  effect = (id: keyof Effects, v: number | string) => { if (this.state.mode !== 'playing' || this.state.at === null) return; this.set(this.posing(this.state, id, v)); this.look(); this.save() };
-  /** What an effect is at this moment. */
-  value(id: keyof Effects): number | string { const s = this.state, t = Math.min(total(this.spec!), Math.max(0, this.when(s.at ?? 0))), p = pose(this.spec!, t); return id === 'color' ? colorAt(this.spec!, t) ?? s.own!.color : id === 'radius' ? (p.radius < 0 ? s.own!.radius : p.radius) : p.blur }
-  adding = (on = !this.state.adding) => { if (this.state.mode !== 'playing') return; document.documentElement.classList.remove('picking'); if (on && this.state.at !== null) this.toggle(); this.set({ adding: on, hover: null, note: '', fx: null }) };
+  hurry = (by: number) => this.alter({ speed: Math.min(20, Math.max(0.05, Math.round((this.leg?.edit?.speed ?? 1) * by * 1e5) / 1e5)) });
+  /** Is this part of the animation now? */
+  has(id: FxId): boolean {
+    const s = this.state, spec = this.now.bare, knobs = item(id).knobs; if (id === 'opacity') return [s.start, s.end, ...s.poses].some(q => q.opacity !== undefined && q.opacity !== 1); /* fades have chips of their own */ if (knobs) return knobs.some(k => !!spec?.[k.key]);
+    switch (id) { case 'color': return !!spec?.color; case 'pivot': return s.origin[0] !== 50 || s.origin[1] !== 50; case 'fadeIn': return s.fade || s.fadeIn; case 'fadeOut': return s.fadeOut; case 'delay': return s.delay > 0; case 'repeat': return !!s.loop; case 'duration': return s.length !== null || s.speed !== 1; case 'bounce': return s.bounce !== null; case 'strength': return Math.abs(s.strength - 1) > 1e-6; case 'exit': return s.leaves; case 'solo': return !!this.singles.length; case 'group': return !!s.others.length; case 'stay': return !!s.muted.move; case 'wrong': return s.wrong; default: return false }
+  }
+  /** What a chip says: where it goes from and to, or how far it goes in between. */
+  tells(id: FxId): string {
+    const s = this.spec, i = item(id); if (!s) return ''; if (id === 'fadeIn' || id === 'fadeOut') return ''; if (id === 'pivot') return this.state.origin.map(v => `${v}%`).join(' '); if (!i.knobs) return ''; const T = total(s), n = 60, all = i.knobs.map(k => { const own = k.key === 'radius' ? this.state.own!.radius : (NORMAL as Record<string, number>)[k.key], v = Array.from({ length: n + 1 }, (_, j) => { const q = (pose(s, (j / n) * T) as Record<string, number>)[k.key]; return k.key === 'radius' && q < 0 ? own : k.key === 'reveal' ? Math.max(0, q) : q }), far = v.reduce((a, b) => (Math.abs(b - own) > Math.abs(a - own) ? b : a)); return { k, v, far, how: Math.abs(far - own) / (k.max - k.min) } }).sort((a, b) => b.how - a.how)[0];
+    const { k, v, far } = all, say = (q: number) => `${Math.round(k.unit === '%' && k.max <= 2 ? q * 100 : q)}${k.unit === 'px' ? ' px' : k.unit}`, a = say(v[0]), b = say(v[n]); return a !== b ? `${a} → ${b}` : say(far) === a ? a : `up to ${say(far)}`.replace(/^up to (?=\d+%)/, far < v[0] ? 'down to ' : 'up to ');
+  }
+  /** Can it be added here at all? */
+  can(id: FxId) { const s = this.state; return id === 'stay' ? s.lead === 'move' || !!s.start.x || !!s.start.y : id === 'saved' ? this.saved > 0 : id === 'repeat' ? s.part === 'in' : id === 'solo' ? !!s.others.length : true }
+  /** The chips: whatever is part of the animation, was added by name, or is open. */
+  get fx(): FxId[] { const s = this.state; return ITEMS.filter(i => this.has(i.id) || s.chips.includes(i.id) || s.open === i.id).map(i => i.id).filter(id => id !== 'code') }
+  /** A ready-made movement, as if the hand had just done it: from the moment it is paused on, or after it lands. */
+  private ready(id: 'pop' | 'wobble') {
+    const s = this.state, at = s.at === null ? this.land() : this.when(s.at) - this.wait(), T = id === 'pop' ? 0.36 : 0.8, n = Math.round(T * 120), grip = id === 'pop' ? 'scale' as const : 'rotate' as const, base = pose(this.spec!, Math.min(total(this.spec!), Math.max(0, at + this.wait())))[grip];
+    this.time = Math.max(0, at + this.wait() - 0.3); this.keep({ id: -1, from: { x: 0, y: 0 }, grip, kind: 'live', at: () => ({ x: 0, y: 0 }), samples: [], before: s, moved: true, way: 0, track: Array.from({ length: n + 1 }, (_, i) => { const u = i / n; return { t: at + u * T, v: base + (id === 'pop' ? 0.22 * Math.sin(Math.PI * u) : 13 * Math.sin(Math.PI * 5 * u) * (1 - u)) } }) }, 1);
+    this.set({ note: s.at === null ? `It ${id === 'pop' ? 'pops' : 'wobbles'} after it lands. Pause first to put it somewhere else.` : '' });
+  }
+  /** Adds an effect with a value that shows. While it plays that is where it begins, and while it is paused it is this moment. */
+  add = (id: FxId) => {
+    const s = this.state, i = item(id); if (s.mode !== 'playing') return; if (id === 'over') return this.over(); if (id === 'code') return this.open('code'); if (id === 'pop' || id === 'wobble') return this.ready(id); if (this.has(id)) { if (i.plain) this.remove(id); else this.open(id); return } this.remember(); if (id === 'exit') { this.set({ leaves: true }); this.side('out'); this.save(); return } const chips = i.id === 'saved' || i.plain ? s.chips : [...s.chips, id];
+    if (i.knobs?.some(k => s.muted[k.key as LayerId])) this.set({ muted: { ...s.muted, ...Object.fromEntries(i.knobs.map(k => [k.key, false])) }, chips }); // it was there before
+    else if (i.knobs) { for (const k of i.knobs) this.set({ ...this.posing({ ...this.state, at: this.moment }, k.key, this.first(k.key, k.preset)), chips }) } else if (id === 'color') this.set({ ...this.posing({ ...s, at: this.moment }, 'color', this.fresh), chips });
+    else this.set({ chips, ...(id === 'pivot' && { origin: [50, 100] as [number, number] }), ...(id === 'delay' && { delay: 0.3 }), ...(id === 'repeat' && { loop: { times: 0, back: false } }), ...(id === 'fadeIn' && { fade: true }), ...(id === 'fadeOut' && { fadeOut: true }), ...(id === 'bounce' && { bounce: Math.max(0.3, bounceOf(this.base)) }), ...(id === 'stay' && { muted: { ...s.muted, move: true } }), ...(id === 'wrong' && { wrong: true }) });
+    if (!i.plain) this.open(id); if (this.state.at !== null) this.look(); this.save();
+  };
+  /** Pills are as round as they can be already, so for them it begins square. */
+  private first(key: Key, v: number) { const s = this.state; return key === 'radius' ? ((s.own?.radius ?? 0) > 24 ? 0 : Math.min(v, this.top('radius', 24))) : v }
+  /** Takes it out again, everywhere. */
+  remove = (id: FxId) => {
+    if (id === 'exit') { if (this.state.mode !== 'playing') return; this.remember(); this.side('in'); this.set({ leaves: false, plans: this.state.plans.filter(q => q.part === 'in') }); this.save(); return }
+    if (id === 'solo' || id === 'group') { if (this.state.mode !== 'playing') return; this.remember(); this.solo(null); if (this.el !== this.main) this.stand(this.main!); this.set({ plans: this.state.plans.filter(q => !q.who), open: null, ...(id === 'group' && { others: [], order: 'clicked' }) }); this.show(); this.save(); return }
+    if (id === 'strength') { this.remember(); this.strong(1); this.set({ chips: this.state.chips.filter(q => q !== id), open: this.state.open === id ? null : this.state.open }); this.save(); return }
+    const s = this.state, i = item(id), keys = (i.knobs?.map(k => k.key) ?? (id === 'color' ? ['color'] : [])) as Key[]; if (s.mode !== 'playing') return; this.remember(); let p: Partial<State> = { chips: s.chips.filter(q => q !== id), open: s.open === id ? null : s.open, note: '' };
+    if (keys.length) { const clear = Object.fromEntries(keys.map(k => [k, undefined])), back = Object.fromEntries(keys.map(k => [k, k in HOME ? HOME[k as LayerId] : undefined])), acted = keys.filter(k => k === s.lead && !s.baked); p = { ...p, start: { ...s.start, ...back }, end: { ...s.end, ...back }, poses: s.poses.map(q => ({ ...q, ...clear })).filter(holds), hands: { ...s.hands, ...clear } as State['hands'], muted: { ...s.muted, ...Object.fromEntries(acted.map(k => [k, true])) } }; if (acted.length) { p.start = s.start; p.end = s.end } }
+    const off: Partial<Record<FxId, Partial<State>>> = { fadeIn: { fade: false, fadeIn: false }, fadeOut: { fadeOut: false }, duration: { speed: 1, length: null }, pivot: { origin: [50, 50] }, delay: { delay: 0 }, repeat: { loop: null }, bounce: { bounce: null }, stay: { muted: { ...s.muted, move: false } }, code: { format: 0, code: false }, wrong: { wrong: false } };
+    this.set({ ...p, ...off[id] }); this.show(); this.save();
+  };
+  open = (id: FxId | null) => { const s = this.state; if (s.mode !== 'playing') return; document.documentElement.classList.remove('picking'); if (id === 'group') this.solo(null); if ((id === 'group' || id === 'solo') && s.at !== null) this.toggle(); this.set({ open: id, hover: null, note: '', code: id === 'code', joining: id === 'group' && !s.others.length }) };
+  invite = (joining: boolean) => this.set({ joining, hover: null });
+  /** The moment a control changes. */
+  get moment(): At { return this.state.at ?? (this.state.part === 'out' ? 'end' : 0) }
+  /** Sets one value at that moment. While it plays, it stops there first, so the change can be seen. */
+  effect = (id: Key, v: number | string) => { if (this.state.mode !== 'playing') return; if (this.state.at === null) this.goTo(this.moment); this.set(this.posing(this.state, id, v)); this.look(); this.save() };
+  /** The color it begins with when Color is added. */
+  get fresh() { return this.state.own?.paint === 'color' ? '#d9480f' : '#ffb020' }
+  /** Does dragging the element change what is open? */
+  get drags() { const o = this.state.open; return !!o && (item(o).drag || (o === 'color' && isFill(this.value('color') as string))) }
+  /** Straight or circular. One can't blend into the other, so it is the same for the whole animation. */
+  get kind(): Kind { const s = this.state; for (const p of [s, ...s.plans.map(q => q.plan)]) for (const q of [p.start, ...p.poses, p.end]) if (isFill(q.color)) return read(q.color).kind; return 'linear' }
+  shapes = (kind: Kind) => {
+    const s = this.state, seen = new Map<object, object>(), one = <T extends { color?: string }>(q: T): T => { if (!isFill(q.color)) return q; if (!seen.has(q)) seen.set(q, { ...q, color: turnInto(q.color, kind) }); return seen.get(q) as T }, all = (d: Dot[]): Dot[] => { if (!d.some(q => isFill(q.color))) return d; if (!seen.has(d)) seen.set(d, d.map(one)); return seen.get(d) as Dot[] }, go = <T extends Plan>(p: T): T => ({ ...p, start: one(p.start), end: one(p.end), poses: all(p.poses) });
+    this.remember(); this.set({ ...go(s), twin: s.twin && go(s.twin), plans: s.plans.map(q => ({ ...q, plan: go(q.plan), twin: q.twin && go(q.twin) })) }); if (this.state.at !== null) this.look(); this.save();
+  };
+  /** Does a gradient change anywhere in this? Then not every browser can blend it in CSS. */
+  get blends() { return [null, ...this.singles].some(e => { const { enter, exit } = this.pair(e); return [enter, exit].some(s => s?.color && s.palette!.some(isFill) && s.palette!.some(c => c !== s.palette![0])) }) }
+  /** The colors it goes through, for its chip. */
+  get colors(): string[] { const s = this.spec; return !s?.color ? [] : s.palette!.map(simple).filter((c, i, a) => c !== a[i - 1]) }
+  /** The color of a moment, as it was set there. */
+  private tone(at: At): string { const s = this.state, own = s.own!.color, set = at === 0 ? s.start.color : at === 'end' ? s.end.color : s.poses.find(q => Math.abs(q.t - at) < 0.004)?.color; return set ?? (this.now.bare?.color && (at === 0 || at === 'end') ? own : simple(colorAt(this.spec!, Math.min(total(this.spec!), Math.max(0, this.when(at)))) ?? own)) }
+  toneOf = (at: At) => css(this.tone(at));
+  /** What a value is at that moment. */
+  value(id: Key): number | string { const s = this.state, t = Math.min(total(this.spec!), Math.max(0, this.when(this.moment))), p = pose(this.spec!, t); return id === 'color' ? this.tone(this.moment) : id === 'radius' ? (p.radius < 0 ? s.own!.radius : p.radius) : p[id] }
+  top(id: Key, max: number) { const h = this.state.home!; return id === 'radius' ? Math.max(max, Math.round(Math.min(h.w, h.h) / 2)) : max }
+  /** Moves the pivot to an exact place. */
+  turnAround = (x: number, y: number) => { if (this.state.mode !== 'playing') return; if (this.state.at === null) this.goTo(this.nearest()); this.set({ origin: [x, y] }); this.look(); this.save() };
+  /** Which way it is revealed. */
+  wiping = (wipe: Wipe) => { if (this.state.mode !== 'playing') return; this.remember(); this.set({ wipe }); if (this.state.at !== null) this.look(); this.save() };
+  write = (p: { format?: number; code?: boolean }) => this.set(p);
   /** What a click would add: the outermost thing that isn't already part of this. */
   private friend(t: EventTarget | null): HTMLElement | null {
     if (!(t instanceof Element) || t.closest('[data-tool]') || !this.el) return null; const all: HTMLElement[] = []; for (let e = t.closest<HTMLElement>(PIECE); e; e = e.parentElement?.closest<HTMLElement>(PIECE) ?? null) all.unshift(e);
-    const { others } = this.state, had = all.find(e => others.includes(e)); return had ?? all.find(e => [this.el!, ...others].every(q => !e.contains(q) && !q.contains(e))) ?? null;
+    const { others } = this.state, had = all.find(e => others.includes(e)); return had ?? all.find(e => this.members.every(q => !e.contains(q) && !q.contains(e))) ?? null;
   }
-  private together(el: HTMLElement) { const s = this.state; this.remember(); this.set({ others: s.others.includes(el) ? s.others.filter(q => q !== el) : [...s.others, el], hover: null }); this.strip(); this.play(); this.save() }
+  private together(el: HTMLElement) { const s = this.state; this.remember(); this.set({ others: s.others.includes(el) ? s.others.filter(q => q !== el) : [...s.others, el], plans: s.plans.filter(q => q.who !== el), hover: null }); if (!this.members.includes(this.el!)) this.stand(this.main!); this.strip(); this.play(); this.save() }
   /** The ones called the same, such as the other items of a menu. */
-  get alike() { return !this.el ? [] : [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e !== this.el && e.dataset.piece === this.state.name && !this.state.others.includes(e)) }
-  addAlike = () => { const more = this.alike; if (!more.length) return; this.remember(); this.set({ others: [...this.state.others, ...more], hover: null }); this.play(); this.save() };
+  get alike() { return !this.main ? [] : [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e !== this.main && e.dataset.piece === this.state.name && !this.state.others.includes(e)) }
+  addAlike = () => { const more = this.alike; if (!more.length) return; this.remember(); this.set({ others: [...this.state.others, ...more], order: 'first', joining: false, hover: null }); this.open('group'); this.play(); this.save() };
   spread = (gap: number) => { this.set({ gap }); this.save() };
-  /** Everyone's names, for the code. */
-  get group() { const s = this.state; return s.others.length ? { gap: s.gap, names: [s.name, ...s.others.map(e => e.dataset.piece!)] } : undefined }
-
-  private edit(p: Partial<State>) { if (this.state.mode !== 'playing') return; this.remember(); this.set({ note: '', ...p }); this.save() }
-  mute = (id: LeadId) => this.edit({ muted: { ...this.state.muted, [id]: !this.state.muted[id] } });
-  setFade = () => { const s = this.state; this.edit({ fade: !(s.fade || s.fadeIn), fadeIn: false }) };
-  fadeOut = () => this.edit({ fadeOut: !this.state.fadeOut });
-
+  /** Who goes first. It plays again, to show it. */
+  sort = (order: Order) => { this.remember(); this.set({ order }); this.replay(); this.save() };
   private cancelDrag() { const d = this.drag; if (!d) return false; this.drag = null; this.ignoreClick(400); this.state = { ...d.before, landing: false, grip: null }; this.set({}); this.show(); return true }
-  escape = () => { const s = this.state; if (this.cancelDrag() || s.mode === 'idle') return; if (s.adding) return this.adding(false); if (s.fx) return this.openFx(null); if (s.mode === 'choosing') { this.set({ mode: 'idle', hover: null }); document.documentElement.classList.remove('picking'); return }
+  escape = () => { const s = this.state; if (this.cancelDrag() || s.mode === 'idle') return; if (s.open) return this.open(null); if (s.mode === 'choosing') { this.set({ mode: 'idle', hover: null }); document.documentElement.classList.remove('picking'); return }
     // Backing out of a new take or start keeps the animation there already is.
     if (s.back) { this.state = s.back; this.set({ note: '' }); this.show(); return } this.close() };
-  close = () => { if (this.drag || this.state.mode === 'idle') return; this.remember(this.state.back ?? this.state); this.select(null); this.state = { ...EMPTY, version: this.state.version }; this.set({}) };
+  close = () => { if (this.drag || this.state.mode === 'idle') return; this.remember(this.state.back ?? this.state); this.shelve(); this.select(null); this.main = null; this.state = { ...EMPTY, version: this.state.version, format: this.state.format }; this.set({}) };
+  /** Takes the whole animation away and begins again with the same element. */
+  over = () => { const el = this.main; if (!el || this.state.mode !== 'playing') return; this.remember(); const { version, format } = this.state; this.shelf.delete(el); this.select(el); this.state = { ...EMPTY, version, format, mode: 'setting', own: this.ownOf(el), name: el.dataset.piece!, home: this.spotOf(el) }; this.set({}); this.show() };
   /** From now on a click chooses what to animate. */
   animate = () => { if (this.state.mode === 'idle') this.set({ mode: 'choosing' }); else if (this.state.mode === 'choosing') this.escape() };
-  private snapshot() { const s = this.state; return s.back ?? (s.mode === 'playing' ? { ...s, hover: null, note: '', fx: null, adding: false } : null) }
+  private snapshot() { const s = this.state; return s.back ?? (s.mode === 'playing' ? { ...s, hover: null, note: '', open: null } : null) }
   // The three steps. Going back to one never loses the animation.
-  toStart = () => { const s = this.state; if ((s.mode !== 'playing' && s.mode !== 'ready') || this.drag) return; const back = this.snapshot(); this.remember(); this.set({ mode: 'setting', at: null, note: '', fx: null, adding: false, back }); this.show() };
-  toPerform = () => { const s = this.state; if ((s.mode !== 'playing' && s.mode !== 'setting') || this.drag) return; const back = this.snapshot(); this.remember(); this.set({ mode: 'ready', at: null, note: '', fx: null, adding: false, back }); this.show() };
+  toStart = () => { const s = this.state; if ((s.mode !== 'playing' && s.mode !== 'ready') || this.drag) return; const back = this.snapshot(); this.remember(); this.set({ mode: 'setting', at: null, note: '', open: null, back }); this.show() };
+  toPerform = () => { const s = this.state; if ((s.mode !== 'playing' && s.mode !== 'setting') || this.drag) return; const back = this.snapshot(); this.remember(); this.set({ mode: 'ready', at: null, note: '', open: null, back }); this.show() };
   toAdjust = () => { const s = this.state; if ((s.mode === 'setting' || s.mode === 'ready') && s.back?.take && !this.drag) this.from(s.back, s) };
   /** The same performance from the start that is set now. */
   private from(b: State, undo: State) {
-    const s = this.state, id = s.lead, at = (o: Start) => (id === 'move' ? { x: o.x, y: o.y } : { x: toPull(id, o[id]), y: 0 }), a = at(b.start), to = at(s.start); let { take, reading, poses, baked, hands, steps } = b;
+    const s = this.state, id = s.lead, g = b.take!.gain ?? 1, at = (o: Start) => (id === 'move' ? { x: o.x / g, y: o.y / g } : { x: toPull(id, o[id]) / g, y: 0 }), a = at(b.start), to = at(s.start); let { take, reading, poses, baked, hands, steps } = b;
     if ((a.x !== to.x || a.y !== to.y) && !(id !== 'move' && b.baked)) {
-      const v = b.take!.samples, samples = restart(v, a, to, b.take!.entrance ? { x: 0, y: 0 } : v[v.length - 1]); take = { ...b.take!, samples }; reading = understand(take); if (!reading) { this.remember(undo); this.set({ mode: 'ready', at: null, back: b, note: 'From here there is nothing left of your movement. Act it out again.' }); this.show(); return }
+      const back = b.take!.back, r = b.take!.samples, end = r[r.length - 1].t, off = b.take!.shift ?? { x: 0, y: 0 }, v = back ? r.map(q => ({ t: end - q.t, x: q.x + off.x, y: q.y + off.y })).reverse() : r, samples = restart(v, a, to, b.take!.entrance && !back ? { x: 0, y: 0 } : v[v.length - 1]); take = back ? { samples, entrance: false, ...(b.take!.gain && { gain: g }) } : { ...b.take!, samples }; reading = understand(take); if (!reading) { this.remember(undo); this.set({ mode: 'ready', at: null, back: b, note: 'From here there is nothing left of your movement. Act it out again.' }); this.show(); return }
       if (LAYERS.some(q => hands[q])) { poses = this.posed(b); ({ baked, hands } = this.plain) } poses = this.moved(b, poses, reading); steps = this.moved(b, steps, reading);
     }
     this.remember(undo); this.set({ mode: 'playing', at: b.at === 0 ? 0 : null, take, reading, poses, baked, hands, steps, pauses: b.pauses && !!reading!.kept, back: null, note: '' }); this.show(); this.save(0);
   }
-  choose = (version: VersionId) => { if (this.state.mode !== 'playing' || version === this.state.version) return; this.remember(); this.set({ version, bounce: null, speed: 1 }); if (this.state.at !== null) this.look(); this.save() };
+  choose = (version: VersionId) => { if (this.state.mode !== 'playing' || version === this.state.version) return; this.remember(); this.set({ version }); if (this.state.at !== null) this.look(); this.save() };
   keepPauses = (pauses: boolean) => { if (this.state.mode !== 'playing' || !this.state.reading?.kept || pauses === this.state.pauses) return; this.remember(); this.set({ pauses }); if (this.state.at !== null) this.look(); this.save() };
-  tune = (p: { speed?: number; bounce?: number }) => { this.set(p); this.save() };
-  wrong = () => { this.set({ wrong: !this.state.wrong }); this.save(0) };
+  later = (sec: number) => { this.set({ delay: Math.round(Math.max(0, sec) * 1000) / 1000 }); this.replay(); this.save() };
+  looping = (loop: Loop) => { this.remember(); this.set({ loop }); this.replay(); this.save() };
+  /** Plays it again from the start, to show what was changed. */
+  private replay() { this.set({ at: null, note: '' }); this.play() }
+  /** The whole animation subtler or stronger. Every value changes with it, so what a control shows is what plays. */
+  strong = (to: number) => {
+    const s = this.state, v = Math.min(3, Math.max(0.1, to)), r = v / s.strength; if (s.mode !== 'playing' || !s.take) return; const bake = LAYERS.some(q => s.hands[q]) ? { poses: this.posed(s), ...this.plain } : null, { whole, ...p } = stronger({ start: s.start, end: s.end, poses: bake?.poses ?? s.poses }, r, s.own);
+    const gain = whole.includes(s.lead) ? s.take.gain ?? 1 : (s.take.gain ?? 1) * r, { gain: _, ...hand } = s.take, take = Math.abs(gain - 1) < 1e-9 ? hand : { ...hand, gain }; this.set({ ...bake, ...p, take, reading: understand(take), strength: v }); if (s.at !== null) this.look(); this.save();
+  };
+  bouncy = (bounce: number) => { this.set({ bounce }); if (this.state.at !== null) this.look(); this.save() };
 
   private key = (e: KeyboardEvent) => {
+    if ((e.target as Element).closest?.('[data-typing]') && !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input:not([type=color]):not([type=range])'))) return; // undo works everywhere, except while typing
     if (e.key === 'Alt') { document.documentElement.classList.add('picking'); e.preventDefault(); return }
     const k = e.key.toLowerCase(), s = this.state;
     if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return }
@@ -370,21 +598,28 @@ export class Session {
 
   /** Plays over and over, with a short rest at each end. While a handle is held it runs at the pace of the hand, and past the end for as long as the hand goes on. */
   private play(from = this.bar.from) {
-    cancelAnimationFrame(this.raf); this.time = from; let was = performance.now();
+    cancelAnimationFrame(this.raf); this.time = from; let was = performance.now(), ran = from < 0 ? from : from + this.state.delay + this.slot(this.el!); // seconds since it started
     const go = (now: number) => {
-      const s = this.spec; if (!s) return; const d = this.drag?.kind === 'live' ? this.drag : null, T = total(s), b = this.state, step = Math.min(100, now - was) / 1000; was = now; this.time += step * (d ? this.pace(b) : 1); if (this.time > this.bar.to + b.others.length * b.gap + 0.2 && !d?.track.length) this.time = this.bar.from;
-      if (d) { const t = this.time - this.wait(s), q = Math.min(T, Math.max(0, this.time)), p = pose(s, q); const id = d.grip as LayerId; if (d.moved) { const l = d.samples[d.samples.length - 1], v = d.track.length ? d.track[0].v + toValue(id, l.x) - toValue(id, d.samples[0].x) : p[id]; p[id] = id === 'rotate' ? v : Math.max(0, v); d.track.push({ t, v: p[id] }) } this.say(id, p[id]); this.put(p, colorAt(s, q)) } else this.pose(this.time);
+      const s = this.spec; if (!s) return; const d = this.drag?.kind === 'live' ? this.drag : null, T = total(s), b = this.state, step = Math.min(100, now - was) / 1000; was = now;
+      const mine = this.slot(this.el!); if (d) { this.time += step * this.pace(b); if (this.time > this.bar.to && !d.track.length) this.time = this.bar.from; ran = mine + (this.time < 0 ? this.time : this.time + b.delay) }
+      else { // It begins again when the last one is done. What repeats forever isn't waited for, unless it is the one being changed.
+        const rounds = (q: Spec) => (q.loop ? q.loop.times || Infinity : 1), done = (q: Spec, at: number) => at + (q.delay ?? 0) + total(q) * rounds(q), ends = rounds(s) === Infinity ? Infinity : Math.max(...this.cast.map(c => done(c.spec, c.wait)).filter(Number.isFinite)); ran += step; if (ran > ends + this.bar.to - T + 0.2) ran = this.bar.from; const own = ran - mine, over = own - b.delay - T * rounds(s); this.time = own < 0 ? own : over > 0 && round(s, own) === T ? T + over : round(s, own) }
+      if (d) { const t = this.time - this.wait(s), q = Math.min(T, Math.max(0, this.time)), p = pose(s, q); const id = d.grip as LayerId; if (d.moved) { const l = d.samples[d.samples.length - 1], v = d.track.length ? d.track[0].v + toValue(id, l.x) - toValue(id, d.samples[0].x) : p[id]; p[id] = id === 'rotate' ? v : Math.max(0, v); d.track.push({ t, v: p[id] }) } this.say(id, p[id]); this.put(p, colorAt(s, q)) } else this.pose(ran - mine, 0, true);
       this.mark(this.time); this.raf = requestAnimationFrame(go);
     }; this.raf = requestAnimationFrame(go);
   }
 
   private async api(method: string, body?: unknown) { try { const r = await fetch('/__takes', { method, body: body ? JSON.stringify(body) : undefined }); if (r.ok) { const got = await r.json(); this.saved = got.count; this.last = got.last ?? this.last; this.set({}) } } catch { /* saving is a convenience */ } }
-  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, fade: s.fade, lead: s.lead, take: s.take, version: s.version, pauses: s.pauses, speed: s.speed, bounce: s.bounce, wrong: s.wrong, end: s.end, poses: s.poses, baked: s.baked, ...(LAYERS.some(q => s.hands[q]) && { layers: s.hands }), steps: s.steps, own: s.own, ...(s.others.length && { gap: s.gap, others: s.others.map(e => { const r = e.getBoundingClientRect(); return { name: e.dataset.piece, home: { x: r.x, y: r.y } } }) }), fadeIn: s.fadeIn, muted: s.muted, fadeOut: s.fadeOut }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  private pack(p: Plan) { return { take: p.take!, start: p.start, end: p.end, poses: p.poses, steps: p.steps, lead: p.lead, version: p.version, pauses: p.pauses, speed: p.speed, ...(p.length !== null && { length: p.length }), ...(p.strength !== 1 && { strength: p.strength }), bounce: p.bounce, fade: p.fade, fadeIn: p.fadeIn, fadeOut: p.fadeOut, baked: p.baked, ...(LAYERS.some(q => p.hands[q]) && { layers: p.hands }), muted: p.muted, ...(p.wipe !== 'right' && { wipe: p.wipe }), ...(p.delay && { delay: p.delay }), ...(p.loop && { loop: p.loop }) } }
+  /** What one of them does on its own. */
+  private alone(e: HTMLElement): Alone { return { ...(this.own(e, 'in') && { in: this.pack(this.planFor(e, 'in')) }), ...(this.own(e, 'out') && { out: this.pack(this.planFor(e, 'out')) }) } }
+  private unpack(t: Packed): Plan | null { const reading = understand(t.take), p = playOf(t); return reading && { take: t.take, reading, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, poses: p.poses!, steps: p.steps!, lead: p.lead, version: t.version, pauses: !!t.pauses, speed: t.speed, length: t.length ?? null, strength: t.strength ?? 1, bounce: t.bounce, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, baked: p.baked!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, wipe: t.wipe ?? EMPTY.wipe, delay: t.delay ?? 0, loop: t.loop ?? null } }
+  private save(wait = 500) { if (this.trial) return; clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: this.main && this.main !== this.el ? this.spotOf(this.main) : s.home, ...this.pack(this.planFor(null, 'in')), ...(s.leaves && { exit: this.own(null, 'out') ? this.pack(this.planFor(null, 'out')) : true }), ...(this.main && this.single(this.main) && { alone: this.alone(this.main) }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }), wrong: s.wrong, own: this.main ? this.ownOf(this.main) : s.own, ...(s.others.length && { gap: s.gap, ...(s.order !== 'clicked' && { order: s.order }), others: s.others.map(e => { const r = this.spotOf(e); return { name: e.dataset.piece, home: { x: r.x, y: r.y }, ...(this.single(e) && { alone: this.alone(e) }) } }) }) }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   /** Opens a saved take, from `?take=its-name`. Changing it saves a new one, so the old one stays as it was. */
   load = async (id: string) => {
-    const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Saved & { name: string; home: Rect; wrong?: boolean; gap?: number; others?: { name: string; home: Point }[] }, reading = understand(t.take); if (!reading || this.state.mode !== 'idle') return;
-    const p = playOf(t), find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
-    await document.fonts.ready; this.select(el); const b = el.getBoundingClientRect(); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, take: t.take, reading, version: t.version, speed: t.speed, bounce: t.bounce, pauses: !!t.pauses, wrong: !!t.wrong, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, steps: p.steps!, own: p.own ?? this.looks(el), gap: t.gap ?? EMPTY.gap, others: (t.others ?? []).map(o => find(o.name, o.home)).filter((e, i, a) => e && e !== el && a.indexOf(e) === i), lead: p.lead, poses: p.poses!, baked: p.baked!, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
+    const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Packed & { name: string; home: Rect; wrong?: boolean; gap?: number; chips?: FxId[]; exit?: true | Packed; order?: Order; alone?: Alone; others?: { name: string; home: Point; alone?: Alone }[] }, plan = this.unpack(t); if (!plan || this.state.mode !== 'idle') return;
+    const out = t.exit && t.exit !== true ? this.unpack(t.exit) : null, find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
+    await document.fonts.ready; this.select(el); this.main = el; if (t.own) this.owns.set(el, t.own); const b = el.getBoundingClientRect(), friends = (t.others ?? []).map(o => ({ el: find(o.name, o.home), alone: o.alone })).filter((o, i, a) => o.el && o.el !== el && a.findIndex(q => q.el === o.el) === i), kept = [{ el, alone: t.alone }, ...friends].flatMap(o => (['in', 'out'] as const).flatMap((part): Kept[] => { const p = o.alone?.[part], plan = p ? this.unpack(p) : null; return plan ? [{ who: o.el, part, plan, twin: null }] : [] })); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, ...plan, leaves: !!t.exit, plans: [...(out ? [{ who: null, part: 'out' as const, plan: out, twin: null }] : []), ...kept], order: t.order ?? 'clicked', chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin, wrong: !!t.wrong, own: this.ownOf(el), gap: t.gap ?? EMPTY.gap, others: friends.map(o => o.el), id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
   };
   /** Is there something inside that can be picked too? */
   get inner() { return !!this.el?.querySelector(PIECE) }
