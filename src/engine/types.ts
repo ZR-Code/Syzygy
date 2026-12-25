@@ -25,13 +25,26 @@ export type Spec = {
   opacity?: Part;
   /** How much of the way is left, from 1 to 0, by the same rule as the performance. Whatever follows is made from this. */
   lead?: Track;
+  /** Where one step ends and the next begins, as shares of the duration. The two differ when there is a rest in between. */
+  cuts?: [number, number][];
+  /** Seconds before the movement starts, for a size or angle that changes first. */
+  wait?: number;
+  /** The colors that `color` runs through, and what they paint. */
+  palette?: string[];
+  paint?: Paint;
+  scaleX?: Part;
+  scaleY?: Part;
+  blur?: Part;
+  radius?: Part;
+  color?: Part;
 };
 /** One layer: when it begins and how long it runs, in seconds from the start of the movement. */
 export type Part = { track: Track; delay: number; duration: number };
-export type Prop = 'scale' | 'rotate' | 'opacity';
-export const PROPS: Prop[] = ['scale', 'rotate', 'opacity'];
+export type Paint = 'backgroundColor' | 'color';
+export type Prop = 'scale' | 'scaleX' | 'scaleY' | 'rotate' | 'opacity' | 'blur' | 'radius' | 'color';
+export const PROPS: Prop[] = ['scale', 'scaleX', 'scaleY', 'rotate', 'opacity', 'blur', 'radius', 'color'];
 export type Pose = Point & Record<Prop, number>;
-export const NORMAL: Pose = { x: 0, y: 0, scale: 1, rotate: 0, opacity: 1 };
+export const NORMAL: Pose = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotate: 0, opacity: 1, blur: 0, radius: -1, color: -1 }; // -1: the element's own
 
 export type VersionId = 'clean' | 'close' | 'snappy';
 export type Take = { samples: Sample[]; entrance: boolean };

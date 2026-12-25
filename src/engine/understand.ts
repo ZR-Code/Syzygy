@@ -7,7 +7,7 @@ import { first, last, trackAt } from './play.ts';
 type Mode = 'clean' | 'close';
 const hold = (v: number): Track => ({ kind: 'ease', from: v, to: v, ease: [0, 0, 1, 1] });
 
-type Stop = { from: number; to: number; turning: boolean };
+type Stop = { from: number; to: number; turning: boolean; /** The way on is another way: two steps, not one with a stumble. */ corner?: boolean };
 /** Speed at every moment, in px per ms, read over a short window so hand shake doesn't count. */
 function speeds(m: Motion): number[] { const n = m.x.length; return m.x.map((_, i) => { const a = Math.max(0, i - 11), b = Math.min(n - 1, i + 11); return Math.hypot(m.x[b] - m.x[a], m.y[b] - m.y[a]) / ((b - a) * STEP) }) }
 
@@ -21,7 +21,7 @@ export function pauses(m: Motion): Stop[] {
     const out: Stop[] = [];
     for (let i = lo; i <= hi; i++) {
       if (sp[i] >= limit) continue; let k = i; while (k + 1 <= hi && sp[k + 1] < limit) k++;
-      const a = Math.max(0, i - 25), b = Math.min(n - 1, k + 25), turning = (m.x[i] - m.x[a]) * (m.x[b] - m.x[k]) + (m.y[i] - m.y[a]) * (m.y[b] - m.y[k]) < 0, ms = (k - i) * STEP, before = far(i, 0, i), after = far(k, k, n - 1); // the top of a hop is slow without being a rest
+      const a = Math.max(0, i - 25), b = Math.min(n - 1, k + 25), p = [m.x[i] - m.x[a], m.y[i] - m.y[a]], q = [m.x[b] - m.x[k], m.y[b] - m.y[k]], turning = p[0] * q[0] + p[1] * q[1] < -0.5 * Math.hypot(...(p as [number, number])) * Math.hypot(...(q as [number, number])), ms = (k - i) * STEP, before = far(i, 0, i), after = far(k, k, n - 1); // the top of a hop is slow without being a rest
       const long = turning ? Math.max(260, Math.min(700, m.ms * 0.38)) : before > edge && after > edge ? min : 300;
       if (i > 0 && k < n - 1 && ms >= long && Math.min(before, after) > (turning ? edge : close) && top(0, i) > slow * 2 && top(k, n - 1) > slow * 2 && Math.hypot(m.x[k] - m.x[i], m.y[k] - m.y[i]) <= Math.max(10, m.reach * 0.08)) out.push({ from: i, to: k, turning });
       else if (deeper && ms >= 300) out.push(...find(i, k, limit * 0.35, false)); // a full stop can hide inside a slow start or finish
@@ -32,22 +32,38 @@ export function pauses(m: Motion): Stop[] {
   return find(0, n - 1, slow, true);
 }
 
+/** How sharply it turns at a stop, in degrees. */
+function bend(m: Motion, from: number, to: number): number {
+  const lim = Math.max(12, m.reach * 0.07); let a = from, b = to; while (a > 0 && Math.hypot(m.x[a] - m.x[from], m.y[a] - m.y[from]) < lim) a--; while (b < m.x.length - 1 && Math.hypot(m.x[b] - m.x[to], m.y[b] - m.y[to]) < lim) b++;
+  const p = [m.x[from] - m.x[a], m.y[from] - m.y[a]], q = [m.x[b] - m.x[to], m.y[b] - m.y[to]]; return Math.abs((Math.atan2(p[0] * q[1] - p[1] * q[0], p[0] * q[0] + p[1] * q[1]) * 180) / Math.PI);
+}
+/** Sharp corners the hand slowed down for without really stopping. They are steps too. */
+function corners(m: Motion, stops: Stop[]): Stop[] {
+  const sp = speeds(m), n = m.x.length, out: Stop[] = [], leg = Math.max(20, m.reach * 0.08); let last = 0;
+  for (let i = 12; i < n - 12; i++) {
+    const a = Math.max(0, i - 25), b = Math.min(n - 1, i + 25); let low = true; for (let k = a; k <= b; k++) if (sp[k] < sp[i] || (sp[k] === sp[i] && k < i)) low = false;
+    if (!low || stops.some(s => i > s.from - 40 && i < s.to + 40)) continue; const next = stops.find(s => s.from > i)?.from ?? n - 1; for (const s of stops) if (s.to < i) last = Math.max(last, s.to);
+    const top = (p: number, q: number) => Math.max(...sp.slice(p, q + 1)), turn = bend(m, i, i); if (turn < 55 || turn > 140 || sp[i] > 0.3 * Math.min(top(last, i), top(i, next))) continue;
+    if (Math.hypot(m.x[i] - m.x[last], m.y[i] - m.y[last]) < leg || Math.hypot(m.x[next] - m.x[i], m.y[next] - m.y[i]) < leg) continue; out.push({ from: i, to: i, turning: false, corner: true }); last = i;
+  } return out;
+}
+
 /** Takes the pauses out. The path stays as it was. Around each pause the hand slowed down and sped up again, so that part is replaced by one steady change from the speed before to the speed after. `pos` says where each step went, so other layers can follow. */
 export function join(m: Motion, stops: Stop[]): { motion: Motion; pos: number[] } {
   const pos = m.x.map((_, i) => i); if (!stops.length) return { motion: m, pos };
   const n = m.x.length - 1, sp = speeds(m), lim = Math.max(9, m.reach * 0.055), bends = [...turns(m.x, lim), ...turns(m.y, lim)].filter(i => !stops.some(s => i > s.from - 8 && i < s.to + 8)), x: number[] = [], y: number[] = []; let done = 0;
   const peak = (a: number, b: number) => { let w = a; for (let i = a; i <= b; i++) if (sp[i] > sp[w]) w = i; return w };
   stops.forEach((s, q) => {
-    let L = s.from, R = s.to, T = 40;
-    if (!s.turning) { L = peak(Math.max(done, ...bends.filter(i => i <= s.from)), s.from); R = peak(s.to, Math.min(stops[q + 1]?.from ?? n, ...bends.filter(i => i >= s.to))) }
+    let L = s.from, R = s.to, T = s.to > s.from ? 40 : 0; const stay = s.turning || !!s.corner; if (!T) return;
+    if (!stay) { L = peak(Math.max(done, ...bends.filter(i => i <= s.from)), s.from); R = peak(s.to, Math.min(stops[q + 1]?.from ?? n, ...bends.filter(i => i >= s.to))) }
     for (let i = done; i < L; i++) { pos[i] = x.length; x.push(m.x[i]); y.push(m.y[i]) }
     // A resting hand drifts a little. Both sides meet halfway, so the drift doesn't show as a step back.
     const drift = { x: (m.x[s.to] - m.x[s.from]) / 2, y: (m.y[s.to] - m.y[s.from]) / 2 }, lean = (i: number) => { const u = i <= s.from ? (s.from > L ? (i - L) / (s.from - L) : 0) : R > s.to ? -(R - i) / (R - s.to) : 0; return Math.sign(u) * u * u * (3 - 2 * Math.abs(u)) };
     const px: number[] = [], py: number[] = [], far = [0]; for (let i = L; i <= R; i++) if (i <= s.from || i >= s.to) { px.push(m.x[i] + drift.x * lean(i)); py.push(m.y[i] + drift.y * lean(i)); const k = px.length - 1; if (k) far.push(far[k - 1] + Math.hypot(px[k] - px[k - 1], py[k] - py[k - 1])) }
-    const D = far[far.length - 1], v1 = sp[L], v2 = sp[R]; if (!s.turning) T = (2 * D) / Math.max(1e-6, v1 + v2); const N = Math.max(1, Math.round(T / STEP));
+    const D = far[far.length - 1], v1 = sp[L], v2 = sp[R]; if (!stay) T = (2 * D) / Math.max(1e-6, v1 + v2); const N = Math.max(1, Math.round(T / STEP));
     // When the joined movement passes the place where the hand was at step i.
-    for (let i = L; i <= R; i++) { const q = D ? far[i <= s.from ? i - L : i >= s.to ? s.from - L + 1 + i - s.to : s.from - L] / D : 0; pos[i] = x.length + N * (s.turning || Math.abs(v2 - v1) < 1e-6 ? q : (Math.sqrt(Math.max(0, v1 * v1 + (v2 * v2 - v1 * v1) * q)) - v1) / (v2 - v1)) }
-    for (let i = 0, k = 0; i < N; i++) { const u = i / N, d = s.turning ? D * u : (D * (2 * v1 * u + (v2 - v1) * u * u)) / Math.max(1e-6, v1 + v2); while (k < far.length - 2 && far[k + 1] < d) k++; const w = far[k + 1] > far[k] ? (d - far[k]) / (far[k + 1] - far[k]) : 0; x.push(px[k] + (px[k + 1] - px[k]) * w); y.push(py[k] + (py[k + 1] - py[k]) * w) }
+    for (let i = L; i <= R; i++) { const q = D ? far[i <= s.from ? i - L : i >= s.to ? s.from - L + 1 + i - s.to : s.from - L] / D : 0; pos[i] = x.length + N * (stay || Math.abs(v2 - v1) < 1e-6 ? q : (Math.sqrt(Math.max(0, v1 * v1 + (v2 * v2 - v1 * v1) * q)) - v1) / (v2 - v1)) }
+    for (let i = 0, k = 0; i < N; i++) { const u = i / N, d = stay ? D * u : (D * (2 * v1 * u + (v2 - v1) * u * u)) / Math.max(1e-6, v1 + v2); while (k < far.length - 2 && far[k + 1] < d) k++; const w = far[k + 1] > far[k] ? (d - far[k]) / (far[k + 1] - far[k]) : 0; x.push(px[k] + (px[k + 1] - px[k]) * w); y.push(py[k] + (py[k + 1] - py[k]) * w) }
     done = R;
   });
   for (let i = done; i <= n; i++) { pos[i] = x.length; x.push(m.x[i]); y.push(m.y[i]) }
@@ -57,7 +73,7 @@ export function join(m: Motion, stops: Stop[]): { motion: Motion; pos: number[] 
 const wobble = (size: number, mode: Mode) => (mode === 'clean' ? Math.max(9, size * 0.055) : Math.max(5, size * 0.03));
 
 /** The rule for one value. `size` is how big the whole movement is, so a small axis isn't over-read. */
-export function rule(v: number[], sec: number, size: number, mode: Mode, stops: [number, number][], smoothPath = false, flow = false): { track: Track; features: Feature[] } {
+export function rule(v: number[], sec: number, size: number, mode: Mode, stops: [number, number][], smoothPath = false, flow = false, fixed?: Map<number, number>): { track: Track; features: Feature[] } {
   const simple = mode === 'clean', n = v.length - 1, from = v[0], to = v[n], d = to - from, range = Math.max(...v) - Math.min(...v), lim = wobble(size, mode);
   if (range < Math.max(3, size * 0.02) && Math.abs(d) < 3) return { track: hold(simple ? to : from), features: [] };
   let t = turns(v, lim); const f: Feature[] = [];
@@ -68,7 +84,7 @@ export function rule(v: number[], sec: number, size: number, mode: Mode, stops: 
     const nodes = new Set([0, n]); for (const [a, b] of stops) { nodes.add(a); nodes.add(b) }
     for (const i of t) if (!stops.some(([a, b]) => i > a - 8 && i < b + 8)) nodes.add(i);
     const w = [...v]; for (const [a, b] of stops) { const mid = v.slice(a, b + 1).reduce((s, q) => s + q, 0) / (b - a + 1); for (let i = a; i <= b; i++) w[i] = mid }
-    return { track: keys(w, [...nodes].sort((a, b) => a - b), simple).track, features: ['pause'] };
+    return { track: keys(w, [...nodes].sort((a, b) => a - b), simple, false, fixed).track, features: [stops.some(([a, b]) => b > a) ? 'pause' : 'steps'] };
   }
   if (!turned) {
     const e = fitEase(v, simple); if (simple || e.e < 0.02) return { track: { kind: 'ease', from, to, ease: e.ease }, features: f };
@@ -144,19 +160,33 @@ function left(m: Motion, stops: [number, number][]): number[] {
   const dx = m.start.x - m.end.x, dy = m.start.y - m.end.y, d2 = dx * dx + dy * dy; if (d2 > 144 && d2 > (m.reach * 0.35) ** 2) return m.x.map((x, i) => ((x - m.end.x) * dx + (m.y[i] - m.end.y) * dy) / d2);
   let gone = 0; const t = m.x.map((_, i) => (stops.some(([a, b]) => i > a && i <= b) || !i ? gone : ++gone)); return t.map(q => (1 - q / (gone || 1)) ** 2);
 }
-const lead = (m: Motion, sec: number, mode: Mode, stops: [number, number][], flow: boolean): Track => { const v = left(m, stops).map(q => q * 200), k = rule(v, sec, 200, mode, stops, true, flow).track; return scale(k, q => Math.round(q * 5) / 1000) };
+const lead = (m: Motion, sec: number, mode: Mode, stops: [number, number][], flow: boolean, fixed?: Map<number, number>): Track => { const v = left(m, stops).map(q => q * 200), k = rule(v, sec, 200, mode, stops, true, flow, fixed).track; return scale(k, q => Math.round(q * 5) / 1000) };
+
+/** Steps that go nearly straight across or straight down do so exactly. The start and the end stay where they are. */
+function square(m: Motion, stops: [number, number][]): Motion {
+  const n = m.x.length - 1, at = [0, ...stops.flat(), n], x = at.map(i => m.x[i]), y = at.map(i => m.y[i]), legs = at.slice(1).map((_, i) => i);
+  const level = (v: number[], w: number[], raw: number[]): number[] => {
+    const flat = legs.map(i => { const d = Math.abs(v[i + 1] - v[i]), o = Math.abs(w[i + 1] - w[i]); return i % 2 ? true : o > 20 && d <= Math.max(6, o * 0.09) }), to = [...v]; // every other stretch is a rest
+    for (let i = 0; i < at.length; ) { let k = i; while (k < legs.length && flat[k]) k++; if (k > i) { const s = i === 0, e = k === at.length - 1; if (s && e) { i = k + 1; continue } const q = s ? v[0] : e ? v[k] : v.slice(i, k + 1).reduce((a, b) => a + b, 0) / (k - i + 1); for (let j = i; j <= k; j++) to[j] = q } i = k + 1 }
+    let q = 0; return raw.map((r, i) => { while (q < legs.length - 1 && i > at[q + 1]) q++; if (flat[q] && to[q] === to[q + 1]) return to[q]; const u = (i - at[q]) / (at[q + 1] - at[q] || 1); return r + (to[q] - v[q]) * (1 - u) + (to[q + 1] - v[q + 1]) * u });
+  }; return { ...m, x: level(x, y, m.x), y: level(y, x, m.y) };
+}
 
 function build(input: Motion, mode: Mode, entrance: boolean, stops: [number, number][], flow: boolean): Spec {
-  const m = mode === 'clean' ? straighten(input, entrance) : input, sec = m.ms / 1000, dir = line(m, mode), duration = Math.round(sec * 100) / 100;
+  const near = mode === 'clean' ? straighten(input, entrance) : input, bent = near && line(near, mode) === null, m = mode === 'clean' && stops.length && bent ? square(near, stops) : near, sec = m.ms / 1000, dir = line(m, mode), duration = Math.round(sec * 100) / 100;
+  // When each step begins and ends. Every rule keeps to these moments, so a step can be changed as a whole.
+  const N = m.x.length - 1, fixed = new Map<number, number>(), step = mode === 'clean' && !flow ? 20 : 100; let was = 0; for (const i of [...new Set(stops.flat())]) { was = Math.round(Math.max(was + 0.02, Math.round((i / N) * step) / step) * 1000) / 1000; fixed.set(i, was) }
+  for (let k = fixed.size - 1, top = 1, all = [...fixed.keys()]; k >= 0; k--) { top = Math.round(Math.min(top - 0.02, fixed.get(all[k])!) * 1000) / 1000; fixed.set(all[k], top) }
+  const cuts = stops.length ? { cuts: stops.map(([a, b]): [number, number] => [fixed.get(a)!, fixed.get(b)!]) } : {};
   if (dir) {
-    const p = m.x.map((x, i) => (x - m.end.x) * dir.ux + (m.y[i] - m.end.y) * dir.uy), r = rule(p, sec, m.reach, mode, stops, false, flow), d = Math.hypot(m.start.x - m.end.x, m.start.y - m.end.y);
+    const p = m.x.map((x, i) => (x - m.end.x) * dir.ux + (m.y[i] - m.end.y) * dir.uy), r = rule(p, sec, m.reach, mode, stops, false, flow, fixed), d = Math.hypot(m.start.x - m.end.x, m.start.y - m.end.y);
     // Along the exact line between the two ends when there is one.
     const real = d > 12 && Math.abs(first(r.track)) > 1, kx = real ? (m.start.x - m.end.x) / first(r.track) : dir.ux, ky = real ? (m.start.y - m.end.y) / first(r.track) : dir.uy;
-    return { duration, x: whole(scale(r.track, v => m.end.x + v * kx)), y: whole(scale(r.track, v => m.end.y + v * ky)), straight: true, features: r.features, lead: real && Math.abs(first(r.track)) > m.reach * 0.35 ? scale(r.track, v => v / first(r.track)) : lead(m, sec, mode, stops, flow) };
+    return { ...cuts, duration, x: whole(scale(r.track, v => m.end.x + v * kx)), y: whole(scale(r.track, v => m.end.y + v * ky)), straight: true, features: r.features, lead: real && Math.abs(first(r.track)) > m.reach * 0.35 ? scale(r.track, v => v / first(r.track)) : lead(m, sec, mode, stops, flow, fixed) };
   }
-  const x = rule(m.x, sec, m.reach, mode, stops, true, flow), y = rule(m.y, sec, m.reach, mode, stops, true, flow), big = (k: Track) => Math.abs(last(k) - first(k)) > m.reach * 0.3, f = new Set<Feature>([x, y].flatMap(r => r.features.filter(q => q === 'pause' || (q === 'overshoot' && big(r.track))))); // a small sideways swing isn't a bounce
-  f.add('curve');
-  return { duration, x: whole(x.track), y: whole(y.track), straight: false, features: [...f], lead: lead(m, sec, mode, stops, flow) };
+  const x = rule(m.x, sec, m.reach, mode, stops, true, flow, fixed), y = rule(m.y, sec, m.reach, mode, stops, true, flow, fixed), big = (k: Track) => Math.abs(last(k) - first(k)) > m.reach * 0.3, f = new Set<Feature>([x, y].flatMap(r => r.features.filter(q => q === 'pause' || (q === 'overshoot' && big(r.track))))); // a small sideways swing isn't a bounce
+  f.add(stops.length && stops.every(([a, b]) => a === b) ? 'steps' : 'curve');
+  return { ...cuts, duration, x: whole(x.track), y: whole(y.track), straight: false, features: [...f], lead: lead(m, sec, mode, stops, flow, fixed) };
 }
 
 /** How long an interface would usually take for this movement. */
@@ -193,15 +223,15 @@ export type Clock = { hand: number; joined: number; pos: number[]; rests: { from
 export type Reading = { clock: Clock; /** ms before the performance really began */ from: number; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
 
 export function understand(take: Take): Reading | null {
-  const m = clean(take); if (!m) return null; const stops = pauses(m);
+  const m = clean(take); if (!m) return null; const even = !!line(straighten(m, take.entrance), 'clean'), rests: Stop[] = pauses(m).map(s => ({ ...s, corner: !s.turning && !even && bend(m, s.from, s.to) > 35 })), stops = [...rests, ...(even ? [] : corners(m, rests))].sort((a, b) => a.from - b.from);
   const all = (m: Motion, at: [number, number][], flow: boolean): Versions => {
     const a = build(m, 'clean', take.entrance, at, flow), b = build(m, 'close', take.entrance, at, flow), t = typical(a);
     // A spring's typical time is when it first looks finished, not when it has settled.
     const s = [a.x, a.y].find(k => k.kind === 'spring'), snappy = s?.kind === 'spring' ? retime(a, (a.duration * t * 0.85) / s.visual) : retime(a, t);
     return { clean: a, close: b, snappy };
   };
-  const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: stops.map(s => ({ from: s.from, to: s.to })) };
-  return { clock, from: m.from, joined: all(motion, [], stops.length > 0), kept: stops.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
+  const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: rests.map(s => ({ from: s.from, to: s.to })) }, steps = stops.filter(s => s.corner).map((s): [number, number] => { const i = Math.round((pos[s.from] + pos[s.to]) / 2); return [i, i] });
+  return { clock, from: m.from, joined: all(motion, steps, rests.some(s => !s.corner)), kept: rests.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
@@ -220,8 +250,12 @@ const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v =
 const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
   scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}${beats(p, 0.03) > 1 ? ' with a pulse' : beats(p, 0.03) ? ' with a pop' : ''}` : swings(p) > 1 ? `pulses, up to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
   rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}${beats(p, 1.5) > 1 ? ' with a wobble' : ''}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
+  scaleX: p => stretch(p, 'sideways'), scaleY: p => stretch(p, 'up and down'),
+  blur: p => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return first(p.track) > last(p.track) ? 'comes into focus' : last(p.track) ? 'goes out of focus' : `blurs by up to ${Math.max(...v)}px and back` },
+  radius: () => 'changes how round its corners are', color: () => 'changes color',
   opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
 };
+function stretch(p: Part, way: string): string { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)], lo = Math.min(...v), hi = Math.max(...v); return `${lo < 0.99 && hi > 1.01 ? `squashes to ${pct(lo)} and stretches to ${pct(hi)}` : lo < 0.99 ? `squashes to ${pct(lo)}` : `stretches to ${pct(hi)}`} ${way}` }
 function movement(s: Spec, name: string): string {
   const a = { x: first(s.x), y: first(s.y) }, b = { x: last(s.x), y: last(s.y) }, dx = b.x - a.x, dy = b.y - a.y, d = Math.round(Math.hypot(dx, dy)), home = !b.x && !b.y, f = s.features;
   const side = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'above' : 'below') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'the left' : 'the right') : ''].filter(Boolean).join(' and ');

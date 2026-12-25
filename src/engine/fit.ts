@@ -2,6 +2,8 @@
 import type { Bezier, Track } from './types.ts';
 import { bezier, spring, trackAt } from './play.ts';
 
+export type Keys = Extract<Track, { kind: 'keys' }>;
+
 export const PRESETS: { name: string; ease: Bezier }[] = [
   { name: 'steady', ease: [0, 0, 1, 1] },
   { name: 'soft landing', ease: [0.5, 1, 0.89, 1] }, { name: 'soft landing', ease: [0.33, 1, 0.68, 1] }, { name: 'soft landing', ease: [0.16, 1, 0.3, 1] },
@@ -72,10 +74,14 @@ function fitFlow(v: number[], enter: number | null, leave: number | null): Bezie
 }
 
 /** `flow` keeps the speed the same on both sides of every keyframe, so the pieces read as one movement. */
-export function keys(v: number[], nodes: number[], simple: boolean, flow = false): { track: Extract<Track, { kind: 'keys' }>; e: number } {
+export function keys(v: number[], nodes: number[], simple: boolean, flow = false, fixed?: Map<number, number>): { track: Extract<Track, { kind: 'keys' }>; e: number } {
   const last = v.length - 1, size = Math.max(...v) - Math.min(...v) || 1, values = nodes.map(i => v[i]), times = nodes.map(i => (simple && !flow ? r05(i / last) : r2(i / last)));
   for (let i = 1; i < times.length; i++) if (times[i] <= times[i - 1]) times[i] = r2(times[i - 1] + 0.02);
   times[times.length - 1] = 1; for (let i = times.length - 2; i > 0; i--) if (times[i] >= times[i + 1]) times[i] = r2(times[i + 1] - 0.02);
+  if (fixed) { // steps begin and end at the same moment in both directions
+    nodes.forEach((i, q) => { times[q] = fixed.get(i) ?? times[q] }); const set = (q: number) => !q || q === times.length - 1 || fixed.has(nodes[q]);
+    for (let q = 1, a = 0; q < times.length; q++) if (set(q)) { const room = Math.min(0.02, (times[q] - times[a]) / (q - a + 1)); for (let k = a + 1; k < q; k++) times[k] = Math.max(times[k], times[k - 1] + room); for (let k = q - 1; k > a; k--) times[k] = Math.round(Math.min(times[k], times[k + 1] - room) * 1000) / 1000; a = q }
+  }
   const speed = nodes.map((i, q) => { if (!q || i === last) return null; const l = v[i] - v[nodes[q - 1]], r = v[nodes[q + 1]] - v[i], a = Math.max(0, i - 8), b = Math.min(last, i + 8), s = ((v[b] - v[a]) / (b - a)) * last; return l * r <= 0 || s * l <= 0 ? 0 : s });
   const eases = nodes.slice(1).map((b, i) => {
     const part = v.slice(nodes[i], b + 1), d = v[b] - v[nodes[i]]; if (Math.abs(d) < size * 0.03) return [0, 0, 1, 1] as Bezier; if (!flow) return fitEase(part, simple).ease;
@@ -83,4 +89,16 @@ export function keys(v: number[], nodes: number[], simple: boolean, flow = false
   });
   const track = { kind: 'keys' as const, values, times, eases };
   return { track, e: gap(v, u => trackAt(track, u, 1), size) };
+}
+
+const UNITS = 1000, r3 = (v: number) => Math.round(v * 1000) / 1000 + 0;
+/** Keyframes that follow any curve from 0 to 1 closely, at the right speed on both sides of each one. It goes exactly through `must`. */
+export function curve(f: (u: number) => number, must: number[], lim: number, most = 14): Keys {
+  const n = UNITS, v = Array.from({ length: n + 1 }, (_, i) => f(i / n)), up = (i: number) => (-3 * v[i] + 4 * v[i + 1] - v[i + 2]) / 2, down = (i: number) => (3 * v[i] - 4 * v[i - 1] + v[i - 2]) / 2, apart = 15;
+  const nodes = [0, n]; const add = (i: number) => { if (nodes.every(q => Math.abs(q - i) >= apart)) nodes.push(i) }; must.forEach(u => add(Math.round(u * n))); turns(v, lim).forEach(add); nodes.sort((a, b) => a - b);
+  const make = (): Keys => ({ kind: 'keys', values: nodes.map(i => r3(v[i])), times: nodes.map(i => i / n), eases: nodes.slice(1).map((b, q): Bezier => { const a = nodes[q], d = v[b] - v[a], w = (b - a) / 3; return Math.abs(d) < lim * 0.1 ? [0, 0, 1, 1] : [0.33, r2((up(a) * w * 0.99) / d) + 0, 0.67, r2(1 - (down(b) * w * 0.99) / d) + 0] }) });
+  let k = make(); while (nodes.length < most) {
+    let w = lim, at = -1; for (let i = 0; i <= n; i += 5) { const e = Math.abs(trackAt(k, i, n) - v[i]); if (e > w && nodes.every(q => Math.abs(q - i) >= apart)) { w = e; at = i } }
+    if (at < 0) break; nodes.push(at); nodes.sort((a, b) => a - b); k = make();
+  } return k;
 }
