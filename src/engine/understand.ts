@@ -200,6 +200,11 @@ export function understand(take: Take): Reading | null {
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
 const names: [Feature, string][] = [['windup', 'winds up first'], ['pause', 'rests on the way'], ['overshoot', 'goes past the end and springs back']];
 /** One plain sentence about what was understood. */
+/** A layer in a few characters, for its track. */
+export function short(k: 'scale' | 'rotate', p: Part): string {
+  const say = (v: number) => (k === 'scale' ? pct(v) : `${v}°`), a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b);
+  return Math.abs(a - b) > (k === 'scale' ? 0.02 : 1) ? `${say(a)} to ${say(b)}` : `up to ${say(peak)}`;
+}
 export function describe(s: Spec, name = 'It'): string {
   const more = PROPS.flatMap(k => (s[k] ? [says[k](s[k])] : [])), none = [s.x, s.y].every(k => k.kind !== 'keys' && k.from === k.to), base = none ? `${name} ${more.length ? 'stays in place' : 'doesn’t move'}.` : movement(s, name);
   return more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base;

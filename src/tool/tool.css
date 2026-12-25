@@ -10,6 +10,9 @@
 .overlay .path { stroke: var(--signal); stroke-width: 1.5; opacity: 0.55; }
 .overlay circle { fill: var(--signal); }
 .tag { display: inline-block; font-size: 13px; font-weight: 600; line-height: 1; padding: 6px 9px; border-radius: 7px; background: var(--signal); color: #fff; white-space: nowrap; }
+.overlay .ring { stroke: oklch(0.62 0.17 45); stroke-dasharray: 5 5; } .overlay .ring.near { stroke: oklch(0.55 0.12 165); stroke-width: 2.5; stroke-dasharray: none; }
+.meter { position: fixed; z-index: 90; left: 0; top: 0; pointer-events: none; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; padding: 7px 10px; border-radius: 8px; background: #b8410f; color: #fff; } .meter[hidden] { display: none; } .meter.near { background: #0a6b4f; }
+[data-arm=scale], [data-arm=scale] .page * { cursor: ns-resize !important; } [data-arm=rotate], [data-arm=rotate] .page * { cursor: ew-resize !important; }
 .picking, .picking * { cursor: crosshair !important; }
 .syz-live { z-index: 40; cursor: grab; user-select: none; touch-action: none; will-change: translate; }
 .syz-live:active { cursor: grabbing; }
@@ -28,6 +31,20 @@
 .side { display: flex; align-items: center; gap: 14px; } .side button:not(.quiet) { background: var(--raise); padding: 10px 14px; font-weight: 600; } .side button:not(.quiet):hover { background: #222732; }
 .hint { color: var(--dim); }
 .dock .quiet { white-space: nowrap; color: var(--dim); padding: 6px 8px; margin-left: -8px; } .dock .quiet:hover { color: var(--text); } .dock .quiet[aria-pressed=true] { color: #ffb08a; }
+.tracks { position: relative; display: grid; grid-template-columns: 96px 1fr 176px 138px; grid-template-rows: repeat(3, 30px); column-gap: 14px; row-gap: 4px; padding: 12px 18px 10px 24px; border-bottom: 1px solid var(--line); }
+.track { display: grid; grid-column: 1 / 4; grid-template-columns: subgrid; align-items: center; height: 30px; } .track b { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 13.5px; } .track b i { width: 9px; height: 9px; border-radius: 3px; background: var(--ink); }
+.track.move { --ink: #7eaaff; } .track.scale { --ink: #5cd0ab; } .track.rotate { --ink: #f2b36b; }
+.lane span { position: absolute; right: 6px; top: 6px; font-size: 12px; line-height: 1; padding: 3px 5px; border-radius: 5px; background: rgb(23 26 33 / 0.85); color: #d5dbe6; font-variant-numeric: tabular-nums; }
+.lane { position: relative; height: 30px; border-radius: 8px; background: var(--raise); overflow: hidden; } .lane svg { display: block; width: 100%; height: 100%; } .lane polyline, .lane line { fill: none; vector-effect: non-scaling-stroke; } .lane polyline { stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; } .lane line { stroke: #39404e; stroke-width: 1; stroke-dasharray: 3 4; }
+.dock .add { height: 30px; border-radius: 8px; border: 1px dashed #4a5263; font-weight: 600; font-size: 13.5px; color: #d5dbe6; } .dock .add:hover:enabled { background: var(--raise); color: #fff; }
+.acts { display: flex; gap: 2px; } .dock .acts button { font-size: 13px; font-weight: 550; color: var(--dim); padding: 6px 8px; } .dock .acts button:hover:enabled { color: var(--text); background: var(--raise); } .dock .acts [aria-pressed=true] { color: #0c0f15; background: #f2b36b; }
+.track.muted b, .track.muted .lane { opacity: 0.45; }
+.busy .track:not(.rec) { opacity: 0.4; } .dock .tracks button:disabled { cursor: default; } .busy .fades button { opacity: 0.4; }
+.track.rec b { color: #fff; } .track.rec b i, .now::before { background: #ff5a36; border-radius: 50%; } .track.rec .lane { box-shadow: inset 0 0 0 2px #ff5a36; background: #2a1712; } .track.rec { --ink: #ff9a78; } .now { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; color: #ff9a78; padding-left: 8px; } .now::before { content: ""; width: 9px; height: 9px; }
+.time { position: absolute; top: 12px; bottom: 10px; left: 134px; right: 360px; pointer-events: none; } .time i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; border-radius: 2px; background: #fff; opacity: 0.85; }
+.fades { grid-column: 4; grid-row: 1 / 4; display: grid; gap: 4px; align-content: start; } .dock .fades button { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 6px; font-weight: 600; font-size: 13.5px; white-space: nowrap; } .fades i { position: relative; width: 32px; height: 19px; border-radius: 19px; background: #3a4150; transition: background 120ms; } .fades i::after { content: ""; position: absolute; left: 2.5px; top: 2.5px; width: 14px; height: 14px; border-radius: 50%; background: #f1f3f7; transition: translate 120ms; } .fades [aria-checked=true] i { background: #2f6fe8; } .fades [aria-checked=true] i::after { translate: 13px 0; } .fades small { font-size: 12.5px; color: var(--dim); padding: 7px 6px 0; font-variant-numeric: tabular-nums; }
+.guide.layer { min-height: 96px; } .layer p strong { color: #ff9a78; margin-right: 6px; } .layer .lamp { background: #ff5a36; } .live .lamp { box-shadow: 0 0 0 5px rgb(255 90 54 / 0.28); } .layer .slider { width: 190px; }
+@media (prefers-reduced-motion: reduce) { .fades i, .fades i::after { transition: none; } }
 .playing { display: grid; grid-template-columns: minmax(200px, 1fr) auto 216px auto; align-items: center; gap: 24px; padding: 14px 18px 14px 24px; min-height: 96px; }
 .heard p { margin: 0 0 4px; font-size: 15.5px; line-height: 1.35; font-weight: 550; text-wrap: pretty; } .heard .row { display: flex; gap: 14px; }
 .versions { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--raise); }
@@ -46,6 +63,6 @@
 .code { border-bottom: 1px solid var(--line); } .code header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 0 18px; }
 .code [role=tab] { padding: 8px 12px; color: var(--dim); font-weight: 600; } .code [role=tab]:hover { color: var(--text); } .code [aria-selected=true] { color: var(--text); background: var(--raise); }
 .dock .copy { padding: 9px 16px; min-width: 84px; }
-.code pre { margin: 0; padding: 14px 30px 18px; max-height: min(38vh, 300px); overflow: auto; font: 13px/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; scrollbar-color: #3a4150 transparent; }
+.code pre { margin: 0; padding: 14px 30px 18px; max-height: min(26vh, 220px); overflow: auto; font: 13px/1.55 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; scrollbar-color: #3a4150 transparent; }
 .dock ::selection { background: #2c56b0; color: #fff; }
 @media (max-width: 1040px) { .playing { grid-template-columns: 1fr auto; } }
