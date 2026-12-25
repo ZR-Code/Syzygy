@@ -1,8 +1,8 @@
 // The whole flow: choose something, set the start, perform, adjust. Moves elements directly, so nothing waits for React.
 // While performing, whatever is grabbed leads and everything else follows. After that, a pose can be set at any moment.
-import { NORMAL, type Point, type Pose, type Sample, type Spec, type Take, type VersionId } from '../engine/types.ts';
+import { NORMAL, type Point, type Pose, type Sample, type Spec, type Take, type VersionId, type Wipe } from '../engine/types.ts';
 import { ITEMS, item, type FxId, type Key } from './effects.ts';
-import { inner, pose, still, total } from '../engine/play.ts';
+import { clip, inner, pose, shadow, still, total } from '../engine/play.ts';
 import { adjust, bounceOf, understand, type Reading } from '../engine/understand.ts';
 import { resample, smooth, STEP } from '../engine/clean.ts';
 import { AMOUNTS, colorAt, follow, holds, LAYERS, mix, moment, moments, perform, plain, restart, seems, shape, speedFor, simplify, span, toPull, toValue, TURN, playOf, type Amount, type Dot, type Effects, type End, type Feel, type LayerId, type LayerTake, type Leg, type Own, type Saved, type Shaped, type LeadId, type Start, type Step } from '../engine/layers.ts';
@@ -15,7 +15,7 @@ export type State = {
   mode: Mode; name: string; home: Rect | null; start: Start; fade: boolean; take: Take | null; lead: LeadId; reading: Reading | null; pauses: boolean;
   version: VersionId; speed: number; bounce: number | null; wrong: boolean; note: string; id: string; hover: { rect: Rect; name: string } | null; landing: boolean;
   end: End; /** From takes made before there were poses: a size or angle recorded on top, and the older fade. */ hands: Partial<Record<LayerId, LayerTake | null>>; fadeIn: boolean; poses: Dot[]; /** The leading size or angle was turned into poses. */ baked: boolean; muted: Partial<Record<LeadId, boolean>>; fadeOut: boolean;
-  /** Steps with their own feel or speed. */ steps: Step[]; /** What the element looks like by itself. */ own: Own | undefined; /** The point it turns and grows around, in % of its box. */ origin: [number, number];
+  /** Steps with their own feel or speed. */ steps: Step[]; /** What the element looks like by itself. */ own: Own | undefined; /** The point it turns and grows around, in % of its box. */ origin: [number, number]; /** Which way it is revealed. */ wipe: Wipe;
   /** Exact seconds, once they are set. */ length: number | null;
   /** What was added by name, in case it doesn't change anything yet. */ chips: FxId[]; /** The one whose control is open. */ open: FxId | null; /** Motion, CSS or a note, and whether the code shows. */ format: number; code: boolean;
   /** Elements that do the same, each `gap` seconds after the one before. */ others: HTMLElement[]; gap: number;
@@ -24,7 +24,7 @@ export type State = {
 };
 const HOME: Start = { x: 0, y: 0, scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, FIRM = 8; // px or units: less than this is no real distance to the start
 const SMALL = 48; // px: the handles stay this far apart, however small the element gets
-const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, origin: [50, 50], length: null, chips: [], open: null, format: 0, code: false, others: [], gap: 0.08, at: null, grip: null, back: null };
+const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, origin: [50, 50], wipe: 'right', length: null, chips: [], open: null, format: 0, code: false, others: [], gap: 0.08, at: null, grip: null, back: null };
 const PIECE = '[data-piece]';
 /** The poses without one size or angle, everywhere or only where asked. */
 const without = (poses: Dot[], id: LayerId, where: (q: Dot) => boolean = () => true): Dot[] => poses.map(q => (where(q) ? { ...q, [id]: undefined } : q)).filter(holds);
@@ -40,7 +40,7 @@ export class Session {
   get = () => this.state;
   private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
   private made: { key: unknown[]; spec: Spec | null } | null = null;
-  get spec(): Spec | null { const s = this.state, key = [s.reading, s.start, s.end, s.hands, s.fadeIn, s.poses, s.baked, s.lead, s.version, s.speed, s.bounce, s.pauses, s.muted, s.fade, s.fadeOut, s.steps, s.own, s.length, s.origin]; if (!this.made?.key.every((q, i) => q === key[i])) this.made = { key, spec: this.build(s) }; return this.made!.spec }
+  get spec(): Spec | null { const s = this.state, key = [s.reading, s.start, s.end, s.hands, s.fadeIn, s.poses, s.baked, s.lead, s.version, s.speed, s.bounce, s.pauses, s.muted, s.fade, s.fadeOut, s.steps, s.own, s.length, s.origin, s.wipe]; if (!this.made?.key.every((q, i) => q === key[i])) this.made = { key, spec: this.build(s) }; return this.made!.spec }
   private keeps(s: State) { return s.pauses && !!s.reading?.kept }
   /** The performance alone, after the sliders. When size or rotation leads, it is in `x`. */
   private lead(s: State): Spec { const g = s.reading!, raw = (this.keeps(s) ? g.kept! : g.joined)[s.version]; return adjust(raw, this.speed(s, raw), s.bounce) }
@@ -61,7 +61,7 @@ export class Session {
   /** From a share of the animation to a share of the bar, and back. */
   toBar = (u: number) => { const b = this.bar; return (u * total(this.spec!) - b.from) / (b.to - b.from) };
   fromBar = (v: number) => { const b = this.bar; return (b.from + v * (b.to - b.from)) / total(this.spec!) };
-  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, origin: s.origin, ...(s.own && { own: s.own }) }) }
+  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, origin: s.origin, wipe: s.wipe, ...(s.own && { own: s.own }) }) }
 
   /** The poses there are. A size or angle that led the performance shows its own turning points, which become poses once one is changed. */
   private posed(s: State): Dot[] {
@@ -103,12 +103,12 @@ export class Session {
   private ignoreClick(ms: number) { this.swallow = true; clearTimeout(this.calm); this.calm = window.setTimeout(() => { this.swallow = false }, ms) }
   private worn = new Set<HTMLElement>();
   private dress(e: HTMLElement, p: Partial<Pose> | null, color: string | null = null) {
-    const s = e.style, q = { ...NORMAL, ...p }, paint = this.state.own?.paint ?? 'backgroundColor', deep = q.rotateX || q.rotateY || q.skewX || q.skewY, wide = q.scale * (deep ? 1 : q.scaleX), tall = q.scale * (deep ? 1 : q.scaleY), [ox, oy] = this.state.origin; s.transform = deep ? inner(q) : ''; s.transformOrigin = p && (ox !== 50 || oy !== 50) ? `${ox}% ${oy}%` : ''; s.translate = q.x || q.y ? `${q.x}px ${q.y}px` : ''; s.scale = wide === 1 && tall === 1 ? '' : wide === tall ? String(wide) : `${wide} ${tall}`; s.rotate = q.rotate ? `${q.rotate}deg` : ''; s.opacity = q.opacity === 1 ? '' : String(q.opacity);
+    const s = e.style, q = { ...NORMAL, ...p }, paint = this.state.own?.paint ?? 'backgroundColor', deep = q.rotateX || q.rotateY || q.skewX || q.skewY, wide = q.scale * (deep ? 1 : q.scaleX), tall = q.scale * (deep ? 1 : q.scaleY), [ox, oy] = this.state.origin; s.transform = deep ? inner(q) : ''; const text = this.state.own?.paint === 'color'; s.clipPath = q.reveal > NORMAL.reveal ? clip(q.reveal, this.state.wipe) : ''; s.boxShadow = q.shadow && !text ? shadow(q.shadow, { on: 'boxShadow', own: this.state.own?.shadow ?? '' }) : ''; s.textShadow = q.shadow && text ? shadow(q.shadow) : ''; s.transformOrigin = p && (ox !== 50 || oy !== 50) ? `${ox}% ${oy}%` : ''; s.translate = q.x || q.y ? `${q.x}px ${q.y}px` : ''; s.scale = wide === 1 && tall === 1 ? '' : wide === tall ? String(wide) : `${wide} ${tall}`; s.rotate = q.rotate ? `${q.rotate}deg` : ''; s.opacity = q.opacity === 1 ? '' : String(q.opacity);
     s.filter = q.blur ? `blur(${q.blur}px)` : ''; s.borderRadius = q.radius < 0 ? '' : `${q.radius}px`; if (color) s[paint] = color; else s.backgroundColor = s.color = ''; if (p) this.worn.add(e); else this.worn.delete(e);
   }
   private put(p: (Point & Partial<Pose>) | null, color: string | null = null) { if (!this.el) return; this.dress(this.el, p, color); this.place({ ...NORMAL, ...p }) }
   /** The whole group at one moment, each one a little later than the one before. */
-  private pose(sec: number, solid = 0) { const s = this.spec!, T = total(s), at = (t: number) => { const q = Math.min(T, Math.max(0, t)), p = pose(s, q); return [{ ...p, opacity: Math.max(solid, p.opacity) }, colorAt(s, q)] as const }; this.put(...at(sec)); this.state.others.forEach((e, i) => this.dress(e, ...at(sec - (i + 1) * this.state.gap))) }
+  private pose(sec: number, solid = 0) { const s = this.spec!, T = total(s), at = (t: number) => { const q = Math.min(T, Math.max(0, t)), p = pose(s, q); return [{ ...p, opacity: Math.max(solid, p.opacity), ...(solid && { reveal: Math.min(75, p.reveal) }) }, colorAt(s, q)] as const }; this.put(...at(sec)); this.state.others.forEach((e, i) => this.dress(e, ...at(sec - (i + 1) * this.state.gap))) }
   /** The others go back to how the page made them. */
   private strip(all = false) { for (const e of [...this.worn]) if (e !== this.el && (all || !this.state.others.includes(e))) this.dress(e, null) }
   /** The pivot on the page. Whatever the element does around it, it stays there. */
@@ -125,8 +125,8 @@ export class Session {
   }
   /** After React has drawn a new step, everything goes back to where it belongs. */
   settle = () => { const s = this.state; if (this.drag) return; if (s.mode === 'playing' && s.at !== null) this.look(); else if (s.mode === 'setting' || s.mode === 'ready') this.place(this.waiting()) };
-  /** Paused: shows that moment. Something faded out stays faintly visible, so it can be grabbed. */
-  private look() { const t = this.when(this.state.at!); this.time = t; this.pose(t, 0.35); this.mark(t); this.trace() }
+  /** Paused: shows that moment. Something faded out or covered stays a little visible, so it can be grabbed. */
+  private look() { const t = this.when(this.state.at!); this.time = t; this.pose(t, this.state.open === 'opacity' || this.state.open === 'reveal' ? 0 : 0.35); this.mark(t); this.trace() }
   /** Draws the path, so it is clear what dragging changes. */
   private trace() { const h = this.state.home, s = this.spec; if (!this.way || !h || !s) return; const T = total(s), n = 80, pts = Array.from({ length: n + 1 }, (_, i) => pose(s, (i / n) * T)); this.way.setAttribute('points', pts.map(q => `${(h.x + h.w / 2 + q.x).toFixed(1)},${(h.y + h.h / 2 + q.y).toFixed(1)}`).join(' ')) }
   private mark(t: number) { if (this.head) this.head.style.left = `${Math.min(1, Math.max(0, this.toBar(t / total(this.spec!)))) * 100}%` }
@@ -151,8 +151,8 @@ export class Session {
   private select(el: HTMLElement | null) { cancelAnimationFrame(this.raf); this.strip(true); this.put(null); this.el?.classList.remove('syz-live'); this.el = el; el?.classList.add('syz-live') }
   /** Puts the element where the current step wants it. A start that fades in stays faintly visible while it waits. */
   private show() { cancelAnimationFrame(this.raf); const s = this.state, m = s.mode; this.strip(m !== 'playing'); if (m === 'playing') { if (s.at === null) this.play(); else this.look() } else if (m === 'ready' || m === 'setting') this.put(this.waiting(), s.start.color ?? null); else this.put(null) }
-  private waiting(): Pose { const { color, ...o } = this.state.start; return { ...NORMAL, ...Object.fromEntries(Object.entries(o).filter(q => q[1] !== undefined)), opacity: this.state.fade ? 0.4 : 1 } }
-  private looks(el: HTMLElement): Own { const c = getComputedStyle(el), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor' } }
+  private waiting(): Pose { const { color, ...o } = this.state.start; return { ...NORMAL, ...Object.fromEntries(Object.entries(o).filter(q => q[1] !== undefined)), opacity: this.state.fade ? 0.4 : Math.max(0.4, o.opacity ?? 1), reveal: Math.min(75, o.reveal ?? NORMAL.reveal) } }
+  private looks(el: HTMLElement): Own { const c = getComputedStyle(el), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor', ...(c.boxShadow !== 'none' && { shadow: c.boxShadow }) } }
 
   private pick(el: HTMLElement) {
     this.remember(); const version = this.state.version; this.select(el); document.documentElement.classList.remove('picking'); const r = el.getBoundingClientRect();
@@ -215,7 +215,7 @@ export class Session {
   /** The whole element while one thing is being acted out: what is grabbed leads, the rest follows. */
   private live(d: Drag): Pose {
     const s = this.state, o = s.start, v = d.samples[d.samples.length - 1], q = this.ahead(d, v), size = (id: LayerId) => Math.max(0, follow(id, o[id], q, s.end[id])), p: Pose = { ...NORMAL, x: o.x * q, y: o.y * q, scale: size('scale'), scaleX: size('scaleX'), scaleY: size('scaleY'), rotate: follow('rotate', o.rotate, q, s.end.rotate), opacity: s.fade ? Math.min(1, Math.max(0, 1 - q)) : 1 };
-    for (const k of AMOUNTS) if (o[k] !== undefined || s.end[k] !== undefined) { const n = plain(k, s.own), w = (o[k] ?? n) * q + (s.end[k] ?? n) * (1 - q); p[k] = k === 'blur' || k === 'radius' ? Math.max(0, w) : w }
+    for (const k of AMOUNTS) if (o[k] !== undefined || s.end[k] !== undefined) { const n = plain(k, s.own), w = (o[k] ?? n) * q + (s.end[k] ?? n) * (1 - q); if (k === 'opacity') p.opacity *= Math.min(1, Math.max(0, w)); else p[k] = k === 'blur' || k === 'radius' || k === 'shadow' ? Math.max(0, w) : w }
     if (d.grip === 'move') { p.x = v.x; p.y = v.y } else p[d.grip] = toValue(d.grip, v.x); return p;
   }
   private tint(d: Drag) { const s = this.state, n = s.own?.color, a = s.start.color ?? n, b = s.end.color ?? n; return !n || (a === n && b === n) ? null : mix(b!, a!, Math.min(1, Math.max(0, this.ahead(d, d.samples[d.samples.length - 1])))) }
@@ -340,7 +340,7 @@ export class Session {
   hurry = (by: number) => this.alter({ speed: Math.min(20, Math.max(0.05, Math.round((this.leg?.edit?.speed ?? 1) * by * 1e5) / 1e5)) });
   /** Is this part of the animation now? */
   has(id: FxId): boolean {
-    const s = this.state, spec = this.spec, knobs = item(id).knobs; if (knobs) return knobs.some(k => !!spec?.[k.key]);
+    const s = this.state, spec = this.spec, knobs = item(id).knobs; if (id === 'opacity') return [s.start, s.end, ...s.poses].some(q => q.opacity !== undefined && q.opacity !== 1); /* fades have chips of their own */ if (knobs) return knobs.some(k => !!spec?.[k.key]);
     switch (id) { case 'color': return !!spec?.color; case 'pivot': return s.origin[0] !== 50 || s.origin[1] !== 50; case 'fadeIn': return s.fade || s.fadeIn; case 'fadeOut': return s.fadeOut; case 'duration': return s.length !== null || s.speed !== 1; case 'bounce': return s.bounce !== null; case 'group': return !!s.others.length; case 'stay': return !!s.muted.move; case 'code': return s.format !== 0; case 'wrong': return s.wrong; default: return false }
   }
   /** Can it be added here at all? */
@@ -374,6 +374,8 @@ export class Session {
   top(id: Key, max: number) { const h = this.state.home!; return id === 'radius' ? Math.max(max, Math.round(Math.min(h.w, h.h) / 2)) : max }
   /** Moves the pivot to an exact place. */
   turnAround = (x: number, y: number) => { if (this.state.mode !== 'playing') return; if (this.state.at === null) this.goTo(this.nearest()); this.set({ origin: [x, y] }); this.look(); this.save() };
+  /** Which way it is revealed. */
+  wiping = (wipe: Wipe) => { if (this.state.mode !== 'playing') return; this.remember(); this.set({ wipe }); if (this.state.at !== null) this.look(); this.save() };
   write = (p: { format?: number; code?: boolean }) => this.set(p);
   /** What a click would add: the outermost thing that isn't already part of this. */
   private friend(t: EventTarget | null): HTMLElement | null {
@@ -434,12 +436,12 @@ export class Session {
   }
 
   private async api(method: string, body?: unknown) { try { const r = await fetch('/__takes', { method, body: body ? JSON.stringify(body) : undefined }); if (r.ok) { const got = await r.json(); this.saved = got.count; this.last = got.last ?? this.last; this.set({}) } } catch { /* saving is a convenience */ } }
-  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, fade: s.fade, lead: s.lead, take: s.take, version: s.version, pauses: s.pauses, speed: s.speed, ...(s.length !== null && { length: s.length }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }), bounce: s.bounce, wrong: s.wrong, end: s.end, poses: s.poses, baked: s.baked, ...(LAYERS.some(q => s.hands[q]) && { layers: s.hands }), steps: s.steps, own: s.own, ...(s.others.length && { gap: s.gap, others: s.others.map(e => { const r = e.getBoundingClientRect(); return { name: e.dataset.piece, home: { x: r.x, y: r.y } } }) }), fadeIn: s.fadeIn, muted: s.muted, fadeOut: s.fadeOut }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, fade: s.fade, lead: s.lead, take: s.take, version: s.version, pauses: s.pauses, speed: s.speed, ...(s.length !== null && { length: s.length }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }), ...(s.wipe !== 'right' && { wipe: s.wipe }), bounce: s.bounce, wrong: s.wrong, end: s.end, poses: s.poses, baked: s.baked, ...(LAYERS.some(q => s.hands[q]) && { layers: s.hands }), steps: s.steps, own: s.own, ...(s.others.length && { gap: s.gap, others: s.others.map(e => { const r = e.getBoundingClientRect(); return { name: e.dataset.piece, home: { x: r.x, y: r.y } } }) }), fadeIn: s.fadeIn, muted: s.muted, fadeOut: s.fadeOut }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   /** Opens a saved take, from `?take=its-name`. Changing it saves a new one, so the old one stays as it was. */
   load = async (id: string) => {
     const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Saved & { name: string; home: Rect; wrong?: boolean; gap?: number; length?: number; chips?: FxId[]; others?: { name: string; home: Point }[] }, reading = understand(t.take); if (!reading || this.state.mode !== 'idle') return;
     const p = playOf(t), find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
-    await document.fonts.ready; this.select(el); const b = el.getBoundingClientRect(); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, take: t.take, reading, version: t.version, speed: t.speed, length: t.length ?? null, chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin, bounce: t.bounce, pauses: !!t.pauses, wrong: !!t.wrong, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, steps: p.steps!, own: p.own ?? this.looks(el), gap: t.gap ?? EMPTY.gap, others: (t.others ?? []).map(o => find(o.name, o.home)).filter((e, i, a) => e && e !== el && a.indexOf(e) === i), lead: p.lead, poses: p.poses!, baked: p.baked!, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
+    await document.fonts.ready; this.select(el); const b = el.getBoundingClientRect(); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, take: t.take, reading, version: t.version, speed: t.speed, length: t.length ?? null, chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin, wipe: t.wipe ?? EMPTY.wipe, bounce: t.bounce, pauses: !!t.pauses, wrong: !!t.wrong, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, steps: p.steps!, own: p.own ?? this.looks(el), gap: t.gap ?? EMPTY.gap, others: (t.others ?? []).map(o => find(o.name, o.home)).filter((e, i, a) => e && e !== el && a.indexOf(e) === i), lead: p.lead, poses: p.poses!, baked: p.baked!, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
   };
   /** Is there something inside that can be picked too? */
   get inner() { return !!this.el?.querySelector(PIECE) }

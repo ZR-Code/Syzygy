@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'bounce' | 'group' | 'stay' | 'code' | 'wrong' | 'saved';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'bounce' | 'group' | 'stay' | 'code' | 'wrong' | 'saved';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -18,6 +18,9 @@ export const SECTIONS: [string, Item[]][] = [
   ['Look', [
     { id: 'fadeIn', name: 'Fade in', what: 'Appears as it moves', words: 'opacity transparent show', plain: true },
     { id: 'fadeOut', name: 'Fade out', what: 'Disappears at the end', words: 'opacity transparent hide', plain: true },
+    { id: 'opacity', name: 'Opacity', what: 'Partly see-through, at any moment', words: 'transparent alpha fade', knobs: [{ key: 'opacity', name: 'Opacity', unit: '%', min: 0, max: 1, preset: 0.3 }] },
+    { id: 'reveal', name: 'Reveal', what: 'Uncovered from one side', words: 'clip path mask wipe curtain hide', knobs: [{ key: 'reveal', name: 'Hidden', unit: '%', min: 0, max: 100, preset: 100 }] },
+    { id: 'shadow', name: 'Shadow', what: 'Lifts off the page and lands', words: 'elevation depth raise box', knobs: [{ key: 'shadow', name: 'Height', unit: 'px', min: 0, max: 80, preset: 45 }] },
     { id: 'blur', name: 'Blur', what: 'Comes into focus', words: 'filter soft sharp', knobs: [{ key: 'blur', name: 'Blur', unit: 'px', min: 0, max: 24, preset: 10 }] },
     { id: 'corners', name: 'Corners', what: 'Rounder or sharper corners', words: 'border radius round pill', knobs: [{ key: 'radius', name: 'Corners', unit: 'px', min: 0, max: 24, preset: 40 }] },
     { id: 'color', name: 'Color', what: 'Changes from one color to another', words: 'background tint colour text' },

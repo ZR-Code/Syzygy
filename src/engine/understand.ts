@@ -253,8 +253,9 @@ const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
   scaleX: p => stretch(p, 'sideways'), scaleY: p => stretch(p, 'up and down'),
   rotateX: p => tilts(p, 'forward or back'), rotateY: p => tilts(p, 'to the side'), skewX: p => leans(p, 'sideways'), skewY: p => leans(p, 'up or down'),
   blur: p => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return first(p.track) > last(p.track) ? 'comes into focus' : last(p.track) ? 'goes out of focus' : `blurs by up to ${Math.max(...v)}px and back` },
+  shadow: p => (first(p.track) > last(p.track) ? 'comes down from above, with a shadow' : last(p.track) ? 'lifts up, with a shadow' : 'lifts up and comes down again, with a shadow'), reveal: p => (first(p.track) > 0 && last(p.track) <= 0 ? 'is revealed from one side' : last(p.track) > 0 ? 'is covered up' : 'is covered for a moment'),
   radius: () => 'changes how round its corners are', color: () => 'changes color',
-  opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
+  opacity: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b]; return a === b ? (a ? `fades to ${pct(Math.min(...v))} and back` : 'fades in and out') : a > b ? `fades ${b ? `to ${pct(b)}` : 'out'}` : `fades in${a ? ` from ${pct(a)}` : ''}` },
 };
 const most = (p: Part) => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return Math.round(Math.max(...v.map(Math.abs))) };
 const tilts = (p: Part, way: string) => `tilts up to ${most(p)}° ${way} in 3D`, leans = (p: Part, way: string) => `leans up to ${most(p)}° ${way}`;

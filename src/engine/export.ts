@@ -1,6 +1,6 @@
 // Writes an animation as code for Motion for React, as plain CSS, and as a note for a coding agent.
 import { NORMAL, PROPS, type Bezier, type Part, type Pose, type Spec, type Track } from './types.ts';
-import { EYE, first, INNER, last, settle, spring, still, total } from './play.ts';
+import { clip, EYE, first, INNER, last, settle, shadow, spring, still, total } from './play.ts';
 import { describe } from './understand.ts';
 
 const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
@@ -23,7 +23,7 @@ type Line = Part & { key: keyof Pose };
 const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, track: s[key], delay: s.wait ?? 0, duration: s.duration })), ...PROPS.flatMap(key => (s[key] ? [{ key, ...s[key], track: short(s[key].track) }] : []))].filter(l => !(still(l.track) && first(l.track) === NORMAL[l.key]));
 /** Where a value rests. Whole turns look like none. */
 const rests = (l: Line) => { const v = last(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
-const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100 }; // about how many px one unit moves an edge
+const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100, shadow: 1, reveal: 2 }; // about how many px one unit moves an edge
 
 /** Motion draws a spring as at most 50 straight steps. Would that be visibly off for this one? */
 function coarse({ track: k, key }: Line): boolean {
@@ -37,8 +37,8 @@ const order = (g: Group) => g.names.map((q, i) => `${i} ${q}`).join(', ');
 /** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
 const even = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : even(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'radius' && css ? px(v) : n(v);
-const called = (s: Spec, key: keyof Pose) => (key === 'color' ? s.paint! : key === 'blur' ? 'filter' : key === 'radius' ? 'borderRadius' : key);
+const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : even(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'shadow' ? shadow(v, s.cast) : key === 'reveal' ? clip(v, s.wipe) : key === 'radius' && css ? px(v) : n(v);
+const called = (s: Spec, key: keyof Pose) => (key === 'color' ? s.paint! : key === 'blur' ? 'filter' : key === 'shadow' ? s.cast!.on : key === 'reveal' ? 'clipPath' : key === 'radius' ? 'borderRadius' : key);
 
 /** What each part of a transform is called, as a CSS variable. */
 const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
@@ -49,7 +49,7 @@ function ordered(keys: (keyof Pose)[]): string | null {
 }
 
 export function toMotion(s: Spec, name = 'Card', group?: Group): string {
-  const C = pascal(name), use = lines(s), live = use.filter(l => !still(l.track)), shape = ordered(use.map(l => l.key)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number) => { const q = write(s, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return l.key === 'color' || l.key === 'blur' ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
+  const C = pascal(name), use = lines(s), live = use.filter(l => !still(l.track)), shape = ordered(use.map(l => l.key)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number) => { const q = write(s, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
   const rest = use.map(l => `${id(l)}: ${say(l, rests(l))}`).join(', '), t = live.map(l => transition(l, group, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l) === NORMAL[l.key]);
   const body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
   const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(s.origin ? [`transformOrigin: "${s.origin.map(v => `${n(v)}%`).join(' ')}"`] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
@@ -82,11 +82,11 @@ export function ${C}Motion(${group ? '{ order = 0, ...props }: HTMLMotionProps<"
 `;
 }
 
-/** A spring as a CSS linear() curve: only as many points as it takes to stay within 0.2%. */
+/** A spring as a CSS linear() curve: only as many points as it takes to stay within 0.12%. */
 export function springCurve(bounce: number, visual: number, duration: number): string {
   const N = 600, v = Array.from({ length: N + 1 }, (_, i) => spring(bounce, visual, (i / N) * duration)); v[N] = 1; const keep = new Set([0, N]);
-  const go = (a: number, b: number) => { let w = 0, at = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(v[i] - (v[a] + ((v[b] - v[a]) * (i - a)) / (b - a))); if (e > w) { w = e; at = i } } if (w > 0.002) { keep.add(at); go(a, at); go(at, b) } }; go(0, N);
-  return `linear(${[...keep].sort((a, b) => a - b).map(i => (i === 0 ? '0' : i === N ? '1' : `${n(v[i], 3)} ${n((i / N) * 100, 1)}%`)).join(', ')})`;
+  const go = (a: number, b: number) => { let w = 0, at = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(v[i] - (v[a] + ((v[b] - v[a]) * (i - a)) / (b - a))); if (e > w) { w = e; at = i } } if (w > 0.0012) { keep.add(at); go(a, at); go(at, b) } }; go(0, N);
+  return `linear(${[...keep].sort((a, b) => a - b).map(i => (i === 0 ? '0' : i === N ? '1' : `${n(v[i], 4)} ${n((i / N) * 100, 1)}%`)).join(', ')})`;
 }
 const cssEase = (e: Bezier) => (same(e, LINEAR) ? 'linear' : `cubic-bezier(${e.map(v => n(v, 2)).join(', ')})`), px = (v: number) => (v === 0 ? '0' : `${n(v)}px`);
 
@@ -114,9 +114,9 @@ export function toCss(s: Spec, name = 'Card', group?: Group): string {
     out.push(frames(id + '-y', s.y, v => `transform: translateY(${px(v)});`)); parts.push(run(id + '-y', s.y));
   }
   adds.push(...parts.map(() => (added ? 'add' : 'replace')));
-  const NAME = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color' };
+  const NAME = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color', shadow: 'shadow', reveal: 'reveal' };
   const fn = (key: keyof Pose, v: number) => `${key === inside.find(l => l.key === 'rotateX' || l.key === 'rotateY')?.key ? `perspective(${EYE}px) ` : ''}${key}(${n(v)}${key.startsWith('scale') ? '' : 'deg'})`; // the first tilt brings the depth for both
-  const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
+  const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'shadow' ? `${s.cast!.on === 'textShadow' ? 'text' : 'box'}-shadow: ${q}` : key === 'reveal' ? `clip-path: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
   for (const l of more) { const key = l.key as keyof typeof NAME; out.push(frames(`${id}-${NAME[key]}`, l.track, v => `${line(l.key, v)};`)); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
   const away = rest.x || rest.y, ends = more.filter(l => rests(l) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l))};`).join('') + (inside.some(l => rests(l) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
@@ -134,10 +134,10 @@ ${out.join('\n\n')}
 }
 
 export function toNote(s: Spec, name = 'Card', group?: Group): string {
-  const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '' }, u = (l: Line, v: number) => (l.key === 'color' ? s.palette![Math.round(v)] : `${n(v)}${UNITS[l.key]}`);
+  const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '', shadow: 'px', reveal: '%' }, u = (l: Line, v: number) => (l.key === 'color' ? s.palette![Math.round(v)] : l.key === 'reveal' && v < 0 ? '0%' : `${n(v)}${UNITS[l.key]}`);
   const rule = (l: Line) => { const k = l.track, wait = l.delay ? `starts after ${ms(l.delay)}, ` : ''; return wait + (k.kind === 'spring' ? `spring, visual duration ${ms(k.visual)}, bounce ${n(k.bounce, 2)}` : k.kind === 'ease' ? `one easing curve, cubic-bezier(${k.ease.map(v => n(v, 2)).join(', ')}), ${ms(l.duration)}` : `keyframes ${k.values.map((v, i) => `${u(l, v)} at ${n(k.times[i] * 100, 0)}%`).join(', ')}, ${ms(l.duration)}`) };
   const all = lines(s).filter(l => !still(l.track)), live = all.filter(l => l.key === 'x' || l.key === 'y'), a = live.map(rule), numbersOnly = (q: string) => q.replace(/-?[\d.]+px/g, '#'), one = live.length < 2 || (live[0].track.kind !== 'keys' && numbersOnly(a[0]) === numbersOnly(a[1]));
-  const from = `x ${n(first(s.x))}px, y ${n(first(s.y))}px`, to = `x ${n(last(s.x))}px, y ${n(last(s.y))}px`, WORD: Partial<Record<keyof Pose, string>> = { scale: 'Size', rotate: 'Rotation', opacity: 'Opacity', scaleX: 'Width, stretched', scaleY: 'Height, stretched', rotateX: `3D tilt, forward and back (rotateX, perspective ${EYE}px)`, rotateY: `3D tilt, side to side (rotateY, perspective ${EYE}px)`, skewX: 'Skew sideways', skewY: 'Skew up and down', blur: 'Blur', radius: 'Corner radius', color: s.paint === 'color' ? 'Text color' : 'Background color' };
+  const from = `x ${n(first(s.x))}px, y ${n(first(s.y))}px`, to = `x ${n(last(s.x))}px, y ${n(last(s.y))}px`, WORD: Partial<Record<keyof Pose, string>> = { scale: 'Size', rotate: 'Rotation', opacity: 'Opacity', scaleX: 'Width, stretched', scaleY: 'Height, stretched', rotateX: `3D tilt, forward and back (rotateX, perspective ${EYE}px)`, rotateY: `3D tilt, side to side (rotateY, perspective ${EYE}px)`, skewX: 'Skew sideways', skewY: 'Skew up and down', blur: 'Blur', shadow: 'Lifted off the page (its shadow falls 0.6 times as far, 1.2 times as soft)', reveal: `Hidden by a clip-path (it is revealed ${s.wipe === 'middle' ? 'from the middle' : `towards the ${({ right: 'right', left: 'left', down: 'bottom', up: 'top' } as Record<string, string>)[s.wipe ?? 'right']}`})`, radius: 'Corner radius', color: s.paint === 'color' ? 'Text color' : 'Background color' };
   const extra = all.filter(l => WORD[l.key]).map(l => `${WORD[l.key]}: from ${u(l, first(l.track))} to ${u(l, last(l.track))}. ${rule(l).replace(/^./, c => c.toUpperCase())}.\n`).join('');
   return `${describe(s, `The ${name.toLowerCase()}`)}
 ${live.length || !extra ? `Moves from (${from}) to (${to}), measured from its normal place on the page.
