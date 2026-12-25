@@ -46,6 +46,12 @@ After the first-time check:
 - What moves away from under the mouse needs a box around it that stays in place. The Motion code brings that box along, and the CSS says to add it.
 - In a group, "on hover" and "on press" work for each element by itself, so there is no order or spacing.
 
+## Out of the way
+The user asked how to hide the panel when it covers an element.
+- **Hide** makes the panel a small bar with play, the element's name and **Show panel**. The handles on the page keep working, and the bar takes you through the steps.
+- The panel fades while something on the page is dragged.
+- It goes to the top when it would cover the chosen element at the bottom. That is decided once per element, so it doesn't jump while it is used. An element tall enough to be under both places stays partly covered: Hide is for that.
+
 ## Left
 - A pause in the middle of a straight slide still joins into one smooth slide when pauses are removed. Only corners keep steps apart.
 - The outline with the handles moves, turns and grows with the element, but doesn't tilt or skew with it.

@@ -126,6 +126,9 @@ export class Session {
   private ownOf(el: HTMLElement): Own { let o = this.owns.get(el); if (!o) this.owns.set(el, (o = this.bare(el, () => this.looks(el)))); return o }
   /** The first one chosen, and the others. */
   private main: HTMLElement | null = null;
+  get chosen() { return this.main }
+  /** Something on the page is being dragged. */
+  get dragging() { return !!this.drag && (this.drag.moved || !!this.state.grip) }
   get members(): HTMLElement[] { return this.main ? [this.main, ...this.state.others] : [] }
   /** What it is called. Several with the same name are numbered as they are on the page. */
   label = (e: HTMLElement) => { const n = e.dataset.piece!, same = [...document.querySelectorAll<HTMLElement>(PIECE)].filter(q => q.dataset.piece === n); return this.members.filter(q => q.dataset.piece === n).length > 1 ? `${n} ${same.indexOf(e) + 1}` : n };

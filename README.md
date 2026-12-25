@@ -31,6 +31,7 @@ Open http://127.0.0.1:5180.
    - **Timing:** exact duration, bounce, delay, repeat (also back and forth) and a matching exit
    - **Looks:** fades, color and gradients, blur, shadow, corners, reveal and opacity
    - **Groups:** more elements in the order you choose, and one of them on its own
+   If the panel is in the way, **Hide** makes it a small bar. It also fades while you drag, and goes to the top when it would cover the element you picked.
 7. Pick a version and copy the code. **Show code** has React, CSS, GSAP and a note for an agent.
 8. Click anything else to animate it too. Every element keeps its animation.
 
