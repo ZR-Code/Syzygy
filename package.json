@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -p .",
-    "test:flow": "node test/flow.ts && node test/flow-poses.ts goals && node test/flow-poses.ts more && node test/flow-takes.ts && node test/flow-parts.ts && node test/flow-add.ts && node test/flow-more.ts && node test/flow-color.ts",
+    "test:flow": "node test/flow.ts && node test/flow-poses.ts goals && node test/flow-poses.ts more && node test/flow-takes.ts && node test/flow-parts.ts && node test/flow-add.ts && node test/flow-more.ts && node test/flow-color.ts && node test/flow-easy.ts",
     "tune": "node test/hands.ts tune",
     "test": "tsc -p . && node test/engine.test.ts && node test/layers.test.ts && node test/parts.test.ts && node test/exit.test.ts && node test/exports.ts moves && node test/exports.ts layers && node test/exports.ts parts && node test/exports.ts more && node test/exports.ts exits"
   },

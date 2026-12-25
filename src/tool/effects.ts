@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -10,39 +10,41 @@ export const SECTIONS: [string, Item[]][] = [
   ['Shape', [
     { id: 'size', name: 'Size', what: 'Grows or shrinks', words: 'scale zoom bigger smaller pop pulse', knobs: [{ key: 'scale', name: 'Size', unit: '%', min: 0, max: 2, preset: 0.6 }] },
     { id: 'angle', name: 'Angle', what: 'Turns, like a wheel', words: 'rotate rotation spin wobble turn', knobs: [{ key: 'rotate', name: 'Angle', unit: '°', min: -180, max: 180, preset: -20 }] },
+    { id: 'tilt', name: 'Tilt', what: 'Turns away from you in 3D', words: '3d rotatex rotatey perspective flip depth card', drag: true, knobs: [{ key: 'rotateX', name: 'Forward and back', unit: '°', min: -90, max: 90, preset: 50 }, { key: 'rotateY', name: 'Side to side', unit: '°', min: -90, max: 90, preset: 0 }] },
     { id: 'stretch', name: 'Stretch', what: 'Wider or taller on its own', words: 'scale width height squash squeeze', knobs: [{ key: 'scaleX', name: 'Width', unit: '%', min: 0, max: 2, preset: 1.3 }, { key: 'scaleY', name: 'Height', unit: '%', min: 0, max: 2, preset: 0.7 }] },
     { id: 'skew', name: 'Skew', what: 'Leans to one side', words: 'shear slant italic', drag: true, knobs: [{ key: 'skewX', name: 'Sideways', unit: '°', min: -45, max: 45, preset: -20 }, { key: 'skewY', name: 'Up and down', unit: '°', min: -45, max: 45, preset: 0 }] },
-    { id: 'tilt', name: 'Tilt', what: 'Turns away from you in 3D', words: 'rotatex rotatey perspective flip depth card', drag: true, knobs: [{ key: 'rotateX', name: 'Forward and back', unit: '°', min: -90, max: 90, preset: 50 }, { key: 'rotateY', name: 'Side to side', unit: '°', min: -90, max: 90, preset: 0 }] },
     { id: 'pivot', name: 'Pivot', what: 'The point it grows and turns around', words: 'origin anchor center corner hinge' },
-  ]],
-  ['Look', [
-    { id: 'fadeIn', name: 'Fade in', what: 'Appears as it moves', words: 'opacity transparent show', plain: true },
-    { id: 'fadeOut', name: 'Fade out', what: 'Disappears at the end', words: 'opacity transparent hide', plain: true },
-    { id: 'opacity', name: 'Opacity', what: 'Partly see-through, at any moment', words: 'transparent alpha fade', knobs: [{ key: 'opacity', name: 'Opacity', unit: '%', min: 0, max: 1, preset: 0.3 }] },
-    { id: 'reveal', name: 'Reveal', what: 'Uncovered from one side', words: 'clip path mask wipe curtain hide', knobs: [{ key: 'reveal', name: 'Hidden', unit: '%', min: 0, max: 100, preset: 100 }] },
-    { id: 'shadow', name: 'Shadow', what: 'Lifts off the page and lands', words: 'elevation depth raise box', knobs: [{ key: 'shadow', name: 'Height', unit: 'px', min: 0, max: 80, preset: 45 }] },
-    { id: 'blur', name: 'Blur', what: 'Comes into focus', words: 'filter soft sharp', knobs: [{ key: 'blur', name: 'Blur', unit: 'px', min: 0, max: 24, preset: 10 }] },
-    { id: 'corners', name: 'Corners', what: 'Rounder or sharper corners', words: 'border radius round pill', knobs: [{ key: 'radius', name: 'Corners', unit: 'px', min: 0, max: 24, preset: 40 }] },
-    { id: 'color', name: 'Color', what: 'Changes from one color to another', words: 'background tint colour text' },
+    { id: 'strength', name: 'Strength', what: 'All of it subtler or stronger', words: 'intensity amount scale more less calm softer bigger distance' },
+    { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
   ]],
   ['Timing', [
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
+    { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
     { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
     { id: 'repeat', name: 'Repeat', what: 'Again and again, or back and forth', words: 'loop infinite forever alternate reverse yoyo times' },
-    { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
-  ]],
-  ['Whole animation', [
     { id: 'exit', name: 'Exit', what: 'A matching way out, which you can change', words: 'leave out close dismiss hide reverse unmount end', plain: true },
-    { id: 'strength', name: 'Strength', what: 'All of it subtler or stronger', words: 'intensity amount scale more less calm softer bigger distance' },
+  ]],
+  ['Looks', [
+    { id: 'fadeIn', name: 'Fade in', what: 'Appears as it moves', words: 'opacity transparent show', plain: true },
+    { id: 'color', name: 'Color', what: 'One color, or a gradient', words: 'gradient gradation blend background tint colour text' },
+    { id: 'blur', name: 'Blur', what: 'Comes into focus', words: 'filter soft sharp', knobs: [{ key: 'blur', name: 'Blur', unit: 'px', min: 0, max: 24, preset: 10 }] },
+    { id: 'shadow', name: 'Shadow', what: 'Lifts off the page and lands', words: 'elevation depth raise box', knobs: [{ key: 'shadow', name: 'Height', unit: 'px', min: 0, max: 80, preset: 45 }] },
+    { id: 'fadeOut', name: 'Fade out', what: 'Disappears at the end', words: 'opacity transparent hide', plain: true },
+    { id: 'corners', name: 'Corners', what: 'Rounder or sharper corners', words: 'border radius round pill', knobs: [{ key: 'radius', name: 'Corners', unit: 'px', min: 0, max: 24, preset: 40 }] },
+    { id: 'reveal', name: 'Reveal', what: 'Uncovered from one side', words: 'clip path mask wipe curtain hide', knobs: [{ key: 'reveal', name: 'Hidden', unit: '%', min: 0, max: 100, preset: 100 }] },
+    { id: 'opacity', name: 'Opacity', what: 'Partly see-through, at any moment', words: 'transparent alpha fade', knobs: [{ key: 'opacity', name: 'Opacity', unit: '%', min: 0, max: 1, preset: 0.3 }] },
+  ]],
+  ['Groups', [
     { id: 'group', name: 'More elements', what: 'Others do the same, one after another', words: 'group stagger several list together add others' },
     { id: 'solo', name: 'One on its own', what: 'Change one of them, the others stay', words: 'single individual separate different override element' },
-    { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
-  ]],
-  ['Code and takes', [
-    { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
-    { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
-    { id: 'saved', name: 'Saved takes', what: 'See how many there are, or delete them', words: 'delete forget history privacy' },
   ]],
 ];
-export const ITEMS = SECTIONS.flatMap(s => s[1]), item = (id: FxId) => ITEMS.find(q => q.id === id)!;
-export const find = (q: string): [string, Item[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); return SECTIONS.map(([t, all]): [string, Item[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };
+/** Not effects. They are at the foot of the list, and the search finds them. */
+export const REST: Item[] = [
+  { id: 'over', name: 'Start over', what: 'Takes this animation away', words: 'reset clear delete remove restart', plain: true },
+  { id: 'saved', name: 'Saved takes', what: 'See how many there are, or delete them', words: 'delete forget history privacy' },
+  { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
+  { id: 'code', name: 'Code', what: 'Copy as Motion, CSS or a note for your agent', words: 'export format show react css motion agent' },
+];
+export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
+export const find = (q: string): [string, Item[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); return [...SECTIONS, ...(w.length ? [['Other', REST] as [string, Item[]]] : [])].map(([t, all]): [string, Item[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };
