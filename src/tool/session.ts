@@ -1,15 +1,15 @@
 // The whole flow: pick, set the start, perform, watch, adjust. Moves elements directly, so nothing waits for React.
 import type { Point, Sample, Spec, Take, VersionId } from '../engine/types.ts';
 import { at, total } from '../engine/play.ts';
-import { adjust, understand } from '../engine/understand.ts';
+import { adjust, understand, type Reading } from '../engine/understand.ts';
 
 export type Mode = 'idle' | 'picked' | 'ready' | 'acting' | 'playing';
 type Rect = { x: number; y: number; w: number; h: number };
 export type State = {
-  mode: Mode; name: string; home: Rect | null; start: Point; take: Take | null; versions: Record<VersionId, Spec> | null;
+  mode: Mode; name: string; home: Rect | null; start: Point; take: Take | null; reading: Reading | null; pauses: boolean;
   version: VersionId; speed: number; bounce: number | null; wrong: boolean; note: string; id: string; hover: { rect: Rect; name: string } | null; placing: boolean; landing: boolean;
 };
-const EMPTY: State = { mode: 'idle', name: '', home: null, start: { x: 0, y: 0 }, take: null, versions: null, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, placing: false, landing: false };
+const EMPTY: State = { mode: 'idle', name: '', home: null, start: { x: 0, y: 0 }, take: null, reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, placing: false, landing: false };
 const PIECE = '[data-piece]';
 
 export class Session {
@@ -21,7 +21,7 @@ export class Session {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } };
   get = () => this.state;
   private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
-  get spec(): Spec | null { const s = this.state; return s.versions ? adjust(s.versions[s.version], s.speed, s.bounce) : null }
+  get spec(): Spec | null { const s = this.state, v = s.reading && ((s.pauses && s.reading.kept) || s.reading.joined); return v ? adjust(v[s.version], s.speed, s.bounce) : null }
 
   attach() {
     const on = <K extends keyof WindowEventMap>(k: K, f: (e: WindowEventMap[K]) => void, o: AddEventListenerOptions = { capture: true }) => { window.addEventListener(k, f, o); this.offs.push(() => window.removeEventListener(k, f, o)) };
@@ -48,7 +48,7 @@ export class Session {
 
   private remember(s = this.state) { this.past.push({ s: { ...s, hover: null, placing: false, landing: false }, el: this.el }); if (this.past.length > 100) this.past.shift(); this.future = [] }
   private restore(from: typeof this.past, to: typeof this.past) {
-    const b = from.pop(); if (!b) return; this.cancelDrag(); to.push({ s: this.state, el: this.el }); if (b.el !== this.el) this.select(b.el); this.state = b.s; this.set({}); this.show();
+    const b = from.pop(); if (!b) return; this.cancelDrag(); to.push({ s: this.state, el: this.el }); if (b.el !== this.el) this.select(b.el); this.state = b.s; this.set({}); this.show(); if (b.s.mode === 'playing') this.save();
   }
   undo = () => this.restore(this.past, this.future);
   redo = () => this.restore(this.future, this.past);
@@ -106,10 +106,10 @@ export class Session {
     const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); this.sample(e); this.drag = null; const s = this.state;
     const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
     if (d.kind === 'place') { if (!d.moved) { this.state = { ...d.before, placing: false }; this.set({}); return } this.remember(d.before); this.set({ mode: 'ready', placing: false, start: { x: Math.round(s.start.x), y: Math.round(s.start.y) } }); this.put(this.state.start); return }
-    const take: Take = { samples: d.samples, entrance: this.lands(d.samples) }, versions = d.moved ? understand(take) : null;
-    if (!versions) { this.state = { ...d.before, landing: false, note: d.moved ? 'That was too small to read. Move it a little further.' : d.before.note }; this.set({}); this.show(); return }
+    const take: Take = { samples: d.samples, entrance: this.lands(d.samples) }, reading = d.moved ? understand(take) : null;
+    if (!reading) { this.state = { ...d.before, landing: false, note: d.moved ? 'That was too small to read. Move it a little further.' : d.before.note }; this.set({}); this.show(); return }
     this.remember(d.before); this.released = { x: e.clientX, y: e.clientY }; this.left = false; const now = new Date();
-    this.set({ mode: 'playing', take, versions, speed: 1, bounce: null, wrong: false, note: '', landing: false, id: `${now.toISOString().replace(/[^\dT]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}` }); this.play(); this.save(0);
+    this.set({ mode: 'playing', take, reading, pauses: false, speed: 1, bounce: null, wrong: false, note: '', landing: false, id: `${now.toISOString().replace(/[^\dT]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}` }); this.play(); this.save(0);
   };
 
   private cancelDrag() { const d = this.drag; if (!d) return false; this.drag = null; this.ignoreClick(400); this.state = { ...d.before, placing: false, landing: false }; this.set({}); this.show(); return true }
@@ -117,7 +117,8 @@ export class Session {
   startHere = () => { if (this.state.mode !== 'picked') return; this.remember(); this.set({ mode: 'ready', start: { x: 0, y: 0 } }); this.put(this.state.start) };
   again = () => { if (this.state.mode !== 'playing') return; this.remember(); this.set({ mode: 'ready' }); this.show() };
   moveStart = () => { if (this.state.mode !== 'playing' && this.state.mode !== 'ready') return; this.remember(); this.set({ mode: 'picked' }); this.put(this.state.start) };
-  choose = (version: VersionId) => { if (!this.state.versions || version === this.state.version) return; this.remember(); this.set({ version, bounce: null, speed: 1 }); this.began = performance.now(); this.save() };
+  choose = (version: VersionId) => { if (!this.state.reading || version === this.state.version) return; this.remember(); this.set({ version, bounce: null, speed: 1 }); this.began = performance.now(); this.save() };
+  keepPauses = (pauses: boolean) => { if (this.state.mode !== 'playing' || !this.state.reading?.kept || pauses === this.state.pauses) return; this.remember(); this.set({ pauses }); this.began = performance.now(); this.save() };
   grab = () => this.remember();
   tune = (p: { speed?: number; bounce?: number }) => { this.set(p); this.save() };
   mark = () => { this.set({ wrong: !this.state.wrong }); this.save(0) };
@@ -127,7 +128,7 @@ export class Session {
     const k = e.key.toLowerCase();
     if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return }
     if (e.metaKey || e.ctrlKey) return;
-    if (k === 'escape') this.escape(); else if (k === '1') this.choose('clean'); else if (k === '2') this.choose('close'); else if (k === '3') this.choose('snappy'); else if (k === 's') this.startHere(); else if (k === 'r') this.again(); else return; e.preventDefault();
+    if (k === 'escape') this.escape(); else if (k === '1') this.choose('clean'); else if (k === '2') this.choose('close'); else if (k === '3') this.choose('snappy'); else if (k === 's') this.startHere(); else if (k === 'r') this.again(); else if (k === 'p') this.keepPauses(!this.state.pauses); else return; e.preventDefault();
   };
 
   /** Plays the chosen version over and over, with a short rest at each end. */
@@ -137,6 +138,6 @@ export class Session {
   }
 
   private async api(method: string, body?: unknown) { try { const r = await fetch('/__takes', { method, body: body ? JSON.stringify(body) : undefined }); if (r.ok) { this.saved = (await r.json()).count; this.set({}) } } catch { /* saving is a convenience */ } }
-  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, take: s.take, version: s.version, speed: s.speed, bounce: s.bounce, wrong: s.wrong }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, take: s.take, version: s.version, pauses: s.pauses, speed: s.speed, bounce: s.bounce, wrong: s.wrong }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   forget = () => this.api('DELETE');
 }

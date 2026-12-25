@@ -46,7 +46,9 @@ function Playing({ s, open, setOpen }: { s: State; open: boolean; setOpen: (v: b
     <div className="playing">
       <div className="heard"><p role="status">{describe(spec, `The ${s.name.toLowerCase()}`)}</p>
         <div className="row"><button className="quiet" onClick={session.again}>Act it again <Key>R</Key></button><button className="quiet" aria-pressed={s.wrong} onClick={session.mark}>{s.wrong ? 'Marked as misunderstood' : 'Not what I meant'}</button></div></div>
-      <div className="versions" role="radiogroup" aria-label="Version">{VERSIONS.map(([id, title, sub], i) => <button key={id} role="radio" aria-checked={s.version === id} onClick={() => session.choose(id)}><b>{title}</b><Key>{i + 1}</Key><small>{sub}</small></button>)}</div>
+      <div className="pick"><div className="versions" role="radiogroup" aria-label="Version">{VERSIONS.map(([id, title, sub], i) => <button key={id} role="radio" aria-checked={s.version === id} onClick={() => session.choose(id)}><b>{title}</b><Key>{i + 1}</Key><small>{sub}</small></button>)}</div>
+        {s.reading?.kept && <div className="pauses" role="radiogroup" aria-label="Pauses"><span>Pauses</span>{[false, true].map(on => <button key={String(on)} role="radio" aria-checked={s.pauses === on} onClick={() => session.keepPauses(on)}>{on ? 'On' : 'Off'}</button>)}<Key>P</Key></div>}
+      </div>
       <div className="sliders">
         <Slider label="Speed" value={Math.log2(s.speed)} shown={T < 1 ? `${Math.round(T * 1000)} ms` : `${T.toFixed(2)} s`} min={-2} max={3} step={0.05} set={v => session.tune({ speed: 2 ** v })} />
         <Slider label="Bounce" value={bounce} shown={`${Math.round(bounce * 100)}%`} min={0} max={0.8} step={0.01} set={v => session.tune({ bounce: v })} />

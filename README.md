@@ -21,7 +21,7 @@ Open http://127.0.0.1:5180.
 2. Grab it again and act out the movement. Go as slowly as you like.
 3. Pick a version with **1**, **2** or **3**, adjust Speed and Bounce, and copy the code.
 
-**R** acts it again, **Escape** cancels, **⌘Z** undoes.
+**P** keeps or removes pauses, when there are any. They are removed at first. **R** acts it again, **Escape** cancels, **⌘Z** undoes.
 
 Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them.
 

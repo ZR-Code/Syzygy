@@ -60,11 +60,27 @@ export function turns(v: number[], lim: number): number[] {
   out.push(v.length - 1); return [...new Set(out)];
 }
 
-export function keys(v: number[], nodes: number[], simple: boolean): { track: Extract<Track, { kind: 'keys' }>; e: number } {
-  const last = v.length - 1, size = Math.max(...v) - Math.min(...v) || 1, values = nodes.map(i => v[i]), times = nodes.map(i => (simple ? r05(i / last) : r2(i / last)));
+/** An easing that enters and leaves a stretch at given speeds (as a multiple of its average speed). Null leaves that end free. */
+function fitFlow(v: number[], enter: number | null, leave: number | null): Bezier {
+  const from = v[0], d = v[v.length - 1] - from, to01 = (q: number) => Math.min(1, Math.max(0.2, q)), y = (q: number) => Math.min(1.7, Math.max(-0.7, q));
+  // A handle's slope is the speed there. If it would leave the allowed range, the handle gets shorter, so the slope stays right. It is never so short that the change of speed looks sudden.
+  const arm = (x: number, slope: number) => { const k = Math.min(to01(x), slope > 0 ? 1.7 / slope : slope < 0 ? -0.7 / slope : 1); return [k, k * slope] };
+  const make = (p: number[]): Bezier => { const a = enter === null ? [Math.min(1, Math.max(0, p[0])), y(p[1])] : arm(p[0], enter), b = leave === null ? [1 - Math.min(1, Math.max(0, p[2])), y(p[3])] : arm(1 - p[2], leave).map(q => 1 - q); return [a[0], a[1], b[0], b[1]] };
+  const cost = (p: number[]) => gap(v, u => from + d * bezier(make(p), u), Math.abs(d)) + [p[0], p[2]].reduce((s, q) => s + Math.max(0, -q, q - 1), 0);
+  const got = [[0.33, 0.33, 0.67, 0.67], [0.5, 0, 0.5, 1], [0.2, 0.6, 0.8, 0.4]].map(p => search(cost, [p[0], p[1], leave === null ? 1 - p[2] : p[2], p[3]], [0.1, 0.1, -0.1, -0.1])).sort((a, b) => a.e - b.e)[0];
+  return make(got.p).map(q => Math.round(q * 1000) / 1000 + 0) as Bezier;
+}
+
+/** `flow` keeps the speed the same on both sides of every keyframe, so the pieces read as one movement. */
+export function keys(v: number[], nodes: number[], simple: boolean, flow = false): { track: Extract<Track, { kind: 'keys' }>; e: number } {
+  const last = v.length - 1, size = Math.max(...v) - Math.min(...v) || 1, values = nodes.map(i => v[i]), times = nodes.map(i => (simple && !flow ? r05(i / last) : r2(i / last)));
   for (let i = 1; i < times.length; i++) if (times[i] <= times[i - 1]) times[i] = r2(times[i - 1] + 0.02);
   times[times.length - 1] = 1; for (let i = times.length - 2; i > 0; i--) if (times[i] >= times[i + 1]) times[i] = r2(times[i + 1] - 0.02);
-  const eases = nodes.slice(1).map((b, i) => Math.abs(v[b] - v[nodes[i]]) < size * 0.03 ? ([0, 0, 1, 1] as Bezier) : fitEase(v.slice(nodes[i], b + 1), simple).ease);
+  const speed = nodes.map((i, q) => { if (!q || i === last) return null; const l = v[i] - v[nodes[q - 1]], r = v[nodes[q + 1]] - v[i], a = Math.max(0, i - 8), b = Math.min(last, i + 8), s = ((v[b] - v[a]) / (b - a)) * last; return l * r <= 0 || s * l <= 0 ? 0 : s });
+  const eases = nodes.slice(1).map((b, i) => {
+    const part = v.slice(nodes[i], b + 1), d = v[b] - v[nodes[i]]; if (Math.abs(d) < size * 0.03) return [0, 0, 1, 1] as Bezier; if (!flow) return fitEase(part, simple).ease;
+    const rel = (q: number | null) => (q === null ? null : (q * (times[i + 1] - times[i])) / d); return fitFlow(part, rel(speed[i]), rel(speed[i + 1]));
+  });
   const track = { kind: 'keys' as const, values, times, eases };
   return { track, e: gap(v, u => trackAt(track, u, 1), size) };
 }

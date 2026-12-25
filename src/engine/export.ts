@@ -19,6 +19,12 @@ function transition(k: Track, duration: number): string {
 }
 const axes = (s: Spec) => (['x', 'y'] as const).filter(a => !(still(s[a]) && first(s[a]) === 0));
 
+/** Motion draws a spring as at most 50 straight steps. Would that be visibly off for this one? */
+function coarse(k: Track): boolean {
+  if (k.kind !== 'spring') return false; const T = settle(k.bounce, k.visual), n = Math.max(2, Math.min(50, Math.ceil(T * 100))), v = (i: number) => spring(k.bounce, k.visual, (i / n) * T); let w = 0;
+  for (let i = 0; i < n; i++) for (const u of [0.25, 0.5, 0.75]) w = Math.max(w, Math.abs(v(i + u) - v(i) - (v(i + 1) - v(i)) * u)); return w * Math.abs(k.to - k.from) > 1;
+}
+
 export function toMotion(s: Spec, name = 'Card'): string {
   const C = pascal(name), use = axes(s), live = use.filter(a => !still(s[a])), start = use.map(a => `${a}: ${n(first(s[a]))}`).join(', '), end = use.map(a => `${a}: ${goal(s[a])}`).join(', ');
   const rest = use.map(a => `${a}: ${n(last(s[a]))}`).join(', '), t = live.map(a => transition(s[a], s.duration)), one = t.every(q => q === t[0]), fromHome = use.every(a => first(s[a]) === 0);
@@ -29,8 +35,8 @@ import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
 const moves = {
   initial: { ${start} },
   animate: { ${end} },
-  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${one ? '' : `
-  // Keeps the curve exact. Without this, Motion simplifies it to a few straight lines.
+  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${one && !live.some(a => coarse(s[a])) ? '' : `
+  // Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
   onUpdate: () => {},`}
 } satisfies HTMLMotionProps<"div">;
 

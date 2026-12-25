@@ -14,4 +14,4 @@ const takes = (): Plugin => ({ name: 'takes', configureServer(server) {
     let b = ''; q.on('data', d => { b += d; if (b.length > 5e6) q.destroy() }).on('end', () => { try { const t = JSON.parse(b); if (!/^[\w-]{1,60}$/.test(t.id)) return end(400, {}); writeFileSync(path.join(dir, t.id + '.json'), JSON.stringify(t)); end(200, { count: files().length }) } catch { end(400, {}) } });
   });
 } });
-export default defineConfig({ plugins: [react(), takes()], server: { host: '127.0.0.1', port: 5180, strictPort: true }, clearScreen: false });
+export default defineConfig({ plugins: [react(), takes()], server: { host: '127.0.0.1', port: 5180, strictPort: true, watch: { ignored: ['**/tmp-export-*/**', '**/.syzygy/**', '**/test/**'] } }, clearScreen: false });
