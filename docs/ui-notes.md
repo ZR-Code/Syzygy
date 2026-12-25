@@ -3,6 +3,9 @@
 The feel is approved. The screen still needs work, but nothing here changes until the comparison is finished.
 Each note says who noticed it. Notes from the comparison attempts go at the bottom.
 
+## Fix next
+- **Size and angle only change while something moves.** Syzygy can't change them before a movement starts or after it ends, so "grow in place, then move" and "land, then sway straight" can't be made. It drops the wait before a movement, and the last pose always sits where the movement ends. Two of the six comparison animations were replaced because of it.
+
 ## Said by the user
 - The UI still needs work overall. (After trying the poses version.)
 - Earlier versions weren't intuitive: Option, separate recording keys and a multi-row track panel. Don't bring them back.
