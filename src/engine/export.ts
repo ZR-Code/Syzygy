@@ -5,6 +5,7 @@ import { even } from './layers.ts';
 import { describe } from './understand.ts';
 import { complete, returns, roams, type Trigger } from './trigger.ts';
 import { gsapBody, gsapHead, toGsap } from './gsap.ts';
+import { answers, boxed, cssBoth, motionBoth, weave, type Also } from './both.ts';
 import { alike, css as paint, draw, isFill, placed, read } from './paint.ts';
 
 export const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
@@ -13,7 +14,7 @@ export const pascal = (s: string) => s.replace(/(^|[^a-z0-9]+)([a-z0-9])/gi, (_,
 
 /** A key-framed value that begins or rests at one place is written once. */
 const jsEase = (e: Bezier) => (same(e, LINEAR) ? '"linear"' : `[${e.map(v => n(v, 2)).join(', ')}]`);
-function transition({ track: k, duration, delay }: Part, group: Group | undefined, s: Spec, text = false, /** It can turn round halfway. Then a spring begins without what is left of the speed it had, or it would first go the wrong way. */ turns = false): string {
+export function transition({ track: k, duration, delay }: Part, group: Group | undefined, s: Spec, text = false, /** It can turn round halfway. Then a spring begins without what is left of the speed it had, or it would first go the wrong way. */ turns = false): string {
   const again = s.loop ? `, repeat: ${s.loop.times ? s.loop.times - 1 : 'Infinity'}${s.loop.back ? ', repeatType: "reverse"' : ''}` : ''; const after = group ? `${delay ? `${sec(delay)} + ` : ''}order * ${sec(group.gap)}` : sec(delay), wait = delay || group ? `delay: ${after}, ` : '';
   if (k.kind === 'spring') return `{ type: "spring", ${wait}visualDuration: ${sec(k.visual)}, bounce: ${n(k.bounce, 2)}${turns ? ', velocity: 0' : ''}${text ? ', restDelta: 0.02, restSpeed: 0.02' : ''} }`; // a spring on a value with a unit would stop too early
   if (k.kind === 'ease') return `{ ${wait}duration: ${sec(duration)}, ease: ${jsEase(k.ease)}${again} }`;
@@ -28,11 +29,11 @@ const lines = (s: Spec): Line[] => [...(['x', 'y'] as const).map(key => ({ key, 
 /** One of them, even when it does nothing. */
 export const lineOf = (q: Spec, k: keyof Pose): Line | undefined => lines(q).find(l => l.key === k) ?? (k === 'x' || k === 'y' ? { key: k, track: q[k], delay: (q.wait ?? 0) + (q.delay ?? 0), duration: q.duration } : q[k] && { key: k, ...q[k], delay: q[k].delay + (q.delay ?? 0), track: short(q[k].track) });
 /** Where a value rests. Whole turns look like none. */
-const rests = (l: Line, s: Spec) => { const v = stop(s) ? last(l.track) : first(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
+export const rests = (l: Line, s: Spec) => { const v = stop(s) ? last(l.track) : first(l.track); return l.key.startsWith('rotate') && v % 360 === 0 ? 0 : v };
 const REACH: Pose = { x: 1, y: 1, scale: 200, rotate: 2.6, opacity: 100, scaleX: 200, scaleY: 200, rotateX: 2.6, rotateY: 2.6, skewX: 2.6, skewY: 2.6, blur: 4, radius: 1, color: 100, shadow: 1, reveal: 2 }; // about how many px one unit moves an edge
 
 /** Motion draws a spring as at most 50 straight steps. Would that be visibly off for this one? */
-function coarse({ track: k, key }: Line): boolean {
+export function coarse({ track: k, key }: Line): boolean {
   if (k.kind !== 'spring') return false; const T = settle(k.bounce, k.visual), n = Math.max(2, Math.min(50, Math.ceil(T * 100))), v = (i: number) => spring(k.bounce, k.visual, (i / n) * T); let w = 0;
   for (let i = 0; i < n; i++) for (const u of [0.25, 0.5, 0.75]) w = Math.max(w, Math.abs(v(i + u) - v(i) - (v(i + 1) - v(i)) * u)); return w * Math.abs(k.to - k.from) * REACH[key] > 1;
 }
@@ -74,7 +75,8 @@ function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else th
 
 /** What starts it, in one line for whoever reads the code. */
 export const START: Partial<Record<Trigger, string>> = { hover: 'It plays every time the mouse comes to it.', press: 'It plays every time it is pressed.', view: 'It plays once, when it scrolls into view.', open: 'It plays when it opens, and leaves when it closes: set `open`.' };
-export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load'): string {
+export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load', also?: Also | null): string {
+  if (also) return motionBoth(from, name, group, goes, when, also);
   const [spec, exit0] = matched(from, goes), turns = when === 'open' && !!exit0, both = !!exit0 && (turns || returns(when)), whole = both ? complete(spec, exit0) : spec, s = whole.loop ? even(whole) : whole, exit = turns ? complete(exit0, spec) : exit0, all = turns ? [...new Set([...lines(s), ...lines(exit!)].map(l => l.key))] : [], out = turns ? all.map(k => ({ ...lineOf(exit!, k)!, jump: leaving(s, exit!).some(l => l.key === k && l.jump) })) : exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
   // With a written-out transform, everything in it needs a value from the start.
   const extra = turns ? all.filter(k => !lines(s).some(q => q.key === k)).map(k => lineOf(s, k)!) : shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
@@ -254,7 +256,7 @@ function gradient(id: string, palette: string[]) {
 }
 
 /** The rules of one animation. `id` is what its keyframes are called. */
-function rules(spec: Spec, id: string, group?: Group) {
+export function rules(spec: Spec, id: string, group?: Group) {
   const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0; const fill = filled(s) ? gradient(id, s.palette!) : null;
   const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} both` };
   const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
@@ -346,8 +348,11 @@ ${when === 'open' ? `  // The button that opens and closes it.
 }`;
   }
 }
-export function toCss(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load'): string {
-  const [spec, exit] = matched(from, goes), id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
+/** The animations of one rule. `mix` says for each of them whether it adds up with the others. */
+export const list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${q.adds.includes('add') ? q.adds.join(', ') : 'replace'};` : ''}`;
+export function toCss(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load', also?: Also | null): string {
+  if (also) return cssBoth(from, name, group, goes, when, also);
+  const [spec, exit] = matched(from, goes), id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin;
   const text = group?.text, it = text ? ` .${id}-${text.by}` : '', waits = returns(when), box = !text && (when === 'hover' || when === 'view') && roams(spec, exit), paused = waits || when === 'view', ways = `It plays ${when === 'hover' ? 'while the mouse is on it' : 'while it is pressed'}, and goes back when that ends.`;
   return `/* ${describe(spec, whom(name, group))}${waits && b ? `\n   ${ways}` : START[when] ? `\n   ${START[when]!.replace(': set `open`', '')}` : ''} */${text ? `
 /* CSS can’t split text by itself. Add this script to the page${when === 'load' ? '' : ', before the other one'}:
@@ -387,19 +392,29 @@ ${[...a.out, ...(b?.out ?? [])].join('\n\n')}
 }
 
 const STARTS: Record<Trigger, string> = { load: '', hover: 'It starts when the mouse comes to it', press: 'It starts when it is pressed (also with Enter)', view: 'It starts when 30% of it has scrolled into view, only the first time.\n', open: 'It starts when it opens.\n' };
-export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null, when: Trigger = 'load'): string {
+export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null, when: Trigger = 'load', also?: Also | null): string {
+  if (also) return noteBoth(spec, name, group, exit, when, also);
   const waits = returns(when), early = waits && exit; return `${group?.text ? `${whom(name, group)} does this, ${ms(group.gap)} after the one before. Split the text into ${group.text.by}s, each an inline-block, and keep the spaces between words as they are.${group.text.by === 'letter' ? ' Keep the letters of a word together on one line, and give screen readers the whole text.' : ''}\n` : ''}${about(spec, name)}
 ${STARTS[when]}${waits ? `${exit ? `. Until then it stays at its start. When ${when === 'hover' ? 'the mouse leaves' : 'it is let go'} it goes back there, also from halfway, from wherever it is` : ', and plays to its end every time. Starting again begins from its start'}.${when === 'hover' && roams(spec, exit) ? ' It moves away from under the mouse, so a box around it that stays in place has to notice the mouse.' : ''}\n` : ''}${when === 'view' && roams(spec) ? 'It waits away from its place, so watch a box around it that stays in place.\n' : ''}${exit ? `${early ? 'On its way back:' : `On its way out, before it is removed:`} ${about(exit, name).replace(/^./, c => c.toLowerCase())}\n` : ''}${group && !group.text ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${turnBy(group)}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show ${waits ? 'each state at once' : 'the end position'}${exit && !waits ? ', and remove it at once when it leaves' : ''}.
 `;
 }
+function noteBoth(from: Spec, name: string, group: Group | undefined, out: Spec | null | undefined, when: Trigger, also: Also): string {
+  const w = weave(from, out, also), low = (s: string) => s.replace(/^./, c => c.toLowerCase()), hover = also.by === 'hover', text = toNote(w.enter, name, group, w.exit, when), i = text.indexOf('Use the same rule'); return `${text.slice(0, i)}Once it has arrived, and only then, it also does something ${hover ? 'while the mouse is on it' : 'while it is pressed'} (if ${hover ? 'the mouse is on it' : 'it is pressed'} earlier, that waits until it has arrived): ${low(about(w.on, name))}
+When ${hover ? 'the mouse leaves' : 'it is let go'} it goes back from wherever it is: ${low(about(w.off, name))}
+${boxed(w, also, when) && hover ? 'It moves away from under the mouse, so a box around it that stays in place has to notice the mouse.\n' : ''}${text.slice(i)}`;
+}
 /** One of a group that has an animation of its own, and how long it waits for its turn. */
-export type Write = (s: Spec, name: string, g?: Group, exit?: Spec | null, when?: Trigger) => string;
-export type Solo = { name: string; spec: Spec; exit: Spec | null; wait: number };
+export type Write = (s: Spec, name: string, g?: Group, exit?: Spec | null, when?: Trigger, also?: Also | null) => string;
+export type Solo = { name: string; spec: Spec; exit: Spec | null; wait: number; also?: Also | null };
 /** Everything there is: what most of them do, then what single ones do on their own. */
-export function toAll(write: Write, main: { spec: Spec; exit: Spec | null; name: string; group?: Group } | null, solos: Solo[], when: Trigger = 'load'): string {
-  const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)), all = [...(main ? [write(main.spec, main.name, main.group, main.exit, when)] : []), ...one];
-  if (write === toGsap) { const text = [...(main ? [gsapBody(main.spec, main.name, main.group, main.exit, when)] : []), ...solos.map(q => `// Only for ${q.name}.\n${gsapBody(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when)}`)].join('\n'); return `${gsapHead(text)}\n${text}` }
-  const js = write === toMotion; return all.map((t, i) => (i && js ? t.replace(/^import .*\n/m, '').replace(/(const |: )moves(?= =|\))/g, `$1moves${i + 1}`) : t)).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
+export function toAll(write: Write, main: { spec: Spec; exit: Spec | null; name: string; group?: Group; also?: Also | null } | null, solos: Solo[], when: Trigger = 'load'): string {
+  const late = (s: Spec, by: number): Spec => (by ? { ...s, delay: Math.round(((s.delay ?? 0) + by) * 1000) / 1000 } : s), one = solos.map(q => write(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when, q.also)), all = [...(main ? [write(main.spec, main.name, main.group, main.exit, when, main.also)] : []), ...one];
+  if (write === toGsap) { const text = [...(main ? [gsapBody(main.spec, main.name, main.group, main.exit, when, main.also)] : []), ...solos.map(q => `// Only for ${q.name}.\n${gsapBody(late(q.spec, q.wait), q.name, undefined, q.exit && late(q.exit, q.wait), when, q.also)}`)].join('\n'); return `${gsapHead(text)}\n${text}` }
+  // In one file every name is used once, and everything is imported at the top.
+  const js = write === toMotion, IMPORT = /^import \{ (.*) \} from "(.*)";\n/gm, needs = new Map<string, Set<string>>(); if (js) for (const t of all) for (const [, names, from] of t.matchAll(IMPORT)) { if (!needs.has(from)) needs.set(from, new Set()); names.split(', ').forEach(q => needs.get(from)!.add(q)) }
+  const kind = (q: string) => (q.startsWith('type ') ? 1 : 0), top = [...needs].map(([from, names]) => `import { ${[...names].sort((a, b) => kind(a) - kind(b)).join(', ')} } from "${from}";\n`).join('');
+  const once = (t: string, i: number) => { if (!js || all.length < 2) return t; if (!i) { let put = false; return t.replace(IMPORT, () => (put ? '' : ((put = true), top))) } return t.replace(IMPORT, '').split('\n').map(l => (l.trim().startsWith('//') ? l : l.replace(/\b(moves|still|exact|there)\b(?!:)/g, `$1${i + 1}`))).join('\n') };
+  return all.map(once).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
 }
 /** One animation in words and numbers. */
 function about(spec: Spec, name: string): string {

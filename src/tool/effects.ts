@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text' | 'keep';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text' | 'keep' | 'also' | 'arrive';
 /** A saved animation in the list, by its name. */
 export type Use = `use:${string}`; export type Row = Omit<Item, 'id'> & { id: FxId | Use };
 export type Key = LayerId | keyof Effects;
@@ -23,6 +23,8 @@ export const SECTIONS: [string, Item[]][] = [
   ]],
   ['Timing', [
     { id: 'when', name: 'When it plays', what: 'Change what starts it: hover, press, scroll, open', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
+    { id: 'also', name: 'Hover or press', what: 'Something more once it’s there, with the mouse on it', words: 'trigger event mouse over click tap interaction lift second' },
+    { id: 'arrive', name: 'Entrance', what: 'Arrives first, then keeps doing this', words: 'enter appear intro load in fade first', plain: true },
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
     { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
