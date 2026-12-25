@@ -197,14 +197,16 @@ function refeel(s: Spec, from: number, to: number, feel: Feel): Spec {
 }
 
 /** Takes the movement through where it was dragged to, and on to where it ends now. */
-function bent(s: Spec, pts: { t: number; x: number; y: number }[], end: Point): Spec {
+/** A bend stays inside its own step. */
+function bent(s: Spec, bumps: { t: number; x: number; y: number }[], end: Point): Spec {
+  const pts = bumps.length ? [...bumps, ...[...new Set((s.cuts ?? []).flat())].map(u => ({ t: u * s.duration, x: 0, y: 0 })).filter(q => bumps.every(b => Math.abs(b.t - q.t) > 0.012))].sort((a, b) => a.t - b.t) : [];
   if (!pts.length && !end.x && !end.y) return s; const L = s.lead!, D = pts.length ? Math.max(s.duration, total({ ...s, scale: undefined, rotate: undefined })) : s.duration;
   const go = (k: Track, id: 'x' | 'y'): Track => {
     const E = end[id], off = pts.length ? through([{ t: 0, v: 0 }, ...pts.map(p => ({ t: p.t, v: p[id] })), { t: D, v: 0 }]) : null; if (!E && !(off && pts.some(p => p[id])) && (k.kind !== 'ease' || D === s.duration || still(k)) && (k.kind !== 'keys' || D === s.duration)) return k;
     if (!off && k.kind !== 'keys' && !still(k)) return { ...k, to: round(k.to + E, 1) }; if (!off && still(k)) return scale(L, q => round(first(k) + E * (1 - q), 10));
     return curve(u => (u >= 1 ? last(k) + E : trackAt(k, u * D, s.duration) + (off ? partAt(off, u * D) : 0) + E * (1 - trackAt(L, u * D, s.duration))), [...(k.kind === 'keys' ? k.times.map(t => (t * s.duration) / D) : []), ...pts.map(p => p.t / D)], 0.8);
   };
-  const x = go(s.x, 'x'), y = go(s.y, 'y'); return { ...s, duration: ms(D), x, y, straight: s.straight && !pts.length, features: pts.length ? [...s.features.filter(f => f !== 'steps' && f !== 'curve'), 'curve'] : s.features };
+  const x = go(s.x, 'x'), y = go(s.y, 'y'); return { ...s, duration: ms(D), x, y, straight: s.straight && !pts.length, features: pts.length && !s.cuts ? [...s.features.filter(f => f !== 'curve'), 'curve'] : s.features };
 }
 
 export type Own = { radius: number; color: string; paint: Paint };
