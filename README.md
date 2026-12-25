@@ -6,7 +6,7 @@
 
 Grab something on a web page, move it the way it should animate, and get clean animation code. Syzygy works out what you meant from an imperfect hand movement, then writes it for Motion for React and plain CSS, with a short note your coding agent can reuse.
 
-**Status: prototype.** It works on one demo page, for one element or several that move alike. It covers movement, size, stretching, rotation, fades, blur, corners and color. Tested in Chromium only so far.
+**Status: prototype.** It works on one demo page, for one element or several that move alike. It covers movement, shape, looks, timing, matching exits and groups. Tested in Chromium only so far.
 
 ## Try it
 
@@ -23,11 +23,16 @@ Open http://127.0.0.1:5180.
 4. **Adjust:** pause anywhere to change that moment.
    - Drag it to bend its path, or resize, stretch or turn it. Each change is a dot on the bar that you can drag or delete.
    - Pause in **before** or **after** to change it before it moves or after it lands, such as a squash or a wobble.
-   - Give each step its own feel and length, or add blur, corners or color.
+   - Give each step its own feel and length.
    - Holding a handle while it plays performs the change live.
 5. If you paused while performing, Syzygy says so and asks whether to keep the pauses.
-6. **Add others** gives more elements the same animation, one after another.
-7. Pick a version and press **Copy code**. Speed, bounce, fades and CSS are under **More**.
+6. **+ Add** is a searchable list with everything else. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed.
+   - **Shape:** size, angle, stretch, skew, 3D tilt and the pivot
+   - **Look:** fades, opacity, reveal, shadow, blur, corners and color
+   - **Timing:** exact duration, delay, repeat (also back and forth) and bounce
+   - **Whole animation:** a matching exit, strength, more elements in the order you choose, and one of them on its own
+   - **Code:** Motion, CSS or a note for an agent
+7. Pick a version and press **Copy code**.
 
 You can go back to any step without losing your work.
 
@@ -35,7 +40,7 @@ Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your
 
 ## Checks
 
-- `npm test`: what Syzygy understands, whether exported code matches the preview and respects reduced motion, layers with every combination, and steps, bends, before and after, effects and groups
+- `npm test`: what Syzygy understands, whether exported code matches the preview and respects reduced motion, layers with every combination, and steps, bends, before and after, effects, exits and groups
 - `npm run test:flow`: the browser flows, while `npm run dev` is running
 - `npm run tune`: understanding on generated imperfect hand movements
 
