@@ -37,6 +37,10 @@ After the first-time check:
 - An exit can't repeat. A bounce at the end of an entrance becomes a wind-up at the start of its exit, not the exact bounce backwards.
 - Strength leaves fades, opacity, reveals, colors and whole turns as they are.
 - The entrance, the exit and every element of a group share one pivot.
+- **When it plays:** CSS can't notice the mouse, a press, scrolling or a button by itself. The code has the lines of script that do, and says so before you copy.
+- When the mouse leaves early, the preview and Motion turn round at once, from wherever the element is. CSS finishes first and then goes back.
+- What moves away from under the mouse needs a box around it that stays in place. The Motion code brings that box along, and the CSS says to add it.
+- In a group, "on hover" and "on press" work for each element by itself, so there is no order or spacing.
 
 ## Left
 - A pause in the middle of a straight slide still joins into one smooth slide when pauses are removed. Only corners keep steps apart.

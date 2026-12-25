@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when';
 export type Key = LayerId | keyof Effects;
 /** One value of an effect: its name, how it is shown, what the slider covers, and what it is when it has just been added. */
 export type Knob = { key: Key; name: string; unit: '%' | '°' | 'px'; min: number; max: number; preset: number };
@@ -20,6 +20,7 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
   ]],
   ['Timing', [
+    { id: 'when', name: 'When it plays', what: 'On hover, press, scroll, or open and close', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
     { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
