@@ -32,8 +32,10 @@ function coarse({ track: k, key }: Line): boolean {
 /** Several elements doing the same, each a little after the one before. */
 export type Group = { gap: number; names: string[] };
 const order = (g: Group) => g.names.map((q, i) => `${i} ${q}`).join(', ');
+/** Motion blends ordinary colors in its own way, brighter than CSS does. Written like this it blends them evenly, so all three look the same. */
+const even = (hex: string) => `color(srgb ${[1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ')})`;
 /** What Motion and CSS call it, and how a value is written there. */
-const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? s.palette![Math.round(v)] : key === 'blur' ? `blur(${n(v)}px)` : key === 'radius' && css ? px(v) : n(v);
+const write = (s: Spec, key: keyof Pose, v: number, css = false): string => key === 'color' ? (css ? s.palette![Math.round(v)] : even(s.palette![Math.round(v)])) : key === 'blur' ? `blur(${n(v)}px)` : key === 'radius' && css ? px(v) : n(v);
 const called = (s: Spec, key: keyof Pose) => (key === 'color' ? s.paint! : key === 'blur' ? 'filter' : key === 'radius' ? 'borderRadius' : key);
 
 export function toMotion(s: Spec, name = 'Card', group?: Group): string {
@@ -53,7 +55,9 @@ const moves = {`}
   // Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
   onUpdate: () => {},`}
 ${group ? '}) satisfies HTMLMotionProps<"div">' : '} satisfies HTMLMotionProps<"div">'};
-${shape ? `
+${live.some(l => l.key === 'color') ? `
+// The colors: ${s.palette!.join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
+` : ''}${shape ? `
 // Stretches along the element itself, also when it is turned.
 const shape: HTMLMotionProps<"div">["transformTemplate"] = ({ x = 0, y = 0, rotate = 0, scale = 1, scaleX = 1, scaleY = 1 }) => \`translate(\${x}, \${y}) rotate(\${rotate}) scale(\${scale}) scale(\${scaleX}, \${scaleY})\`;
 ` : ''}

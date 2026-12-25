@@ -49,7 +49,7 @@ try {
   const html = `<style>.b{position:absolute;left:600px;top:500px;width:200px;height:200px;background:#336699;color:#000}.b i{position:absolute;width:0;height:0}.b i+i{left:200px;top:200px}</style><style id="c">${cases.map((c, i) => toCss(c.spec, `Box ${i}`, c.group)).join('\n')}</style><div id="m"></div><div id="s"></div>`;
   const b = await chromium.launch(), worst = { css: { px: 0, id: '' }, motion: { px: 0, id: '' } }, note = (k: 'css' | 'motion', px: number, id: string) => { if (px > worst[k].px) worst[k] = { px, id } };
   const open = async (reducedMotion: 'reduce' | 'no-preference') => { const p = await (await b.newContext({ reducedMotion, viewport: { width: 1300, height: 1000 } })).newPage(); await p.setContent(html); await p.addScriptTag({ content: js }); return p };
-  const where = `(e => { const [r, q] = [...e.children].map(c => c.getBoundingClientRect()); return [r.x - 700, r.y - 600, q.x - 700, q.y - 600, getComputedStyle(e).opacity * 100, parseFloat(getComputedStyle(e).filter.slice(5)) || 0, parseFloat(getComputedStyle(e).borderRadius) || 0, ...['backgroundColor', 'color'].flatMap(k => getComputedStyle(e)[k].match(/[\\d.]+/g).slice(0, 3).map(v => v / 5))] })`, p = await open('no-preference');
+  const where = `(e => { const [r, q] = [...e.children].map(c => c.getBoundingClientRect()); return [r.x - 700, r.y - 600, q.x - 700, q.y - 600, getComputedStyle(e).opacity * 100, parseFloat(getComputedStyle(e).filter.slice(5)) || 0, parseFloat(getComputedStyle(e).borderRadius) || 0, ...['backgroundColor', 'color'].flatMap(k => getComputedStyle(e)[k].match(/[\\d.]+/g).slice(0, 3).map(v => v / 5 * (getComputedStyle(e)[k].startsWith('color') ? 255 : 1)))] })`, p = await open('no-preference');
 
   // CSS: stopped at exact moments. A spring ends when it settles, so later moments show the end.
   const times = Array.from({ length: 41 }, (_, i) => i / 40);
@@ -65,7 +65,7 @@ try {
   const longest = Math.max(...cases.map((c, i) => (seek[i] ? 0 : whole2(c)))), stepped: Seen[][] = await w.evaluate(`(async () => { mount(0, ${cases.length}); await 0; const el = [...document.querySelectorAll('#m .b')], out = [el.map(${where})]; for (let t = 0; t < ${longest * 1000 + 60}; t += 8) { step(8); await 0; out.push(el.map(${where})) } return out })()`);
   let native = 0; cases.forEach((c, i) => {
     const s = seek[i]; if (s) { native++; s.forEach((p, k) => { const q = when(c, times[k] * whole2(c)); hueMotion = Math.max(hueMotion, tint(p, q)); if (process.argv.includes('-v') && off(p, q) > 2) console.log(c.id, times[k], off(p, q).toFixed(1), p.slice(0, 2), q.slice(0, 2)); note('motion', off(p, q), c.id) }); return }
-    let best = Infinity; for (let lag = 0; lag <= 4; lag++) best = Math.min(best, Math.max(...stepped.map((f, k) => { const q = when(c, Math.max(0, k - lag) * 0.008); if (lag === 1) hueMotion = Math.max(hueMotion, tint(f[i], q)); return off(f[i], q) }))); if (process.argv.includes('-v') && best > 2) console.log(c.id, 'stepped', best.toFixed(1), JSON.stringify(c.spec)); note('motion', best, c.id); // it may start a frame or two after mounting
+    let best = Infinity, shade = Infinity; for (let lag = 0; lag <= 4; lag++) { const all = stepped.map((f, k) => [f[i], when(c, Math.max(0, k - lag) * 0.008)] as const); best = Math.min(best, Math.max(...all.map(([a, b]) => off(a, b)))); shade = Math.min(shade, Math.max(...all.map(([a, b]) => tint(a, b)))) } hueMotion = Math.max(hueMotion, shade); if (process.argv.includes('-v') && shade > 5) console.log(c.id, 'color', shade.toFixed(1)); if (process.argv.includes('-v') && best > 2) console.log(c.id, 'stepped', best.toFixed(1), JSON.stringify(c.spec)); note('motion', best, c.id); // it may start a frame or two after mounting
   });
 
   // Reduced motion: nothing moves, and everything is at its end position from the first frame.
@@ -74,6 +74,6 @@ try {
   cases.forEach((c, i) => { const e = seen(c.spec, 1e4); if ([calm.c[i], ...calm.m.map(f => f[i])].every(p => off(p, e) < 0.6)) calmed++; else console.log('moves with reduced motion:', c.id) });
   await b.close();
   console.log(`${cases.length} animations (Motion hands ${native} to the browser, moves ${cases.length - native} itself). Largest distance from the preview: CSS ${worst.css.px.toFixed(2)} px (${worst.css.id}), Motion ${worst.motion.px.toFixed(2)} px (${worst.motion.id}). ${hue || hueMotion ? `Largest difference in color, of 255: CSS ${hue.toFixed(0)}, Motion ${hueMotion.toFixed(0)}. ` : ''}Reduced motion respected: ${calmed}/${cases.length} in both.`);
-  if (worst.css.px > 2 || worst.motion.px > 2 || calmed < cases.length) failed = 1;
+  if (worst.css.px > 2 || worst.motion.px > 2 || calmed < cases.length || Math.max(hue, hueMotion) > 5) failed = 1;
 } finally { rmSync(dir, { recursive: true, force: true }) }
 process.exit(failed);
