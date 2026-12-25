@@ -1,121 +1,104 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { Spec, VersionId } from '../engine/types.ts';
-import { at, still, total } from '../engine/play.ts'; import { bounceOf, describe } from '../engine/understand.ts'; import { toCss, toMotion, toNote } from '../engine/export.ts';
-import type { LeadId } from '../engine/layers.ts'; import { Session, type State } from './session.ts';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
+import type { Spec, VersionId } from '../engine/types.ts'; import { bounceOf, describe } from '../engine/understand.ts'; import { toCss, toMotion, toNote } from '../engine/export.ts';
+import { Session, type At, type State } from './session.ts';
 
-const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest match'], ['close', 'Close', 'nearer to your hand'], ['snappy', 'Snappy', 'at interface speed']];
+const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Close', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
 if (import.meta.env.DEV) (window as any).__syzygy = session;
-const Key = ({ children }: { children: ReactNode }) => <kbd>{children}</kbd>;
+const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
+const FORMATS: [string, (s: Spec, n: string) => string][] = [['Motion', toMotion], ['CSS', toCss], ['For an agent', toNote]];
 
 export function Tool() {
-  const s = useSyncExternalStore(session.subscribe, session.get), [open, setOpen] = useState<'code' | 'layers' | null>(null), live = s.mode === 'playing' || s.mode === 'refining';
+  const s = useSyncExternalStore(session.subscribe, session.get), [more, setMore] = useState(false), [format, setFormat] = useState(0), [code, setCode] = useState(false), adjusting = s.mode === 'playing' || s.mode === 'live';
   useEffect(() => session.attach(), []);
-  useEffect(() => { if (!live) setOpen(null) }, [live]);
-  useLayoutEffect(() => { document.documentElement.dataset.grip = s.mode === 'acting' || s.mode === 'refining' || s.mode === 'setting' ? s.grip ?? '' : ''; session.settle() }, [s, open]);
-  return <div data-tool-root><Overlay s={s} />{s.mode !== 'idle' && <><Handles s={s} /><Label s={s} /></>}
-    <section className="dock" data-tool aria-label="Syzygy">{live ? <Playing s={s} open={open} setOpen={setOpen} /> : <Guide s={s} />}</section></div>;
+  useEffect(() => { if (!adjusting) { setMore(false); setCode(false) } }, [adjusting]);
+  useLayoutEffect(() => { const d = document.documentElement.dataset; d.grip = s.grip ?? ''; d.choosing = String(s.mode === 'choosing'); session.settle() }, [s]);
+  return <div data-tool-root><Overlay s={s} />{s.name && <Handles s={s} />}
+    <section className={`dock ${s.mode}`} data-tool aria-label="Syzygy">
+      {adjusting && more && <More s={s} format={format} setFormat={setFormat} code={code} setCode={setCode} />}
+      {adjusting && more && code && <pre tabIndex={0}>{FORMATS[format][1](session.spec!, s.name)}</pre>}
+      {s.name ? <Steps s={s} /> : null}
+      <Now s={s} />
+      {adjusting && <><PlayBar s={s} /><div className="last"><div className="versions" role="radiogroup" aria-label="Version">{VERSIONS.map(([id, title, sub]) => <button key={id} role="radio" aria-checked={s.version === id} onClick={() => session.choose(id)}><b>{title}</b> <small>{sub}</small></button>)}</div>
+        <button className="plain" aria-expanded={more} onClick={() => setMore(!more)}>More</button><Copy s={s} format={format} blocked={() => { setMore(true); setCode(true) }} /></div></>}
+    </section></div>;
 }
 
-const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 'Resize'], ['sw', 'Resize'], ['turn', 'Rotate']];
-/** Like in a design tool: corners resize, the round handle rotates. */
-function Handles({ s }: { s: State }) {
-  return <div className={`frame ${s.mode} ${s.landing ? 'near' : ''} ${s.nudge ? `nudge-${s.nudge}` : ''}`} data-tool ref={e => { session.frame = e }} aria-hidden>
-    {HANDLES.map(([id, title]) => <i key={id} data-handle={id} className={id} title={s.mode === 'playing' ? `${title}: acts out just that part again` : title} />)}
-  </div>;
+/** Where you are. Going back never loses the animation. */
+function Steps({ s }: { s: State }) {
+  const step = s.mode === 'setting' ? 0 : s.mode === 'ready' || s.mode === 'acting' ? 1 : 2, done = !!s.reading, go = [session.toStart, session.toPerform, session.toAdjust];
+  return <div className="top-row"><ol className="steps">{['Set the start', 'Perform', 'Adjust'].map((t, i) => <li key={t}><button aria-current={i === step ? 'step' : undefined} disabled={i === 2 && !done} onClick={i === step ? undefined : go[i]}><i aria-hidden>{i + 1}</i>{t}</button></li>)}</ol>
+    <div><button className="plain" onClick={session.undo} disabled={!session.canUndo}><Icon d="M7 4 3.500 7.500 7 11M4 7.500h8a4.500 4.500 0 0 1 0 9H8" />Undo</button><button className="plain" onClick={session.close}><Icon d="M5 5l10 10M15 5 5 15" />Close</button></div></div>;
 }
 
-/** What is going on right now, beside the element. */
-function Label({ s }: { s: State }) {
-  const what = { move: 'movement', scale: 'size', rotate: 'rotation' }[s.grip ?? 'move'], rec = s.mode === 'acting' || s.mode === 'refining';
-  return <div className={`label ${rec ? 'rec' : s.mode}`} data-tool ref={e => { session.label = e }}>
-    <i className="lamp" aria-hidden /><b role="status">{rec ? (s.landing && s.grip === 'move' ? 'Let go to land' : `Recording ${what}`) : s.mode === 'setting' ? 'Setting start' : s.mode === 'ready' ? 'Ready' : 'Playing'}</b>
-    {s.mode === 'setting' && <><Switch on={s.fade} set={session.setFade}>Fade</Switch>
-      {s.back && <button onClick={session.perform}>Perform again</button>}<button className="main" onClick={s.back ? session.done : session.perform}>{s.back ? 'Done' : 'Perform'} <Key>↵</Key></button></>}
-    {(s.mode === 'ready' || s.mode === 'playing') && <button onClick={session.editStart}>Edit start</button>}
-    {s.mode === 'playing' && <button onClick={session.again}>Perform again <Key>R</Key></button>}
-  </div>;
+/** One sentence: what to do next. */
+function Now({ s }: { s: State }) {
+  const n = s.name.toLowerCase(), o = s.start, away = session.away, moved = o.x || o.y, on = s.mode === 'playing' ? session.on : null, what = s.grip === 'rotate' ? 'angle' : 'size';
+  const text = s.note || { idle: 'Press Animate to begin.', choosing: 'Click what you want to animate.',
+    setting: moved ? 'Resize or turn it too, if it should begin that way.' : `Drag the ${n} to where it should begin. Or leave it there.`,
+    ready: away ? 'It starts off the page. Press anywhere and drag it in.' : moved ? `Now drag the ${n} into place, the way it should move.` : `Move the ${n}, or pull a corner or the round handle.`,
+    acting: s.landing ? 'Let go to end in its normal place.' : 'Recording. Let go when it’s done.',
+    live: `Recording the ${what}. Let go when it’s done.`,
+    playing: s.at === null ? 'Pause where you want to change its size or angle.' : s.grip ? `Setting the ${what} at this moment.` : on === 0 ? 'This is the start. Resize, turn or move it.' : on === 'end' ? 'This is the end. Resize or turn it.' : on !== null ? 'Resize or turn it, or drag its dot to another moment.' : 'Resize or turn it to add a pose at this moment.' }[s.mode];
+  return <div className="now"><p role="status">{(s.mode === 'acting' || s.mode === 'live') && <i className="rec" aria-hidden />}{text}</p>
+    {(s.mode === 'idle' || s.mode === 'choosing') && <button className="main big" aria-pressed={s.mode === 'choosing'} onClick={session.animate}>{s.mode === 'choosing' ? 'Cancel' : 'Animate'}</button>}
+    {s.mode === 'setting' && <button className="main big" onClick={s.back ? session.toAdjust : session.toPerform}>{s.back ? 'Done' : 'Next'}</button>}
+    {typeof on === 'number' && on > 0 && !s.grip && <button className="plain" onClick={session.drop}><Icon d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.600L14 6" />Delete pose</button>}</div>;
 }
+
+/** Like a video player. Dots are poses. */
+function PlayBar({ s }: { s: State }) {
+  const line = useRef<HTMLDivElement>(null), held = useRef<{ dot: boolean; x: number; moved: boolean } | null>(null), live = s.mode === 'live', paused = s.at !== null, dots = session.dots, now = paused ? Math.round((dots.find(d => d.at === s.at)?.u ?? session.progress) * 100) : 0;
+  const u = (e: PointerEvent) => { const r = line.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.x) / r.width)) }, name = (at: At, i: number) => (at === 0 ? 'Start' : at === 'end' ? 'End' : `Pose ${i}`);
+  const down = (e: PointerEvent, at?: At) => { if (e.button || live) return; e.stopPropagation(); line.current!.setPointerCapture(e.pointerId); held.current = { dot: typeof at === 'number' && at > 0, x: e.clientX, moved: false }; if (at === undefined) session.scrub(u(e)); else session.goTo(at) };
+  const move = (e: PointerEvent) => { const h = held.current; if (!h) return; if (!h.moved) { if (Math.abs(e.clientX - h.x) < 4) return; h.moved = true; if (h.dot) session.hold() } if (h.dot) session.shift(u(e)); else session.scrub(u(e)) }, up = () => { const h = held.current; held.current = null; if (h?.dot && h.moved) session.letGo() };
+  return <div className="player"><button className="play" disabled={live} aria-label={paused ? 'Play' : 'Pause'} onClick={session.toggle}><svg viewBox="0 0 20 20" width="22" height="22" fill="currentColor" aria-hidden><path d={paused ? 'M6 3.500v13L16.500 10Z' : 'M5 4h3.500v12H5zM11.500 4H15v12h-3.500z'} /></svg></button>
+    <div className="bar" ref={line} onPointerDown={e => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><div className="rail" />
+      {dots.map((d, i) => <button key={i} className={`dot ${d.at === 0 || d.at === 'end' ? 'edge' : ''}`} aria-label={name(d.at, i)} aria-current={paused && d.at === s.at ? 'true' : undefined} style={{ left: `${d.u * 100}%` }} onPointerDown={e => down(e, d.at)} onClick={e => { if (!e.detail) session.goTo(d.at) }} onKeyDown={e => { const by = { ArrowLeft: -0.01, ArrowRight: 0.01 }[e.key]; if (by && typeof d.at === 'number' && d.at > 0) { e.preventDefault(); session.goTo(d.at); session.hold(); session.shift(d.u + by); session.letGo() } }} />)}
+      <div className="head" ref={e => { session.head = e }} role="slider" tabIndex={0} aria-label="Moment" aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} onKeyDown={e => { const by = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key]; if (by) { e.preventDefault(); session.scrub(session.progress + by, 0) } }} /></div></div>;
+}
+
+function Copy({ s, format, blocked }: { s: State; format: number; blocked: () => void }) {
+  const [said, say] = useState(''), copy = async () => { const spec = session.spec!, text = FORMATS[format][1](spec, s.name); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(spec, s.name)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
+  return <button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || 'Copy code'}</button>;
+}
+
 const Switch = ({ on, set, children }: { on: boolean; set: () => void; children: ReactNode }) => <button className="switch" role="switch" aria-checked={on} onClick={set}><i aria-hidden />{children}</button>;
-
-function Guide({ s }: { s: State }) {
-  const n = s.name.toLowerCase(), text: Record<string, ReactNode> = {
-    idle: <>Hold <Key>⌥ Option</Key> and click something on the page to animate it.</>,
-    setting: <>Put the {n} the way it should begin: move it, resize it, tilt it.</>,
-    ready: session.away ? <>It starts off the page. Press anywhere and bring it in.</> : <>Now act it out: move the {n}, pull a corner or turn the round handle.</>,
-    acting: s.landing ? <>Let go to end in its normal place.</> : <>Go as slowly as you like. Let go when it’s done.</> };
-  return <div className={`guide ${s.mode}`}><p>{s.note || text[s.mode]}</p><div className="side">{s.mode === 'idle' ? <Forget /> : <span className="hint"><Key>esc</Key> {s.back ? 'goes back' : 'cancels'}</span>}</div></div>;
+/** Everything that isn't needed most of the time. */
+function More({ s, format, setFormat, code, setCode }: { s: State; format: number; setFormat: (n: number) => void; code: boolean; setCode: (v: boolean) => void }) {
+  const base = session.base, spec = session.spec!, bounce = s.bounce ?? bounceOf(base), T = Math.max(...[base.x, base.y].map(k => (k.kind === 'spring' && k.from !== k.to ? k.visual : 0))) || base.duration;
+  return <div className="more">
+    <div className="cols"><div><Slider label="Speed" value={Math.log2(s.speed)} shown={T < 1 ? `${Math.round(T * 1000)} ms` : `${T.toFixed(2)} s`} min={-2} max={3} step={0.05} set={v => session.tune({ speed: 2 ** v })} />
+      <Slider label="Bounce" value={bounce} shown={`${Math.round(bounce * 100)}%`} min={0} max={0.8} step={0.01} set={v => session.tune({ bounce: v })} /></div>
+      <div className="switches"><Switch on={s.fade} set={session.setFade}>Fade in</Switch><Switch on={s.fadeOut} set={session.fadeOut}>Fade out</Switch>{s.reading?.kept && <Switch on={s.pauses} set={() => session.keepPauses(!s.pauses)}>Keep my pauses</Switch>}</div>
+      <div className="switches">{([['move', 'Movement'], ['scale', 'Size'], ['rotate', 'Angle']] as const).map(([id, t]) => <Switch key={id} on={!s.muted[id]} set={() => session.mute(id)}>{t}</Switch>)}</div></div>
+    <div className="row"><span>Copy as</span><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], i) => <button key={t} role="radio" aria-checked={i === format} onClick={() => setFormat(i)}>{t}</button>)}</div><button className="plain" aria-expanded={code} onClick={() => setCode(!code)}>{code ? 'Hide code' : 'Show code'}</button><Forget /></div>
+    <div className="row said"><p>{describe(spec, `The ${s.name.toLowerCase()}`)}</p><button className="plain" aria-pressed={s.wrong} onClick={session.wrong}>{s.wrong ? 'Marked as misunderstood' : 'Not what I meant'}</button></div>
+  </div>;
 }
 
-const TRACKS: [LeadId, string][] = [['move', 'Movement'], ['scale', 'Size'], ['rotate', 'Rotation']];
-/** For those who want them: one row for each part, all on the same stretch of time. */
-function Tracks({ s }: { s: State }) {
-  const spec = session.spec!, parts = session.parts, busy = s.mode === 'refining';
-  return <div className="tracks">
-    {TRACKS.map(([id, name]) => {
-      const there = parts[id] !== null, muted = s.muted[id], low = name.toLowerCase();
-      return <div key={id} role="group" aria-label={name} className={`track ${id} ${busy && s.grip === id ? 'rec' : ''} ${muted ? 'muted' : ''}`}>
-        <b><i aria-hidden />{name}</b>
-        {there ? <div className="lane"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>{id !== 'move' && <line x1="0" x2="100" y1="50" y2="50" />}<polyline points={session.line(id)} /></svg>{id !== 'move' && <span>{parts[id]}</span>}</div>
-          : <button className="add" disabled={busy} onClick={() => session.redoPart(id)}>Add {low}</button>}
-        <div className="acts">{there && <>
-          <button disabled={busy} onClick={() => session.redoPart(id)} aria-label={`Redo ${low}`}>Redo</button>
-          <button disabled={busy} aria-pressed={muted} aria-label={`Mute ${low}`} onClick={() => session.mute(id)}>{muted ? 'Muted' : 'Mute'}</button>
-          <button disabled={busy} aria-label={`Delete ${low}`} onClick={() => session.remove(id)}>Delete</button></>}</div>
-      </div>;
-    })}
-    <div className="time" aria-hidden><i ref={e => { session.head = e }} /></div>
-    <div className="fades"><Switch on={s.fade} set={session.setFade}>Fade in</Switch><Switch on={s.fadeOut} set={session.fadeOut}>Fade out</Switch>
-      <small>{total(spec) < 1 ? `${Math.round(total(spec) * 1000)} ms` : `${total(spec).toFixed(2)} s`} in all</small></div>
+const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 'Resize'], ['sw', 'Resize'], ['turn', 'Turn']];
+/** Like in a design tool: corners resize, the round handle turns. */
+function Handles({ s }: { s: State }) {
+  return <div className={`frame ${s.mode} ${s.at !== null ? 'paused' : ''} ${s.landing ? 'near' : ''}`} data-tool ref={e => { session.frame = e }} aria-hidden>
+    {HANDLES.map(([id, title]) => <i key={id} data-handle={id} className={id} title={title}>{id === 'turn' && <Icon d="M15.500 6.500A6.500 6.500 0 1 0 16.500 11M16 3v4h-4" />}</i>)}
   </div>;
 }
 
 function Forget() {
   const [sure, setSure] = useState(false), n = session.saved; if (!n) return null;
-  return <button className="quiet" onBlur={() => setSure(false)} onClick={() => { if (sure) { void session.forget(); setSure(false) } else setSure(true) }}>{sure ? `Delete ${n} for good?` : `Delete saved takes (${n})`}</button>;
+  return <button className="plain" onBlur={() => setSure(false)} onClick={() => { if (sure) { void session.forget(); setSure(false) } else setSure(true) }}>{sure ? `Delete ${n} for good?` : `Delete saved takes (${n})`}</button>;
 }
 
 function Slider({ label, value, shown, min, max, step, set }: { label: string; value: number; shown: string; min: number; max: number; step: number; set: (v: number) => void }) {
-  return <label className="slider"><span>{label}</span><output>{shown}</output><input type="range" aria-label={label} aria-valuetext={shown} min={min} max={max} step={step} value={value} style={{ ['--fill' as string]: `${((value - min) / (max - min)) * 100}%` }} onPointerDown={session.grab} onChange={e => set(+e.target.value)} /></label>;
-}
-
-function Playing({ s, open, setOpen }: { s: State; open: 'code' | 'layers' | null; setOpen: (v: 'code' | 'layers' | null) => void }) {
-  const spec = session.spec!, base = session.base!, bounce = s.bounce ?? bounceOf(base), T = Math.max(...[base.x, base.y].map(k => (k.kind === 'spring' && k.from !== k.to ? k.visual : 0))) || base.duration, said = describe(spec, `The ${s.name.toLowerCase()}`);
-  const hint = s.mode === 'refining' ? 'The rest replays while you hold. Let go when it’s done.' : s.note || (s.nudge ? `Grab ${s.nudge === 'scale' ? 'a corner' : 'the round handle'} on the ${s.name.toLowerCase()} and act it out.` : 'To add or redo a pop or a wobble, hold a handle while it plays.');
-  return <>
-    {open === 'code' && <Code spec={spec} name={s.name} />}{open === 'layers' && <Tracks s={s} />}
-    <div className="panel">
-      <div className="heard"><p role="status" className={said.length > 110 ? 'long' : ''}>{said}</p><p className={`tip ${s.note || s.nudge || s.mode === 'refining' ? 'on' : ''}`}>{hint}</p>
-        <div className="row"><button className="quiet" aria-pressed={s.wrong} onClick={session.mark}>{s.wrong ? 'Marked as misunderstood' : 'Not what I meant'}</button></div></div>
-      <div className="pick"><div className="versions" role="radiogroup" aria-label="Version">{VERSIONS.map(([id, title, sub], i) => <button key={id} role="radio" aria-checked={s.version === id} onClick={() => session.choose(id)}><b>{title}</b><Key>{i + 1}</Key><small>{sub}</small></button>)}</div>
-        {s.reading?.kept && !s.gone && <div className="pauses" role="radiogroup" aria-label="Pauses"><span>Pauses</span>{[false, true].map(on => <button key={String(on)} role="radio" aria-checked={s.pauses === on} onClick={() => session.keepPauses(on)}>{on ? 'On' : 'Off'}</button>)}<Key>P</Key></div>}
-      </div>
-      <div className="sliders">
-        <Slider label="Speed" value={Math.log2(s.speed)} shown={T < 1 ? `${Math.round(T * 1000)} ms` : `${T.toFixed(2)} s`} min={-2} max={3} step={0.05} set={v => session.tune({ speed: 2 ** v })} />
-        <Slider label="Bounce" value={bounce} shown={`${Math.round(bounce * 100)}%`} min={0} max={0.8} step={0.01} set={v => session.tune({ bounce: v })} />
-      </div>
-      <div className="ends"><button className="go" aria-expanded={open === 'code'} onClick={() => setOpen(open === 'code' ? null : 'code')}>{open === 'code' ? 'Hide code' : 'Get code'}</button><button className="quiet" aria-expanded={open === 'layers'} onClick={() => setOpen(open === 'layers' ? null : 'layers')}>Layers</button></div>
-    </div>
-  </>;
-}
-
-const TABS: [string, (s: Spec, n: string) => string][] = [['Motion for React', toMotion], ['CSS', toCss], ['For your agent', toNote]];
-function Code({ spec, name }: { spec: Spec; name: string }) {
-  const [tab, setTab] = useState(0), [said, say] = useState(''), text = TABS[tab][1](spec, name), copy = async () => { try { await navigator.clipboard.writeText(tab === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(spec, name)}*/\n`); say('Copied') } catch { say('Copying was blocked. Select the text instead.') } setTimeout(() => say(''), 1800) };
-  return <div className="code"><header><div role="tablist">{TABS.map(([t], i) => <button key={t} role="tab" aria-selected={i === tab} onClick={() => setTab(i)}>{t}</button>)}</div><button className="copy" onClick={copy}>{said || 'Copy'}</button></header><pre tabIndex={0}>{text}</pre></div>;
+  return <label className="slider"><span>{label}</span><output>{shown}</output><input type="range" aria-label={label} aria-valuetext={shown} min={min} max={max} step={step} value={value} style={{ ['--fill' as string]: `${((value - min) / (max - min)) * 100}%` }} onPointerDown={session.hold} onChange={e => set(+e.target.value)} /></label>;
 }
 
 function Overlay({ s }: { s: State }) {
-  const line = useRef<SVGPolylineElement>(null), h = s.home, spec = s.mode === 'playing' ? session.spec : null; useEffect(() => { session.trail = line.current }, []);
-  const box = (r: { x: number; y: number; w: number; h: number }) => ({ x: r.x - 4, y: r.y - 4, width: r.w + 8, height: r.h + 8, rx: 14 }), o = s.start, set = !!(o.x || o.y || o.rotate || o.scale !== 1);
-  const goes = spec && !(still(spec.x) && still(spec.y)), pts: { x: number; y: number }[] = []; if (goes && h) { const T = total(spec), n = 160; for (let i = 0; i <= n; i++) { const p = at(spec, (i / n) * T); pts.push({ x: h.x + h.w / 2 + p.x, y: h.y + h.h / 2 + p.y }) } }
-  // Dots at equal moments: close together where it is slow.
-  const dots = goes && h ? Array.from({ length: 25 }, (_, i) => { const p = at(spec, (i / 24) * total(spec)); return { x: h.x + h.w / 2 + p.x, y: h.y + h.h / 2 + p.y } }) : [];
-  return <><output className={`meter ${s.mode} ${s.landing ? 'near' : ''}`} hidden={!s.grip || s.grip === 'move'} ref={e => { session.meter = e }} /><svg className="overlay" data-tool-root aria-hidden>
-    {h && s.mode !== 'idle' && s.mode !== 'playing' && (set || s.mode === 'acting' || s.mode === 'refining') ? <rect className={`home ${s.landing ? 'near' : ''}`} x={h.x} y={h.y} width={h.w} height={h.h} /> : null}
-    {h && s.mode === 'playing' && set ? <rect className="start" x={-h.w / 2} y={-h.h / 2} width={h.w} height={h.h} transform={`translate(${h.x + h.w / 2 + o.x} ${h.y + h.h / 2 + o.y}) rotate(${o.rotate}) scale(${o.scale})`} /> : null}
-    <polyline ref={line} className="hand" style={{ opacity: s.mode === 'acting' && s.grip === 'move' ? 1 : s.mode === 'playing' && s.lead === 'move' ? 0.3 : 0 }} />
-    {pts.length > 0 && <polyline className="path" points={pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')} />}
-    {dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={2.6} />)}
-    {s.hover && <g><rect className="aim" {...box(s.hover.rect)} /><foreignObject x={s.hover.rect.x - 4} y={Math.max(2, s.hover.rect.y - 34)} width="260" height="28"><span className="tag">{s.hover.name}</span></foreignObject></g>}
+  const line = useRef<SVGPolylineElement>(null), h = s.home, o = s.start, r = s.hover?.rect; useEffect(() => { session.trail = line.current }, []);
+  const set = o.x || o.y || o.rotate || o.scale !== 1, home = h && (s.mode === 'acting' || ((s.mode === 'setting' || s.mode === 'ready') && set));
+  return <><output className={`meter ${s.mode}`} hidden={!s.grip || s.grip === 'move'} ref={e => { session.meter = e }} /><svg className="overlay" data-tool-root aria-hidden>
+    {home && <rect className={`home ${s.landing ? 'near' : ''}`} x={h.x} y={h.y} width={h.w} height={h.h} />}
+    <polyline ref={line} className="hand" style={{ opacity: s.mode === 'acting' && s.grip === 'move' ? 1 : 0 }} />
+    {r && <g><rect className="aim" x={r.x - 4} y={r.y - 4} width={r.w + 8} height={r.h + 8} rx={14} /><foreignObject x={r.x - 4} y={Math.max(2, r.y - 36)} width="260" height="30"><span className="tag">{s.hover!.name}</span></foreignObject></g>}
   </svg></>;
 }

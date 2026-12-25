@@ -2,7 +2,7 @@
 import { NORMAL, type Bezier, type Part, type Point, type Sample, type Spec, type Track } from './types.ts';
 import { clean, STEP } from './clean.ts';
 import { keys, turns } from './fit.ts';
-import { first, partAt, partEnd, settle, still, trackAt } from './play.ts';
+import { first, partAt, partEnd, settle, still, total, trackAt } from './play.ts';
 import { pauses, rule, scale, type Clock } from './understand.ts';
 
 export type LayerId = 'scale' | 'rotate';
@@ -82,7 +82,7 @@ function values(id: LayerId, k: Track, goal: number, simple: boolean): Track {
   return k.kind === 'keys' ? { ...k, values: k.values.map(go) } : { ...k, from: go(k.from), to: go(k.to) };
 }
 
-export const follow = (id: LayerId, start: number, left: number) => NORMAL[id] + (start - NORMAL[id]) * left;
+export const follow = (id: LayerId, start: number, left: number, end = NORMAL[id]) => end + (start - end) * left;
 /** What the hand does is added to what a part does already by following. */
 export const both = (id: LayerId, under: number, hand: number) => (id === 'scale' ? Math.max(0, under * hand) : under + hand);
 /** The two as one rule: the hand's own beats stay, and in between it runs along with the performance. */
@@ -125,15 +125,43 @@ function safe(k: Track): Track {
 }
 const round = (v: number, n: number) => Math.round(v * n) / n + 0, fine = { scale: 1000, rotate: 10 };
 
-export type Play = { start: Start; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; hands: Record<LayerId, LayerTake | null>; hidden: Record<LeadId, boolean> };
+/** A size, an angle or both, set at one moment. `t` is a share of the hand's time, pauses included, so it stays with its moment of the movement. */
+export type Dot = { t: number; scale?: number; rotate?: number };
+/** When each pose comes, as a share of the movement's length on the timeline that is playing. Poses set during a pause keep a little room when the pause is taken out. */
+export const moments = (c: Clock, kept: boolean, dots: { t: number }[]) => (dots.length ? place(c, kept, dots.map((q, i) => ({ t: q.t, v: i * 100 }))).map(q => q.t / span(c, kept)) : []);
+/** And back. */
+export const moment = (c: Clock, kept: boolean, u: number) => { const t = u * span(c, kept); return (kept ? t : toHand(c, t)) / c.hand };
+
+/** The speed at each point of a curve that goes through all of them and never past one. */
+function slopes(t: number[], v: number[]): number[] {
+  const s = v.slice(1).map((q, i) => (q - v[i]) / (t[i + 1] - t[i])); return v.map((_, i) => { if (!i || i === v.length - 1 || s[i - 1] * s[i] <= 0) return 0; const a = t[i] - t[i - 1], b = t[i + 1] - t[i]; return (3 * (a + b)) / ((2 * b + a) / s[i - 1] + (b + 2 * a) / s[i]) });
+}
+/** One smooth change through every pose, with no bounce of its own. Times are in seconds. */
+export function through(pts: { t: number; v: number }[]): Part {
+  const T = pts[pts.length - 1].t, n = pts.length - 1, gap = Math.min(0.01, 0.5 / n), times = pts.map(p => Math.round((p.t / T) * 1000) / 1000), v = pts.map(p => p.v); times[0] = 0; times[n] = 1;
+  for (let i = 1; i < n; i++) times[i] = Math.max(times[i], times[i - 1] + gap); for (let i = n - 1; i > 0; i--) times[i] = Math.round(Math.min(times[i], times[i + 1] - gap) * 1000) / 1000;
+  const m = slopes(times, v), third = (q: number) => Math.round(Math.min(1, Math.max(0, q)) * 100) / 100, eases = v.slice(1).map((q, i): Bezier => { const d = q - v[i], w = times[i + 1] - times[i]; return d ? [0.33, third((m[i] * w) / 3 / d), 0.67, third(1 - (m[i + 1] * w) / 3 / d)] : [0, 0, 1, 1] });
+  return { delay: 0, duration: ms(T), track: { kind: 'keys', values: v, times, eases } };
+}
+/** The few points that hold a performed curve: where it turns, and more only where it would be off. */
+export function simplify(v: number[], lim: number): number[] {
+  const n = v.length - 1; if (n < 2) return [0, n]; const apart = Math.max(8, n * 0.04); let nodes = turns(v, lim).filter((q, i, a) => !i || q === n || (q - a[i - 1] >= apart / 2 && n - q >= apart / 2));
+  for (let r = 0; r < 8; r++) {
+    const k = through(nodes.map(i => ({ t: i, v: v[i] }))).track; let w = lim, at = -1; for (let i = 0; i <= n; i++) { const e = Math.abs(trackAt(k, i, n) - v[i]); if (e > w && nodes.every(q => Math.abs(q - i) >= apart)) { w = e; at = i } } if (at < 0) break; nodes = [...nodes, at].sort((a, b) => a - b);
+  } return nodes;
+}
+
+export type Play = { start: Start; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; /** Parts recorded on top, in takes from before there were poses. */ hands?: Record<LayerId, LayerTake | null>; hidden: Record<LeadId, boolean>; poses?: Dot[]; end?: Record<LayerId, number>; /** The leading size or angle was turned into poses. */ baked?: boolean };
 /** The whole animation: the performance leads, the rest follows from its start, and what was acted out separately goes on top. `base` is the performance after the sliders. */
 export function perform(base: Spec, clock: Clock, kept: boolean, simple: boolean, p: Play): Spec {
   const { start, lead: id, hidden } = p, L = base.lead!, by = (f: (left: number) => number) => scale(L, f), parts: Partial<Record<LayerId, Part>> = {}, d = base.duration, hand: Partial<Record<LayerId, Part | null>> = {};
+  const end = p.end ?? NORMAL, dots = p.poses ?? [], when = moments(clock, kept, dots), far = Math.max(total(base), ...when.map(u => u * d + d * 0.15)), longer = d / (span(clock, kept) / 1000);
   for (const k of ['scale', 'rotate'] as const) {
-    if (hidden[k]) continue; const moved = start[k] !== NORMAL[k], take = p.hands[k];
-    if (k === id) { const n = simple ? { scale: 100, rotate: 1 }[k] : fine[k]; parts[k] = { delay: 0, duration: d, track: scale(base.x, v => round(k === 'scale' ? 1 + v * UNIT.scale : v * UNIT.rotate, n)) } }
+    if (hidden[k]) continue; const moved = start[k] !== end[k], take = p.hands?.[k], pts = dots.flatMap((q, i) => (q[k] === undefined ? [] : [{ t: when[i] * d, v: q[k] }]));
+    if (k === id && !p.baked) { const n = simple ? { scale: 100, rotate: 1 }[k] : fine[k]; parts[k] = { delay: 0, duration: d, track: scale(base.x, v => round(k === 'scale' ? 1 + v * UNIT.scale : v * UNIT.rotate, n)) } }
+    else if (pts.length || (k === id && moved)) { const q = through([{ t: 0, v: start[k] }, ...pts, { t: far, v: end[k] }]); parts[k] = q; hand[k] = { ...q, duration: q.duration / longer } }
     else {
-      const own: Part = { delay: 0, duration: d, track: by(q => round(follow(k, start[k], q), fine[k])) }, h = take && layer(k, take, clock, kept, simple); if (!h) { if (moved) parts[k] = own; continue }
+      const own: Part = { delay: 0, duration: d, track: by(q => round(follow(k, start[k], q, end[k]), fine[k])) }, h = take && layer(k, take, clock, kept, simple); if (!h) { if (moved || end[k] !== NORMAL[k]) parts[k] = own; continue }
       if (moved) parts[k] = onTop(k, own, compose(base, span(clock, kept) / 1000, { move: true, [k]: h, fadeIn: false, fadeOut: false })[k]!); else hand[k] = h;
     }
   }
