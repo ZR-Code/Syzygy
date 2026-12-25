@@ -23,6 +23,8 @@ export type Spec = {
   scale?: Part;
   rotate?: Part;
   opacity?: Part;
+  /** How much of the way is left, from 1 to 0, by the same rule as the performance. Whatever follows is made from this. */
+  lead?: Track;
 };
 /** One layer: when it begins and how long it runs, in seconds from the start of the movement. */
 export type Part = { track: Track; delay: number; duration: number };

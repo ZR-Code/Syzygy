@@ -1,0 +1,20 @@
+// What the browser tests share: a hand that drags, and a look inside. Takes made here never reach the folder with yours.
+import { chromium } from 'playwright'; import assert from 'node:assert/strict';
+export type P = { x: number; y: number };
+export async function open(shots?: string) {
+  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1440, height: 820 } }), bad: string[] = [], sent: any[] = []; p.setDefaultTimeout(4000);
+  p.on('pageerror', e => bad.push(e.message)); p.on('console', m => m.type() === 'error' && bad.push(m.text()));
+  await p.route('**/__takes', r => { if (r.request().method() === 'POST') sent.push(r.request().postDataJSON()); return r.fulfill({ json: { count: 0 } }) }); await p.goto('http://127.0.0.1:5180'); await p.waitForTimeout(400);
+  const st = () => p.evaluate(() => { const s = (window as any).__syzygy, { take, ...q } = s.state; return { ...q, back: !!q.back, spec: s.spec, dots: s.dots, on: s.reading === null ? null : s.on, time: s.time } }), button = (n: string) => p.getByRole('button', { name: n, exact: true }), says = () => p.locator('.now p').innerText();
+  const mid = async (sel: string): Promise<P> => { const r = (await p.locator(sel).first().boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, grip = (n: string) => mid(`[data-handle=${n}]`), style = (sel: string) => p.locator(sel).first().evaluate(e => { const s = (e as HTMLElement).style; return { translate: s.translate, scale: s.scale, rotate: s.rotate, opacity: s.opacity } });
+  /** Drags from a point; `f` gives the offset at each share of the time. `half` looks around on the way. */
+  const drag = async (c: P, f: (u: number) => P, ms = 300, half?: () => Promise<unknown>, drop = true) => { await p.mouse.move(c.x, c.y); await p.mouse.down(); const t0 = Date.now(); let u = 0; while (u < 1) { u = Math.min(1, (Date.now() - t0) / ms); const q = f(u); await p.mouse.move(c.x + q.x, c.y + q.y); if (half && u > 0.5) { const h = half; half = undefined; await h() } await p.waitForTimeout(6) } if (drop) { await p.mouse.up(); await p.waitForTimeout(60) } };
+  const animate = async (sel: string) => { await button('Animate').click(); const c = await mid(sel); await p.mouse.click(c.x, c.y); return c };
+  /** A place on the play bar. */
+  const onBar = async (u: number): Promise<P> => { const r = (await p.locator('.bar').boundingBox())!; return { x: r.x + r.width * u, y: r.y + r.height / 2 } }, seek = async (u: number) => { const q = await onBar(u); await p.mouse.click(q.x, q.y); await p.waitForTimeout(30) };
+  /** Pulls a corner to a size, or turns the round handle to an angle, from where it is now. */
+  const size = async (sel: string, by: number) => { const h = await grip('se'), c = await mid(sel), k = await p.evaluate(() => { const h = (window as any).__syzygy.state.home; return Math.hypot(h.w, h.h) / 2 }), d = Math.hypot(h.x - c.x, h.y - c.y); await drag(h, u => ({ x: ((h.x - c.x) / d) * k * by * u, y: ((h.y - c.y) / d) * k * by * u })) }, turn = async (sel: string, deg: number) => { const h = await grip('turn'), c = await mid(sel); await drag(h, u => about(c, h, deg * u)) };
+  return { b, p, bad, sent, st, button, says, mid, grip, style, drag, animate, onBar, seek, size, turn, shot: (n: string) => (shots ? p.screenshot({ path: `${shots}/${n}.png` }) : null), step: (s: string) => console.log('ok', s), done: async (s: string) => { assert.deepEqual(bad, []); console.log(s); await b.close() } };
+}
+export const io = (u: number) => (u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2), about = (c: P, from: P, deg: number): P => { const a = (deg * Math.PI) / 180, x = from.x - c.x, y = from.y - c.y; return { x: x * Math.cos(a) - y * Math.sin(a) - x, y: x * Math.sin(a) + y * Math.cos(a) - y } };
+export const vals = (part: any): number[] => { const k = part.track ?? part; return k.kind === 'keys' ? k.values : [k.from, k.to] }, near = (a: number, b: number, by: number, s = '') => assert.ok(Math.abs(a - b) <= by, `${s} ${a} is not ${b}`);

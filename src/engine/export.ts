@@ -15,7 +15,7 @@ function transition({ track: k, duration, delay }: Part): string {
   if (k.kind === 'spring') return `{ type: "spring", ${wait}visualDuration: ${sec(k.visual)}, bounce: ${n(k.bounce, 2)} }`;
   if (k.kind === 'ease') return `{ ${wait}duration: ${sec(duration)}, ease: ${jsEase(k.ease)} }`;
   const one = k.eases.every(e => same(e, k.eases[0]));
-  return `{\n      ${wait ? `delay: ${sec(delay)},\n      ` : ''}duration: ${sec(duration)},\n      times: [${k.times.map(v => n(v, 2)).join(', ')}],\n      ease: ${one ? jsEase(k.eases[0]) : `[${k.eases.map(jsEase).join(', ')}]`},\n    }`;
+  return `{\n      ${wait ? `delay: ${sec(delay)},\n      ` : ''}duration: ${sec(duration)},\n      times: [${k.times.map(v => n(v)).join(', ')}],\n      ease: ${one ? jsEase(k.eases[0]) : `[${k.eases.map(jsEase).join(', ')}]`},\n    }`;
 }
 type Line = Part & { key: keyof Pose };
 /** Everything the animation touches, in the order Motion applies it. */

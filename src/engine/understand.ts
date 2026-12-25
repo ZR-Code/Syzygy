@@ -127,7 +127,7 @@ function line(m: Motion, mode: Mode): { ux: number; uy: number } | null {
   return { ux, uy };
 }
 
-const scale = (k: Track, f: (v: number) => number): Track => (k.kind === 'keys' ? { ...k, values: k.values.map(f) } : { ...k, from: f(k.from), to: f(k.to) });
+export const scale = (k: Track, f: (v: number) => number): Track => (k.kind === 'keys' ? { ...k, values: k.values.map(f) } : { ...k, from: f(k.from), to: f(k.to) });
 const whole = (k: Track): Track => scale(k, v => Math.round(v) + 0);
 
 /** Removes a few accidental pixels: starting 6 px too far left isn't part of the idea. */
@@ -139,17 +139,24 @@ function straighten(m: Motion, entrance: boolean): Motion {
   return r;
 }
 
+/** How much of the way is left at every step, from 1 to 0. A movement that ends about where it began has no way to go, so there it is the time that counts, without the rests. */
+function left(m: Motion, stops: [number, number][]): number[] {
+  const dx = m.start.x - m.end.x, dy = m.start.y - m.end.y, d2 = dx * dx + dy * dy; if (d2 > 144 && d2 > (m.reach * 0.35) ** 2) return m.x.map((x, i) => ((x - m.end.x) * dx + (m.y[i] - m.end.y) * dy) / d2);
+  let gone = 0; const t = m.x.map((_, i) => (stops.some(([a, b]) => i > a && i <= b) || !i ? gone : ++gone)); return t.map(q => (1 - q / (gone || 1)) ** 2);
+}
+const lead = (m: Motion, sec: number, mode: Mode, stops: [number, number][], flow: boolean): Track => { const v = left(m, stops).map(q => q * 200), k = rule(v, sec, 200, mode, stops, true, flow).track; return scale(k, q => Math.round(q * 5) / 1000) };
+
 function build(input: Motion, mode: Mode, entrance: boolean, stops: [number, number][], flow: boolean): Spec {
   const m = mode === 'clean' ? straighten(input, entrance) : input, sec = m.ms / 1000, dir = line(m, mode), duration = Math.round(sec * 100) / 100;
   if (dir) {
     const p = m.x.map((x, i) => (x - m.end.x) * dir.ux + (m.y[i] - m.end.y) * dir.uy), r = rule(p, sec, m.reach, mode, stops, false, flow), d = Math.hypot(m.start.x - m.end.x, m.start.y - m.end.y);
     // Along the exact line between the two ends when there is one.
     const real = d > 12 && Math.abs(first(r.track)) > 1, kx = real ? (m.start.x - m.end.x) / first(r.track) : dir.ux, ky = real ? (m.start.y - m.end.y) / first(r.track) : dir.uy;
-    return { duration, x: whole(scale(r.track, v => m.end.x + v * kx)), y: whole(scale(r.track, v => m.end.y + v * ky)), straight: true, features: r.features };
+    return { duration, x: whole(scale(r.track, v => m.end.x + v * kx)), y: whole(scale(r.track, v => m.end.y + v * ky)), straight: true, features: r.features, lead: real && Math.abs(first(r.track)) > m.reach * 0.35 ? scale(r.track, v => v / first(r.track)) : lead(m, sec, mode, stops, flow) };
   }
   const x = rule(m.x, sec, m.reach, mode, stops, true, flow), y = rule(m.y, sec, m.reach, mode, stops, true, flow), big = (k: Track) => Math.abs(last(k) - first(k)) > m.reach * 0.3, f = new Set<Feature>([x, y].flatMap(r => r.features.filter(q => q === 'pause' || (q === 'overshoot' && big(r.track))))); // a small sideways swing isn't a bounce
   f.add('curve');
-  return { duration, x: whole(x.track), y: whole(y.track), straight: false, features: [...f] };
+  return { duration, x: whole(x.track), y: whole(y.track), straight: false, features: [...f], lead: lead(m, sec, mode, stops, flow) };
 }
 
 /** How long an interface would usually take for this movement. */
@@ -161,7 +168,7 @@ export function typical(s: Spec): number {
 /** The same movement in another length of time. */
 export function retime(s: Spec, duration: number): Spec {
   const k = duration / s.duration, go = (t: Track): Track => (t.kind === 'spring' ? { ...t, visual: Math.max(0.03, Math.round(t.visual * k * 1000) / 1000) } : t);
-  return { ...s, duration: Math.round(duration * 1000) / 1000, x: go(s.x), y: go(s.y) };
+  return { ...s, duration: Math.round(duration * 1000) / 1000, x: go(s.x), y: go(s.y), ...(s.lead && { lead: go(s.lead) }) };
 }
 
 const tracks = (s: Spec) => [s.x, s.y].filter(k => k.kind === 'keys' || k.from !== k.to);
@@ -177,13 +184,13 @@ export function adjust(s: Spec, speed: number, bounce: number | null): Spec {
     if (k.kind === 'ease') return k.from === k.to ? k : { kind: 'spring', from: k.from, to: k.to, bounce, visual: Math.round(r.duration * 0.8 * 1000) / 1000 };
     const i = k.eases.length - 1; return { ...k, eases: k.eases.map((e, n) => (n === i ? ([0.34, Math.round((1 + 1.6 * bounce) * 100) / 100, 0.64, 1] as Bezier) : e)) };
   };
-  return { ...r, x: go(r.x), y: go(r.y) };
+  return { ...r, x: go(r.x), y: go(r.y), ...(r.lead && { lead: go(r.lead) }) };
 }
 
 type Versions = Record<VersionId, Spec>;
 /** The time every layer shares: how long the hand took, with and without its pauses, and where each step of the one is in the other. */
 export type Clock = { hand: number; joined: number; pos: number[]; rests: { from: number; to: number }[] };
-export type Reading = { clock: Clock; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
+export type Reading = { clock: Clock; /** ms before the performance really began */ from: number; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
 
 export function understand(take: Take): Reading | null {
   const m = clean(take); if (!m) return null; const stops = pauses(m);
@@ -194,7 +201,7 @@ export function understand(take: Take): Reading | null {
     return { clean: a, close: b, snappy };
   };
   const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: stops.map(s => ({ from: s.from, to: s.to })) };
-  return { clock, joined: all(motion, [], stops.length > 0), kept: stops.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
+  return { clock, from: m.from, joined: all(motion, [], stops.length > 0), kept: stops.length ? all(m, stops.map(s => [s.from, s.to]), false) : null };
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
@@ -209,10 +216,10 @@ export function describe(s: Spec, name = 'It'): string {
   const more = PROPS.flatMap(k => (s[k] ? [says[k](s[k])] : [])), none = [s.x, s.y].every(k => k.kind !== 'keys' && k.from === k.to), base = none ? `${name} ${more.length ? 'stays in place' : 'doesn’t move'}.` : movement(s, name);
   return more.length ? `${base.slice(0, -1)}. It ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : base;
 }
-const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v === 1 ? 'its normal size' : pct(v)), swings = (p: Part) => (p.track.kind === 'keys' ? p.track.values.length - 2 : 0), over = (p: Part) => (p.track.kind === 'spring' ? ' with a bounce' : '');
+const pct = (v: number) => `${Math.round(v * 100)}%`, size = (v: number) => (v === 1 ? 'its normal size' : pct(v)), swings = (p: Part) => (p.track.kind === 'keys' ? p.track.values.length - 2 : 0), over = (p: Part) => (p.track.kind === 'spring' ? ' with a bounce' : ''), beats = (p: Part, lim: number) => (p.track.kind === 'keys' ? turns(p.track.values, lim).length - 2 : 0);
 const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
-  scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}` : swings(p) > 1 ? `pulses, up to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
-  rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
+  scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}${beats(p, 0.03) > 1 ? ' with a pulse' : beats(p, 0.03) ? ' with a pop' : ''}` : swings(p) > 1 ? `pulses, up to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
+  rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}${beats(p, 1.5) > 1 ? ' with a wobble' : ''}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
   opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
 };
 function movement(s: Spec, name: string): string {

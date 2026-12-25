@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from 'vite'; import react from '@vitejs/plugin-react';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'; import path from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'; import path from 'node:path';
 
 /** Saves raw takes in .syzygy/takes on this computer. Only this page can reach it. */
 const takes = (): Plugin => ({ name: 'takes', configureServer(server) {
@@ -8,6 +8,8 @@ const takes = (): Plugin => ({ name: 'takes', configureServer(server) {
     const end = (code: number, body: unknown) => { r.statusCode = code; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(body)) };
     if (q.headers['sec-fetch-site'] !== 'same-origin') return end(403, {});
     mkdirSync(dir, { recursive: true }); const files = () => readdirSync(dir).filter(f => f.endsWith('.json'));
+    const id = decodeURIComponent((q.url ?? '').slice(1).split('?')[0]), file = path.join(dir, id + '.json');
+    if (q.method === 'GET' && id) return /^[\w-]{1,60}$/.test(id) && existsSync(file) ? end(200, JSON.parse(readFileSync(file, 'utf8'))) : end(404, {});
     if (q.method === 'GET') return end(200, { count: files().length });
     if (q.method === 'DELETE') { for (const f of files()) rmSync(path.join(dir, f)); return end(200, { count: 0 }) }
     if (q.method !== 'POST') return end(405, {});

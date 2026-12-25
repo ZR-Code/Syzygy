@@ -17,20 +17,20 @@ npm run dev
 
 Open http://127.0.0.1:5180.
 
-1. Hold **Option** and drag something to where its movement begins.
-2. Grab it again and act out the movement. Go as slowly as you like.
-3. Press **S** for size or **T** for rotation, then press anywhere and drag. Drag up or down for size, and right or left for rotation, while the movement replays. Each layer can be redone, muted or deleted.
-4. Use the **Fade in** and **Fade out** switches to add fades.
-5. Pick a version with **1**, **2** or **3**, adjust Speed and Bounce, and copy the code.
+1. Press **Animate** and click something on the page.
+2. **Set the start:** drag it to where it should begin. Resize or turn it too, if it should begin that way.
+3. **Perform:** drag it into place, the way it should move. Or pull a corner, or turn the round handle.
+4. **Adjust:** pause anywhere, then resize or turn it. That adds a pose, shown as a dot you can drag, change or delete. Holding a handle while it plays performs the change live.
+5. Pick a version and press **Copy code**. Speed, bounce, pauses, fades and CSS are under **More**.
 
-**P** keeps or removes pauses, when there are any. They are removed at first. **R** acts it again, **Escape** cancels, **⌘Z** undoes.
+You can go back to any step without losing your work.
 
-Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them.
+Everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them. To open one again, add `?take=` and its file name without `.json` to the address.
 
 ## Checks
 
 - `npm test`: what Syzygy understands, whether exported code matches the preview and respects reduced motion, and layers with every combination
-- `npm run test:flow`: both browser flows, while `npm run dev` is running
+- `npm run test:flow`: the browser flows, while `npm run dev` is running
 - `npm run tune`: understanding on generated imperfect hand movements
 
 These catch faults. They don't show how it feels to use.

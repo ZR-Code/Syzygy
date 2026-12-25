@@ -52,7 +52,7 @@ const length = (k: Track, d: number) => (k.kind === 'spring' && k.from !== k.to 
 export const still = (k: Track) => (k.kind === 'keys' ? k.values.every(v => v === k.values[0]) : k.from === k.to);
 /** A layer at a given moment. It waits at its first value until it begins. */
 export const partAt = (p: Part, t: number) => trackAt(p.track, t - p.delay, p.duration);
-export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); return r };
+export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL, ...at(s, t) }; for (const k of PROPS) if (s[k]) r[k] = partAt(s[k], t); r.scale = Math.max(0, r.scale); r.opacity = Math.min(1, Math.max(0, r.opacity)); return r };
 export const partEnd = (p: Part) => p.delay + length(p.track, p.duration);
 /** Seconds until everything has come to rest. */
 export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
