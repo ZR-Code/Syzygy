@@ -76,9 +76,10 @@ function Add({ close }: { close: () => void }) {
 
 /** The control of one chip. It takes the place of the sentence, so there is only ever one. */
 function Control({ s, id }: { s: State; id: FxId }) {
-  const i = item(id), at = session.moment, when = at === 0 ? 'at the start' : at === 'end' ? 'at the end' : 'at this moment', done = <button className="main" onClick={() => session.open(null)}>Done</button>; let body: ReactNode = <p>{i.what}.</p>;
-  if (i.knobs) body = i.knobs.map(k => { const v = session.value(k.key) as number, max = session.top(k.key, k.max), pc = k.unit === '%'; return <Slider key={k.key} label={i.knobs!.length > 1 ? k.name : `${k.name} ${when}`} value={Math.min(max, Math.max(k.min, v))} min={k.min} max={max} step={pc ? 0.01 : 1} set={q => session.effect(k.key, q)} num={<Num label={k.name} value={v} unit={k.unit} per={pc ? 100 : 1} min={k.unit === '°' ? -3600 : 0} max={k.unit === '°' ? 3600 : pc ? 10 : 999} set={q => session.effect(k.key, q)} />} /> });
-  else if (id === 'color') { const c = session.value('color') as string; body = <label className="tint"><span>{s.own?.paint === 'color' ? 'Text color' : 'Color'} {when}</span><input type="color" value={c} onPointerDown={session.hold} onChange={e => session.effect('color', e.target.value)} /><Hex value={c} set={v => { session.hold(); session.effect('color', v) }} /></label> }
+  const i = item(id), at = session.moment, when = <span className="when">{at === 0 ? 'At the start' : at === 'end' ? 'At the end' : 'At this moment'}{i.drag && <small>or drag it</small>}</span>, done = <button className="main" onClick={() => session.open(null)}>Done</button>; let body: ReactNode = <p>{i.what}.</p>;
+  if (i.knobs) body = <>{when}{i.knobs.map(k => { const v = session.value(k.key) as number, max = session.top(k.key, k.max), pc = k.unit === '%'; return <Slider key={k.key} label={k.name} value={Math.min(max, Math.max(k.min, v))} min={k.min} max={max} step={pc ? 0.01 : 1} set={q => session.effect(k.key, q)} num={<Num label={k.name} value={v} unit={k.unit} per={pc ? 100 : 1} min={k.unit === '°' ? (k.key.startsWith('skew') ? -80 : -3600) : 0} max={k.unit === '°' ? (k.key.startsWith('skew') ? 80 : 3600) : pc ? 10 : 999} set={q => session.effect(k.key, q)} />} /> })}</>;
+  else if (id === 'pivot') { const [x, y] = s.origin; body = <><span className="when">Drag the dot<small>or set it here</small></span>{([['Across', x, (v: number) => session.turnAround(v, y)], ['Down', y, (v: number) => session.turnAround(x, v)]] as const).map(([n, v, set]) => <Slider key={n} label={n} value={Math.min(100, Math.max(0, v))} min={0} max={100} step={1} set={set} num={<Num label={n} value={v} unit="%" min={-200} max={300} set={set} />} />)}</> }
+  else if (id === 'color') { const c = session.value('color') as string; body = <>{when}<label className="tint"><span>{s.own?.paint === 'color' ? 'Text color' : 'Color'}</span><input type="color" value={c} onPointerDown={session.hold} onChange={e => session.effect('color', e.target.value)} /><Hex value={c} set={v => { session.hold(); session.effect('color', v) }} /></label></> }
   else if (id === 'duration') { const v = session.lasts; body = <Slider label="It takes" value={Math.log2(v)} min={Math.log2(0.1)} max={Math.log2(5)} step={0.02} set={q => session.lasting(2 ** q)} num={<Num label="Duration" value={v} unit="ms" per={1000} set={session.lasting} />} /> }
   else if (id === 'bounce') { const v = s.bounce ?? bounceOf(session.base); body = <Slider label="Bounce" value={v} min={0} max={0.8} step={0.01} set={session.bouncy} num={<Num label="Bounce" value={v} unit="%" per={100} min={0} max={0.9} set={session.bouncy} />} /> }
   else if (id === 'group') return <Together s={s} />;
@@ -127,6 +128,7 @@ const HANDLES: [string, string][] = [['nw', 'Resize'], ['ne', 'Resize'], ['se', 
 function Handles({ s }: { s: State }) {
   return <div className={`frame ${s.mode} ${s.at !== null ? 'paused' : ''} ${s.landing ? 'near' : ''}`} data-tool ref={e => { session.frame = e }} aria-hidden>
     {HANDLES.map(([id, title]) => <i key={id} data-handle={id} className={id} title={title}>{id === 'turn' && <Icon d="M15.500 6.500A6.500 6.500 0 1 0 16.500 11M16 3v4h-4" />}</i>)}
+    {s.open === 'pivot' && <i data-handle="pivot" className="pivot" title="Pivot" style={{ left: `${s.origin[0]}%`, top: `${s.origin[1]}%` }} />}
   </div>;
 }
 

@@ -56,3 +56,9 @@ export const pose = (s: Spec, t: number): Pose => { const r: Pose = { ...NORMAL,
 export const partEnd = (p: Part) => p.delay + length(p.track, p.duration);
 /** Seconds until everything has come to rest. */
 export const total = (s: Spec) => { const parts = PROPS.flatMap(k => (s[k] ? [partEnd(s[k])] : [])), moves = parts.length && still(s.x) && still(s.y) ? 0 : (s.wait ?? 0) + Math.max(length(s.x, s.duration), length(s.y, s.duration)); return Math.max(moves, ...parts, 0.05) };
+
+/** How far away the eye is, in px, when something tilts. */
+export const EYE = 600;
+export const INNER = ['rotateX', 'rotateY', 'skewX', 'skewY', 'scaleX', 'scaleY'] as const;
+/** Tilt, skew and stretch as one CSS transform. It comes after moving, turning and resizing. */
+export const inner = (p: Pose, stretch = true) => [(p.rotateX || p.rotateY) && `perspective(${EYE}px) rotateX(${p.rotateX}deg) rotateY(${p.rotateY}deg)`, p.skewX && `skewX(${p.skewX}deg)`, p.skewY && `skewY(${p.skewY}deg)`, stretch && (p.scaleX !== 1 || p.scaleY !== 1) && `scale(${p.scaleX}, ${p.scaleY})`].filter(Boolean).join(' ');

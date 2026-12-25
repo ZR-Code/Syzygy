@@ -251,10 +251,13 @@ const says: Record<(typeof PROPS)[number], (p: Part) => string> = {
   scale: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 0.02 ? `${b > a ? 'grows' : 'shrinks'} from ${size(a)} to ${size(b)}${over(p)}${beats(p, 0.03) > 1 ? ' with a pulse' : beats(p, 0.03) ? ' with a pop' : ''}` : swings(p) > 1 ? `pulses to ${pct(peak)}` : `${peak > b ? 'swells' : 'shrinks'} to ${pct(peak)} and back` },
   rotate: p => { const a = first(p.track), b = last(p.track), v = p.track.kind === 'keys' ? p.track.values : [a, b], peak = v.reduce((m, q) => (Math.abs(q - b) > Math.abs(m - b) ? q : m), b); return Math.abs(a - b) > 1 ? `turns ${Math.abs(b - a)}° ${b > a ? 'clockwise' : 'anticlockwise'}${over(p)}${beats(p, 1.5) > 1 ? ' with a wobble' : ''}` : swings(p) > 1 ? `wobbles by up to ${Math.abs(peak - b)}°` : `tilts ${Math.abs(peak - b)}° and back` },
   scaleX: p => stretch(p, 'sideways'), scaleY: p => stretch(p, 'up and down'),
+  rotateX: p => tilts(p, 'forward or back'), rotateY: p => tilts(p, 'to the side'), skewX: p => leans(p, 'sideways'), skewY: p => leans(p, 'up or down'),
   blur: p => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return first(p.track) > last(p.track) ? 'comes into focus' : last(p.track) ? 'goes out of focus' : `blurs by up to ${Math.max(...v)}px and back` },
   radius: () => 'changes how round its corners are', color: () => 'changes color',
   opacity: p => (first(p.track) ? 'fades out' : last(p.track) ? 'fades in' : 'fades in and out'),
 };
+const most = (p: Part) => { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)]; return Math.round(Math.max(...v.map(Math.abs))) };
+const tilts = (p: Part, way: string) => `tilts up to ${most(p)}° ${way} in 3D`, leans = (p: Part, way: string) => `leans up to ${most(p)}° ${way}`;
 function stretch(p: Part, way: string): string { const v = p.track.kind === 'keys' ? p.track.values : [first(p.track), last(p.track)], lo = Math.min(...v), hi = Math.max(...v); return `${lo < 0.99 && hi > 1.01 ? `squashes to ${pct(lo)} and stretches to ${pct(hi)}` : lo < 0.99 ? `squashes to ${pct(lo)}` : `stretches to ${pct(hi)}`} ${way}` }
 function movement(s: Spec, name: string): string {
   const a = { x: first(s.x), y: first(s.y) }, b = { x: last(s.x), y: last(s.y) }, dx = b.x - a.x, dy = b.y - a.y, d = Math.round(Math.hypot(dx, dy)), home = !b.x && !b.y, f = s.features;
