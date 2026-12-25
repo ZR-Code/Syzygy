@@ -19,7 +19,17 @@ export type Spec = {
   /** Both axes move by the same rule, so the path is straight. */
   straight: boolean;
   features: Feature[];
+  /** Layers on top of the movement. 1 is the normal size, `rotate` is in degrees. */
+  scale?: Part;
+  rotate?: Part;
+  opacity?: Part;
 };
+/** One layer: when it begins and how long it runs, in seconds from the start of the movement. */
+export type Part = { track: Track; delay: number; duration: number };
+export type Prop = 'scale' | 'rotate' | 'opacity';
+export const PROPS: Prop[] = ['scale', 'rotate', 'opacity'];
+export type Pose = Point & Record<Prop, number>;
+export const NORMAL: Pose = { x: 0, y: 0, scale: 1, rotate: 0, opacity: 1 };
 
 export type VersionId = 'clean' | 'close' | 'snappy';
 export type Take = { samples: Sample[]; entrance: boolean };

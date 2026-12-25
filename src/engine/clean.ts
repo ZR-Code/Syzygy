@@ -2,7 +2,7 @@
 import type { Point, Sample, Take } from './types.ts';
 
 export const STEP = 4; // ms between points after resampling
-export type Motion = { x: number[]; y: number[]; ms: number; reach: number; end: Point; start: Point };
+export type Motion = { x: number[]; y: number[]; ms: number; reach: number; end: Point; start: Point; /** ms cut off before the movement really began */ from: number };
 
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -63,5 +63,5 @@ export function clean(take: Take): Motion | null {
   const pin = (v: number[], s: number, e: number) => { const ds = s - v[0], de = e - v[m]; return v.map((q, i) => q + ds * (1 - i / m) ** 2 + de * (i / m) ** 2) };
   const px = pin(cx, start.x, end.x), py = pin(cy, start.y, end.y); reach = 0;
   for (let i = 0; i <= m; i++) reach = Math.max(reach, Math.hypot(px[i] - start.x, py[i] - start.y));
-  return { x: px, y: py, ms: m * STEP, reach, start, end };
+  return { x: px, y: py, ms: m * STEP, reach, start, end, from: a * STEP };
 }
