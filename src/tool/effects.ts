@@ -22,7 +22,7 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'stay', name: 'Stay in place', what: 'Everything but the movement', words: 'mute movement off path', plain: true },
   ]],
   ['Timing', [
-    { id: 'when', name: 'When it plays', what: 'On hover, press, scroll, or open and close', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
+    { id: 'when', name: 'When it plays', what: 'Change what starts it: hover, press, scroll, open', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
     { id: 'delay', name: 'Delay', what: 'Waits before it starts', words: 'wait later pause before' },
@@ -44,15 +44,14 @@ export const SECTIONS: [string, Item[]][] = [
     { id: 'group', name: 'More elements', what: 'Others do the same, one after another', words: 'group stagger several list together add others' },
     { id: 'solo', name: 'One on its own', what: 'Change one of them, the others stay', words: 'single individual separate different override element' },
   ]],
-  ['Yours', [
-    { id: 'keep', name: 'Save to use again', what: 'Name it, then put it on other elements', words: 'reuse preset template library name store copy same another apply animation' },
-  ]],
+  ['Yours', []],
 ];
 /** Not effects. They are at the foot of the list, and the search finds them. */
 export const REST: Item[] = [
-  { id: 'over', name: 'Start over', what: 'Takes this animation away', words: 'reset clear delete remove restart', plain: true },
-  { id: 'saved', name: 'Recordings', what: 'Everything you acted out, only on this computer', words: 'saved takes delete forget history privacy' },
-  { id: 'wrong', name: 'Not what I meant', what: 'Marks this take as misunderstood', words: 'wrong mistake feedback', plain: true },
+  { id: 'keep', name: 'Save to use again', what: 'Name it, then put it on other elements', words: 'reuse preset template library name store copy same another apply animation recordings' },
+  { id: 'over', name: 'Start over', what: 'Only this element. The others keep theirs', words: 'reset clear delete remove restart', plain: true },
+  { id: 'saved', name: 'Delete recordings', what: 'What your hand did, kept only on this computer', words: 'saved takes forget history privacy' },
+  { id: 'wrong', name: 'It misread my hand', what: 'Marks this recording as misunderstood', words: 'wrong mistake feedback not what i meant', plain: true },
   { id: 'code', name: 'Code', what: 'Copy as Motion, CSS, GSAP or a note for your agent', words: 'export format show react css motion gsap agent' },
 ];
 export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;

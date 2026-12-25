@@ -2,7 +2,7 @@
 // While performing, whatever is grabbed leads and everything else follows. After that, a pose can be set at any moment.
 import { NORMAL, type Loop, type Point, type Pose, type Sample, type Spec, type Take, type VersionId, type Wipe } from '../engine/types.ts';
 import { ITEMS, item, type FxId, type Key, type Use } from './effects.ts';
-import { clip, inner, pose, round, shadow, still, total } from '../engine/play.ts';
+import { clip, inner, pose, round, shadow, still, stop, total } from '../engine/play.ts';
 import { adjust, bounceOf, understand, type Reading } from '../engine/understand.ts';
 import { toAll } from '../engine/export.ts';
 import { carry, flip } from '../engine/exit.ts';
@@ -80,7 +80,7 @@ export class Session {
   /** Puts a saved animation on what is selected, in place of what it had. */
   use = (name: string) => {
     const q = this.named.find(q => q.name === name), s = this.state, plan = q && this.opened(q); if (!plan || !this.main || !['playing', 'setting', 'ready'].includes(s.mode)) return; if (this.el !== this.main) this.stand(this.main); this.remember(s.back ?? s);
-    const alone = s.back ?? s, others = alone.others; this.state = { ...EMPTY, mode: 'playing', name: s.name, home: this.state.home, own: this.ownOf(this.main), format: s.format, others, gap: alone.gap, order: alone.order, ...plan, id: this.stamp }; const no = plan.text && this.whole; if (no) this.state = { ...this.state, text: null }; this.set({ note: no ? 'Here it moves as one. Only text by itself can go word by word.' : '' }); this.show(); this.save(0);
+    const alone = s.back ?? s, others = alone.others; this.state = { ...EMPTY, mode: 'playing', name: s.name, home: this.state.home, own: this.ownOf(this.main), format: s.format, others, gap: alone.gap, order: alone.order, ...plan, id: this.stamp }; const no = plan.text && this.whole; if (no) this.state = { ...this.state, text: null, chips: this.state.chips.filter(q => q !== 'text') }; this.set({ note: no ? 'Here it moves as one. Only text by itself can go word by word.' : '' }); this.show(); this.save(0);
   };
   private get stamp() { return `${new Date().toISOString().replace(/[^\dT]/g, '').slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}` }
   private made: { key: unknown[]; spec: Spec | null; bare: Spec | null } | null = null;
@@ -651,6 +651,8 @@ export class Session {
   /** While its control is open it waits for the real thing, so it can be tried on the page. */
   get trying() { const s = this.state; return s.mode === 'playing' && s.open === 'when' && s.trigger !== 'load' && !this.trial }
   /** `area` notices the mouse. For text that is all of it, and the words follow after their wait. */ private runs = new Map<HTMLElement, { run: Runner; home: Rect; roams: boolean; on: boolean; area: HTMLElement; wait: number }>(); private mouse: { at: Point; over: Element | null } = { at: { x: -1, y: -1 }, over: null }; private held = false;
+  /** It came from somewhere, and now it waits out there instead of in its place. */
+  get strays() { const s = this.state, p = this.pair().enter; if (!returns(s.trigger)) return false; const a = pose(p, 0), b = pose(p, stop(p)); return Math.hypot(a.x, a.y) > 12 && Math.hypot(b.x, b.y) < 1 }
   /** Opens or closes it. */
   get isOpen() { return [...this.runs.values()].some(q => q.on) }
   flick = () => { const on = !this.isOpen, now = performance.now() / 1000; for (const q of this.runs.values()) { q.on = on; if (on) q.run.on(now, q.wait); else q.run.off(now, q.wait) } this.set({}) };
