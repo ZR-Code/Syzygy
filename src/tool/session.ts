@@ -4,6 +4,7 @@ import { NORMAL, type Loop, type Point, type Pose, type Sample, type Spec, type 
 import { ITEMS, item, type FxId, type Key } from './effects.ts';
 import { clip, inner, pose, round, shadow, still, total } from '../engine/play.ts';
 import { adjust, bounceOf, understand, type Reading } from '../engine/understand.ts';
+import { carry, flip } from '../engine/exit.ts';
 import { resample, smooth, STEP } from '../engine/clean.ts';
 import { AMOUNTS, colorAt, follow, holds, LAYERS, mix, moment, moments, perform, plain, restart, seems, shape, speedFor, simplify, span, stronger, toPull, toValue, TURN, playOf, type Amount, type Dot, type Effects, type End, type Feel, type LayerId, type LayerTake, type Leg, type Own, type Saved, type Shaped, type LeadId, type Start, type Step } from '../engine/layers.ts';
 
@@ -19,15 +20,24 @@ export type State = {
   /** Exact seconds, once they are set. */ length: number | null; /** How far everything goes, compared to how it was made. The values themselves already have it in them. */ strength: number;
   /** What was added by name, in case it doesn't change anything yet. */ chips: FxId[]; /** The one whose control is open. */ open: FxId | null; /** Motion, CSS or a note, and whether the code shows. */ format: number; code: boolean;
   /** Elements that do the same, each `gap` seconds after the one before. */ others: HTMLElement[]; gap: number;
+  /** Is there a way out, and is it the one being changed? */ leaves: boolean; part: Part;
+  /** The animations that aren't being changed now. */ plans: Kept[]; /** What the one being changed looked like when it was made from another. As long as nothing is different, it follows that one. */ twin: Plan | null;
   /** Where it is paused, or null while it plays. */ at: At | null;
   /** What the hand is on right now. */ grip: LeadId | null; /** The animation to return to when a change is given up. */ back: State | null;
 };
+export type Part = 'in' | 'out';
+/** Everything that belongs to one animation. The rest of the state is about the element, or the tool. */
+const PLAN = ['take', 'start', 'end', 'poses', 'steps', 'lead', 'reading', 'pauses', 'version', 'speed', 'length', 'strength', 'bounce', 'fade', 'fadeIn', 'fadeOut', 'hands', 'baked', 'muted', 'wipe', 'delay', 'loop'] as const;
+export type Plan = Pick<State, (typeof PLAN)[number]>;
+type Kept = { part: Part; plan: Plan; twin: Plan | null };
+const planOf = (s: Plan): Plan => Object.fromEntries(PLAN.map(k => [k, s[k]])) as Plan, differs = (a: Plan, b: Plan) => PLAN.some(k => a[k] !== b[k]);
 const HOME: Start = { x: 0, y: 0, scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, FIRM = 8; // px or units: less than this is no real distance to the start
 const SMALL = 48; // px: the handles stay this far apart, however small the element gets
-const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, origin: [50, 50], wipe: 'right', delay: 0, loop: null, length: null, strength: 1, chips: [], open: null, format: 0, code: false, others: [], gap: 0.08, at: null, grip: null, back: null };
+const EMPTY: State = { mode: 'idle', name: '', home: null, start: HOME, fade: false, take: null, lead: 'move', reading: null, pauses: false, version: 'clean', speed: 1, bounce: null, wrong: false, note: '', id: '', hover: null, landing: false, end: { scale: 1, rotate: 0, scaleX: 1, scaleY: 1 }, hands: {}, fadeIn: false, poses: [], baked: false, muted: {}, fadeOut: false, steps: [], own: undefined, origin: [50, 50], wipe: 'right', delay: 0, loop: null, length: null, strength: 1, chips: [], open: null, format: 0, code: false, others: [], gap: 0.08, leaves: false, part: 'in', plans: [], twin: null, at: null, grip: null, back: null };
 const PIECE = '[data-piece]';
 /** The poses without one size or angle, everywhere or only where asked. */
 const without = (poses: Dot[], id: LayerId, where: (q: Dot) => boolean = () => true): Dot[] => poses.map(q => (where(q) ? { ...q, [id]: undefined } : q)).filter(holds);
+type Packed = Saved & { strength?: number };
 type Drag = { id: number; from: Point; grip: LeadId; /** Setting the start, acting, setting a pose, changing one part while it plays, moving the pivot, or tilting it by hand. */ kind: 'set' | 'act' | 'pose' | 'live' | 'pin' | 'lean'; at: (x: number, y: number) => Point; samples: Sample[]; before: State; moved: boolean; way: number; /** Live: what the hand did, and when. */ track: { t: number; v: number }[] };
 
 export class Session {
@@ -39,8 +49,25 @@ export class Session {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } };
   get = () => this.state;
   private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
-  private made: { key: unknown[]; spec: Spec | null } | null = null;
-  get spec(): Spec | null { const s = this.state, key = [s.reading, s.start, s.end, s.hands, s.fadeIn, s.poses, s.baked, s.lead, s.version, s.speed, s.bounce, s.pauses, s.muted, s.fade, s.fadeOut, s.steps, s.own, s.length, s.origin, s.wipe, s.delay, s.loop]; if (!this.made?.key.every((q, i) => q === key[i])) this.made = { key, spec: this.build(s) }; return this.made!.spec }
+  private made: { key: unknown[]; spec: Spec | null; bare: Spec | null } | null = null;
+  private get now() { const s = this.state, key = [...PLAN.map(k => s[k]), s.own, s.origin, s.part, s.plans]; if (!this.made?.key.every((q, i) => q === key[i])) { const bare = this.build(s); this.made = { key, bare, spec: bare && s.part === 'out' ? carry(this.specOf('in')!, bare) : bare } } return this.made! }
+  /** The animation that is being changed. */
+  get spec(): Spec | null { return this.now.spec }
+
+  // The way in and the way out.
+  private stored(part: Part): Kept | undefined { const s = this.state; return s.part === part ? { part, plan: planOf(s), twin: s.twin } : s.plans.find(q => q.part === part) }
+  /** Was it changed by itself? Then it no longer follows. */
+  private own(part: Part) { const k = this.stored(part); return !!k && (!k.twin || differs(k.plan, k.twin)) }
+  private planFor(part: Part): Plan { if (part === 'in' || this.own(part)) return this.stored(part)!.plan; const s = { ...this.state, ...this.planFor('in') }, from = LAYERS.some(q => s.hands[q]) ? { ...s, poses: this.posed(s), ...this.plain } : s; if (this.flipped?.from !== s.take || differs(this.flipped.was, planOf(s))) this.flipped = { from: s.take, was: planOf(s), plan: planOf(flip(planOf(from))) }; return this.flipped!.plan }
+  private flipped: { from: Take | null; was: Plan; plan: Plan } | null = null;
+  private specOf(part: Part): Spec | null { return part === this.state.part ? this.spec : this.build({ ...this.state, ...this.planFor(part), part }) }
+  /** Both, for the code. */
+  get both(): { enter: Spec; exit: Spec | null } { const enter = this.specOf('in')!; return { enter, exit: this.state.leaves ? (this.state.part === 'out' ? this.spec : carry(enter, this.build({ ...this.state, ...this.planFor('out'), part: 'out' })!)) : null } }
+  /** Does the way out still follow the way in? */
+  get matches() { return !this.own('out') }
+  /** Shows the other one, to change it. */
+  side = (part: Part) => { const s = this.state; if (s.mode !== 'playing' || part === s.part) return; this.set(this.turned(part)); this.show() };
+  private turned(part: Part): Partial<State> { const s = this.state, plan = this.planFor(part), had = this.stored(part), plans = [...s.plans.filter(q => q.part !== part && q.part !== s.part), ...(s.part === 'in' || this.own(s.part) ? [this.stored(s.part)!] : [])]; return { ...plan, part, plans, twin: part === 'in' ? null : this.own(part) ? had!.twin : plan, at: null, open: null, chips: [], note: '' } }
   private keeps(s: State) { return s.pauses && !!s.reading?.kept }
   /** The performance alone, after the sliders. When size or rotation leads, it is in `x`. */
   private lead(s: State): Spec { const g = s.reading!, raw = (this.keeps(s) ? g.kept! : g.joined)[s.version]; return adjust(raw, this.speed(s, raw), s.bounce) }
@@ -61,7 +88,7 @@ export class Session {
   /** From a share of the animation to a share of the bar, and back. */
   toBar = (u: number) => { const b = this.bar; return (u * total(this.spec!) - b.from) / (b.to - b.from) };
   fromBar = (v: number) => { const b = this.bar; return (b.from + v * (b.to - b.from)) / total(this.spec!) };
-  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, origin: s.origin, wipe: s.wipe, delay: s.delay, loop: s.loop, ...(s.own && { own: s.own }) }) }
+  private build(s: State): Spec | null { return s.reading && perform(this.lead(s), s.reading.clock, this.keeps(s), s.version !== 'close', { start: s.start, end: s.end, poses: s.poses, baked: s.baked, lead: s.lead, fade: s.fade, fadeIn: s.fadeIn, fadeOut: s.fadeOut, hands: s.hands, hidden: s.muted, steps: s.steps, leaves: s.part === 'out', origin: s.origin, wipe: s.wipe, delay: s.delay, loop: s.loop, ...(s.own && { own: s.own }) }) }
 
   /** The poses there are. A size or angle that led the performance shows its own turning points, which become poses once one is changed. */
   private posed(s: State): Dot[] {
@@ -343,16 +370,16 @@ export class Session {
   hurry = (by: number) => this.alter({ speed: Math.min(20, Math.max(0.05, Math.round((this.leg?.edit?.speed ?? 1) * by * 1e5) / 1e5)) });
   /** Is this part of the animation now? */
   has(id: FxId): boolean {
-    const s = this.state, spec = this.spec, knobs = item(id).knobs; if (id === 'opacity') return [s.start, s.end, ...s.poses].some(q => q.opacity !== undefined && q.opacity !== 1); /* fades have chips of their own */ if (knobs) return knobs.some(k => !!spec?.[k.key]);
-    switch (id) { case 'color': return !!spec?.color; case 'pivot': return s.origin[0] !== 50 || s.origin[1] !== 50; case 'fadeIn': return s.fade || s.fadeIn; case 'fadeOut': return s.fadeOut; case 'delay': return s.delay > 0; case 'repeat': return !!s.loop; case 'duration': return s.length !== null || s.speed !== 1; case 'bounce': return s.bounce !== null; case 'strength': return Math.abs(s.strength - 1) > 1e-6; case 'group': return !!s.others.length; case 'stay': return !!s.muted.move; case 'code': return s.format !== 0; case 'wrong': return s.wrong; default: return false }
+    const s = this.state, spec = this.now.bare, knobs = item(id).knobs; if (id === 'opacity') return [s.start, s.end, ...s.poses].some(q => q.opacity !== undefined && q.opacity !== 1); /* fades have chips of their own */ if (knobs) return knobs.some(k => !!spec?.[k.key]);
+    switch (id) { case 'color': return !!spec?.color; case 'pivot': return s.origin[0] !== 50 || s.origin[1] !== 50; case 'fadeIn': return s.fade || s.fadeIn; case 'fadeOut': return s.fadeOut; case 'delay': return s.delay > 0; case 'repeat': return !!s.loop; case 'duration': return s.length !== null || s.speed !== 1; case 'bounce': return s.bounce !== null; case 'strength': return Math.abs(s.strength - 1) > 1e-6; case 'exit': return s.leaves; case 'group': return !!s.others.length; case 'stay': return !!s.muted.move; case 'code': return s.format !== 0; case 'wrong': return s.wrong; default: return false }
   }
   /** Can it be added here at all? */
-  can(id: FxId) { const s = this.state; return id === 'stay' ? s.lead === 'move' || !!s.start.x || !!s.start.y : id === 'saved' ? this.saved > 0 : true }
+  can(id: FxId) { const s = this.state; return id === 'stay' ? s.lead === 'move' || !!s.start.x || !!s.start.y : id === 'saved' ? this.saved > 0 : id === 'repeat' ? s.part === 'in' : true }
   /** The chips: whatever is part of the animation, was added by name, or is open. */
   get fx(): FxId[] { const s = this.state; return ITEMS.filter(i => this.has(i.id) || s.chips.includes(i.id) || s.open === i.id).map(i => i.id) }
   /** Adds an effect with a value that shows. While it plays that is where it begins, and while it is paused it is this moment. */
   add = (id: FxId) => {
-    const s = this.state, i = item(id); if (s.mode !== 'playing') return; if (this.has(id)) { if (i.plain) this.remove(id); else this.open(id); return } this.remember(); const chips = i.id === 'saved' || i.plain ? s.chips : [...s.chips, id];
+    const s = this.state, i = item(id); if (s.mode !== 'playing') return; if (this.has(id)) { if (i.plain) this.remove(id); else this.open(id); return } this.remember(); if (id === 'exit') { this.set({ leaves: true }); this.side('out'); this.save(); return } const chips = i.id === 'saved' || i.plain ? s.chips : [...s.chips, id];
     if (i.knobs?.some(k => s.muted[k.key as LayerId])) this.set({ muted: { ...s.muted, ...Object.fromEntries(i.knobs.map(k => [k.key, false])) }, chips }); // it was there before
     else if (i.knobs) { for (const k of i.knobs) this.set({ ...this.posing({ ...this.state, at: this.moment }, k.key, this.first(k.key, k.preset)), chips }) } else if (id === 'color') this.set({ ...this.posing({ ...s, at: this.moment }, 'color', s.own?.paint === 'color' ? '#d9480f' : '#ffb020'), chips });
     else this.set({ chips, ...(id === 'pivot' && { origin: [50, 100] as [number, number] }), ...(id === 'delay' && { delay: 0.3 }), ...(id === 'repeat' && { loop: { times: 0, back: false } }), ...(id === 'fadeIn' && { fade: true }), ...(id === 'fadeOut' && { fadeOut: true }), ...(id === 'bounce' && { bounce: Math.max(0.3, bounceOf(this.base)) }), ...(id === 'stay' && { muted: { ...s.muted, move: true } }), ...(id === 'wrong' && { wrong: true }) });
@@ -362,6 +389,7 @@ export class Session {
   private first(key: Key, v: number) { const s = this.state; return key === 'radius' ? ((s.own?.radius ?? 0) > 24 ? 0 : Math.min(v, this.top('radius', 24))) : v }
   /** Takes it out again, everywhere. */
   remove = (id: FxId) => {
+    if (id === 'exit') { if (this.state.mode !== 'playing') return; this.remember(); this.side('in'); this.set({ leaves: false, plans: [] }); this.save(); return }
     if (id === 'strength') { this.remember(); this.strong(1); this.set({ chips: this.state.chips.filter(q => q !== id), open: this.state.open === id ? null : this.state.open }); this.save(); return }
     const s = this.state, i = item(id), keys = (i.knobs?.map(k => k.key) ?? (id === 'color' ? ['color'] : [])) as Key[]; if (s.mode !== 'playing') return; this.remember(); let p: Partial<State> = { chips: s.chips.filter(q => q !== id), open: s.open === id ? null : s.open, note: '' };
     if (keys.length) { const clear = Object.fromEntries(keys.map(k => [k, undefined])), back = Object.fromEntries(keys.map(k => [k, k in HOME ? HOME[k as LayerId] : undefined])), acted = keys.filter(k => k === s.lead && !s.baked); p = { ...p, start: { ...s.start, ...back }, end: { ...s.end, ...back }, poses: s.poses.map(q => ({ ...q, ...clear })).filter(holds), hands: { ...s.hands, ...clear } as State['hands'], muted: { ...s.muted, ...Object.fromEntries(acted.map(k => [k, true])) } }; if (acted.length) { p.start = s.start; p.end = s.end } }
@@ -370,7 +398,7 @@ export class Session {
   };
   open = (id: FxId | null) => { const s = this.state; if (s.mode !== 'playing') return; document.documentElement.classList.remove('picking'); if (id === 'group' && s.at !== null) this.toggle(); this.set({ open: id, hover: null, note: '', ...(id !== 'code' && { code: false }) }) };
   /** The moment a control changes. */
-  get moment(): At { return this.state.at ?? 0 }
+  get moment(): At { return this.state.at ?? (this.state.part === 'out' ? 'end' : 0) }
   /** Sets one value at that moment. While it plays, it stops there first, so the change can be seen. */
   effect = (id: Key, v: number | string) => { if (this.state.mode !== 'playing') return; if (this.state.at === null) this.goTo(this.moment); this.set(this.posing(this.state, id, v)); this.look(); this.save() };
   /** What a value is at that moment. */
@@ -411,7 +439,7 @@ export class Session {
   private from(b: State, undo: State) {
     const s = this.state, id = s.lead, g = b.take!.gain ?? 1, at = (o: Start) => (id === 'move' ? { x: o.x / g, y: o.y / g } : { x: toPull(id, o[id]) / g, y: 0 }), a = at(b.start), to = at(s.start); let { take, reading, poses, baked, hands, steps } = b;
     if ((a.x !== to.x || a.y !== to.y) && !(id !== 'move' && b.baked)) {
-      const v = b.take!.samples, samples = restart(v, a, to, b.take!.entrance ? { x: 0, y: 0 } : v[v.length - 1]); take = { ...b.take!, samples }; reading = understand(take); if (!reading) { this.remember(undo); this.set({ mode: 'ready', at: null, back: b, note: 'From here there is nothing left of your movement. Act it out again.' }); this.show(); return }
+      const back = b.take!.back, r = b.take!.samples, end = r[r.length - 1].t, off = b.take!.shift ?? { x: 0, y: 0 }, v = back ? r.map(q => ({ t: end - q.t, x: q.x + off.x, y: q.y + off.y })).reverse() : r, samples = restart(v, a, to, b.take!.entrance && !back ? { x: 0, y: 0 } : v[v.length - 1]); take = back ? { samples, entrance: false, ...(b.take!.gain && { gain: g }) } : { ...b.take!, samples }; reading = understand(take); if (!reading) { this.remember(undo); this.set({ mode: 'ready', at: null, back: b, note: 'From here there is nothing left of your movement. Act it out again.' }); this.show(); return }
       if (LAYERS.some(q => hands[q])) { poses = this.posed(b); ({ baked, hands } = this.plain) } poses = this.moved(b, poses, reading); steps = this.moved(b, steps, reading);
     }
     this.remember(undo); this.set({ mode: 'playing', at: b.at === 0 ? 0 : null, take, reading, poses, baked, hands, steps, pauses: b.pauses && !!reading!.kept, back: null, note: '' }); this.show(); this.save(0);
@@ -451,12 +479,14 @@ export class Session {
   }
 
   private async api(method: string, body?: unknown) { try { const r = await fetch('/__takes', { method, body: body ? JSON.stringify(body) : undefined }); if (r.ok) { const got = await r.json(); this.saved = got.count; this.last = got.last ?? this.last; this.set({}) } } catch { /* saving is a convenience */ } }
-  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, start: s.start, fade: s.fade, lead: s.lead, take: s.take, version: s.version, pauses: s.pauses, speed: s.speed, ...(s.length !== null && { length: s.length }), ...(s.strength !== 1 && { strength: s.strength }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }), ...(s.wipe !== 'right' && { wipe: s.wipe }), ...(s.delay && { delay: s.delay }), ...(s.loop && { loop: s.loop }), bounce: s.bounce, wrong: s.wrong, end: s.end, poses: s.poses, baked: s.baked, ...(LAYERS.some(q => s.hands[q]) && { layers: s.hands }), steps: s.steps, own: s.own, ...(s.others.length && { gap: s.gap, others: s.others.map(e => { const r = e.getBoundingClientRect(); return { name: e.dataset.piece, home: { x: r.x, y: r.y } } }) }), fadeIn: s.fadeIn, muted: s.muted, fadeOut: s.fadeOut }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  private pack(p: Plan) { return { take: p.take, start: p.start, end: p.end, poses: p.poses, steps: p.steps, lead: p.lead, version: p.version, pauses: p.pauses, speed: p.speed, ...(p.length !== null && { length: p.length }), ...(p.strength !== 1 && { strength: p.strength }), bounce: p.bounce, fade: p.fade, fadeIn: p.fadeIn, fadeOut: p.fadeOut, baked: p.baked, ...(LAYERS.some(q => p.hands[q]) && { layers: p.hands }), muted: p.muted, ...(p.wipe !== 'right' && { wipe: p.wipe }), ...(p.delay && { delay: p.delay }), ...(p.loop && { loop: p.loop }) } }
+  private unpack(t: Packed): Plan | null { const reading = understand(t.take), p = playOf(t); return reading && { take: t.take, reading, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, poses: p.poses!, steps: p.steps!, lead: p.lead, version: t.version, pauses: !!t.pauses, speed: t.speed, length: t.length ?? null, strength: t.strength ?? 1, bounce: t.bounce, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, baked: p.baked!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, wipe: t.wipe ?? EMPTY.wipe, delay: t.delay ?? 0, loop: t.loop ?? null } }
+  private save(wait = 500) { clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: s.home, ...this.pack(this.planFor('in')), ...(s.leaves && { exit: this.own('out') ? this.pack(this.planFor('out')) : true }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }), wrong: s.wrong, own: s.own, ...(s.others.length && { gap: s.gap, others: s.others.map(e => { const r = e.getBoundingClientRect(); return { name: e.dataset.piece, home: { x: r.x, y: r.y } } }) }) }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   /** Opens a saved take, from `?take=its-name`. Changing it saves a new one, so the old one stays as it was. */
   load = async (id: string) => {
-    const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Saved & { name: string; home: Rect; wrong?: boolean; gap?: number; length?: number; strength?: number; chips?: FxId[]; others?: { name: string; home: Point }[] }, reading = understand(t.take); if (!reading || this.state.mode !== 'idle') return;
-    const p = playOf(t), find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
-    await document.fonts.ready; this.select(el); const b = el.getBoundingClientRect(); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, take: t.take, reading, version: t.version, speed: t.speed, length: t.length ?? null, strength: t.strength ?? 1, chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin, wipe: t.wipe ?? EMPTY.wipe, delay: t.delay ?? 0, loop: t.loop ?? null, bounce: t.bounce, pauses: !!t.pauses, wrong: !!t.wrong, start: { ...HOME, ...p.start }, end: { ...EMPTY.end, ...p.end }, steps: p.steps!, own: p.own ?? this.looks(el), gap: t.gap ?? EMPTY.gap, others: (t.others ?? []).map(o => find(o.name, o.home)).filter((e, i, a) => e && e !== el && a.indexOf(e) === i), lead: p.lead, poses: p.poses!, baked: p.baked!, fade: p.fade, fadeIn: p.fadeIn!, fadeOut: p.fadeOut!, hands: p.hands ?? EMPTY.hands, muted: p.hidden, id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
+    const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Packed & { name: string; home: Rect; wrong?: boolean; gap?: number; chips?: FxId[]; exit?: true | Packed; others?: { name: string; home: Point }[] }, plan = this.unpack(t); if (!plan || this.state.mode !== 'idle') return;
+    const out = t.exit && t.exit !== true ? this.unpack(t.exit) : null, find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
+    await document.fonts.ready; this.select(el); const b = el.getBoundingClientRect(); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, ...plan, leaves: !!t.exit, plans: out ? [{ part: 'out', plan: out, twin: null }] : [], chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin, wrong: !!t.wrong, own: t.own ?? this.looks(el), gap: t.gap ?? EMPTY.gap, others: (t.others ?? []).map(o => find(o.name, o.home)).filter((e, i, a) => e && e !== el && a.indexOf(e) === i), id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
   };
   /** Is there something inside that can be picked too? */
   get inner() { return !!this.el?.querySelector(PIECE) }

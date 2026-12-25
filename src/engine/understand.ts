@@ -222,6 +222,13 @@ type Versions = Record<VersionId, Spec>;
 export type Clock = { hand: number; joined: number; pos: number[]; rests: { from: number; to: number }[] };
 export type Reading = { clock: Clock; /** ms before the performance really began */ from: number; /** Without pauses. */ joined: Versions; /** With them, or null when there were none. */ kept: Versions | null };
 
+/** The same movement backwards. What sprang back at the end now winds up at the start. */
+export function reverse(s: Spec): Spec {
+  const n = (v: number) => Math.round(v * 1000) / 1000 + 0, turn = ([a, b, c, d]: Bezier): Bezier => [n(1 - c), n(1 - d), n(1 - a), n(1 - b)], springs = [s.x, s.y].filter(k => k.kind === 'spring' && k.from !== k.to), duration = springs.length && springs[0].kind === 'spring' ? springs[0].visual : s.duration;
+  const go = (k: Track): Track => (k.kind === 'keys' ? { kind: 'keys', values: [...k.values].reverse(), times: k.times.map(t => n(1 - t)).reverse(), eases: k.eases.map(turn).reverse() } : { kind: 'ease', from: k.to, to: k.from, ease: k.kind === 'ease' ? turn(k.ease) : [0.36, 0, 0.66, n(-1.6 * Math.min(0.5, k.bounce))] });
+  const swap = { overshoot: 'windup', windup: 'overshoot' } as Partial<Record<Feature, Feature>>, { lead, cuts, ...rest } = s; return { ...rest, duration, x: go(s.x), y: go(s.y), features: s.features.map(f => swap[f] ?? f), ...(lead && { lead: scale(go(lead), v => n(1 - v)) }), ...(cuts && { cuts: cuts.map(([a, b]): [number, number] => [n(1 - b), n(1 - a)]).reverse() }) };
+}
+
 export function understand(take: Take): Reading | null {
   const m = clean(take); if (!m) return null; const even = !!line(straighten(m, take.entrance), 'clean'), rests: Stop[] = pauses(m).map(s => ({ ...s, corner: !s.turning && !even && bend(m, s.from, s.to) > 35 })), stops = [...rests, ...(even ? [] : corners(m, rests))].sort((a, b) => a.from - b.from);
   const all = (m: Motion, at: [number, number][], flow: boolean): Versions => {
@@ -231,7 +238,8 @@ export function understand(take: Take): Reading | null {
     return { clean: a, close: b, snappy };
   };
   const { motion, pos } = join(m, stops), clock: Clock = { hand: m.ms, joined: motion.ms, pos, rests: rests.map(s => ({ from: s.from, to: s.to })) }, steps = stops.filter(s => s.corner).map((s): [number, number] => { const i = Math.round((pos[s.from] + pos[s.to]) / 2); return [i, i] });
-  const far = (v: Versions): Versions => { const q = take.gain; if (!q || q === 1) return v; const go = (s: Spec): Spec => ({ ...s, x: whole(scale(s.x, n => n * q)), y: whole(scale(s.y, n => n * q)) }); return { clean: go(v.clean), close: go(v.close), snappy: go(v.snappy) } }; // the hand is always read as it was, so only the distance changes
+  const q = take.gain ?? 1, off = take.shift ?? { x: 0, y: 0 }, far = (v: Versions): Versions => { const go = (s: Spec): Spec => { const r = take.back ? reverse(adjust(s, 1, take.back.bounce)) : s; return q === 1 && !take.shift ? r : { ...r, x: whole(scale(r.x, n => (n + off.x) * q)), y: whole(scale(r.y, n => (n + off.y) * q)) } }; return { clean: go(v.clean), close: go(v.close), snappy: go(v.snappy) } }; // the hand is always read as it was, so only the distance changes
+  const n = pos.length - 1, J = motion.ms / STEP; if (take.back) Object.assign(clock, { pos: pos.map((_, i) => J - pos[n - i]), rests: clock.rests.map(r => ({ from: n - r.to, to: n - r.from })).reverse() });
   return { clock, from: m.from, joined: far(all(motion, steps, rests.some(s => !s.corner))), kept: rests.length ? far(all(m, stops.map(s => [s.from, s.to]), false)) : null };
 }
 

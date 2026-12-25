@@ -49,12 +49,28 @@ function ordered(keys: (keyof Pose)[]): string | null {
   const one = (k: keyof Pose) => (has(k) ? [`${k === 'x' || k === 'y' ? `translate${k.toUpperCase()}` : k}(var(${VARS[k]![0]}))`] : []); return [...one('x'), ...one('y'), ...one('rotate'), ...one('scale'), ...(tilt ? [`perspective(${EYE}px)`] : []), ...INNER.flatMap(one)].join(' ');
 }
 
-export function toMotion(spec: Spec, name = 'Card', group?: Group): string {
-  const s = spec.loop ? even(spec) : spec;   const C = pascal(name), use = lines(s), live = use.filter(l => !still(l.track)), shape = ordered(use.map(l => l.key)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number) => { const q = write(s, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
+/** Where the entrance leaves a value, so that the exit can go on from there. */
+const after = (s: Spec, k: keyof Pose) => (k === 'x' || k === 'y' ? (stop(s) ? last(s[k]) : first(s[k])) : s[k] ? (stop(s) ? last(s[k].track) : first(s[k].track)) : NORMAL[k]);
+/** What the exit has to do. Parts that only hold what is there already are left out, and what has to jump back is put in. */
+function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else than where it is. */ jump: boolean })[] {
+  const all = lines(exit), key = (q: Spec, k: keyof Pose, v: number) => (k === 'color' && v >= 0 ? q.palette![Math.round(v)] : Math.round(v * 1000) / 1000), gone = lines(s).filter(l => after(s, l.key) !== NORMAL[l.key] && !all.some(q => q.key === l.key) && l.key !== 'radius' && l.key !== 'color').map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } }));
+  return [...all, ...gone].map(l => ({ ...l, jump: key(exit, l.key, first(l.track)) !== key(s, l.key, after(s, l.key)) })).filter(l => l.jump || !still(l.track));
+}
+
+export function toMotion(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
+  const s = spec.loop ? even(spec) : spec, out = exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
+  // With a written-out transform, everything in it needs a value from the start.
+  const extra = shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
+  const C = pascal(name), use = [...lines(s), ...extra], live = use.filter(l => !still(l.track)), id = (l: Line) => (shape && VARS[l.key] ? `"${VARS[l.key]![0]}"` : called(s, l.key)), say = (l: Line, v: number, from = s) => { const q = write(from, l.key, v); if (shape && VARS[l.key]) return VARS[l.key]![1] ? `"${q}${VARS[l.key]![1]}"` : q; return ['color', 'blur', 'shadow', 'reveal'].includes(l.key) ? `"${q}"` : q }, goal = (l: Line) => (l.track.kind === 'keys' ? `[${l.track.values.map(v => say(l, v)).join(', ')}]` : say(l, l.track.to)), start = use.map(l => `${id(l)}: ${say(l, first(l.track))}`).join(', '), end = use.map(l => `${id(l)}: ${goal(l)}`).join(', ');
   const rest = use.map(l => `${id(l)}: ${say(l, rests(l, s))}`).join(', '), t = live.map(l => transition(l, group, s, !!shape && !!VARS[l.key]?.[1])), one = t.every(q => q === t[0]), normal = use.every(l => first(l.track) === NORMAL[l.key] && rests(l, s) === NORMAL[l.key]);
-  const body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
-  const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(s.origin ? [`transformOrigin: "${s.origin.map(v => `${n(v)}%`).join(' ')}"`] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
-  return `// ${describe(s, `The ${name.toLowerCase()}`)}
+  const origin = s.origin ?? exit?.origin, body = one ? t[0] ?? '{ duration: 0 }' : `{\n${live.map((l, i) => `    ${id(l)}: ${t[i]},`).join('\n')}\n  }`;
+  const way = out.map(l => { const k = l.track, own = !use.some(q => q.key === l.key) && !(VARS[l.key] || l.key === 'opacity'), at = still(k) ? say(l, first(k), exit!) : k.kind === 'keys' ? `[${k.values.map(v => say(l, v, exit!)).join(', ')}]` : l.jump || own ? `[${say(l, k.from, exit!)}, ${say(l, k.to, exit!)}]` : say(l, k.to, exit!); return `${id(l)}: ${at}` }), t2 = out.map(l => (still(l.track) ? '{ duration: 0 }' : transition(l, group, exit!, !!shape && !!VARS[l.key]?.[1]))), one2 = t2.every(q => q === t2[0]);
+  const leave = exit ? `\n  exit: {${way.map(q => `\n    ${q},`).join('')}\n    transition: ${one2 ? (t2[0] ?? '{ duration: 0 }').replace(/\n {4}/g, '\n      ').replace(/\n {6}\}$/, '\n    }') : `{\n${out.map((l, i) => `      ${id(l)}: ${t2[i].replace(/\n/g, '\n  ')},`).join('\n')}\n    }`},\n  },` : '', exact = (all: Line[], same: boolean) => same && !all.some(l => !(shape && VARS[l.key]) && coarse(l));
+  const use2 = group ? 'moves(order)' : 'moves', looks = [...(shape ? [`transform: "${shape}"`] : []), ...(origin ? [`transformOrigin: "${origin.map(v => `${n(v)}%`).join(' ')}"`] : [])], own = looks.length ? `\n      style={{ ${looks.join(', ')}, ...props.style }}` : '';
+  return `// ${describe(s, `The ${name.toLowerCase()}`)}${exit ? `
+// On its way out: ${describe(exit, `the ${name.toLowerCase()}`)}
+// It can only leave when it is directly inside AnimatePresence, also from "motion/react":
+// <AnimatePresence>{open && <${C}Motion key="${kebab(name)}" />}</AnimatePresence>` : ''}
 import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
 ${group ? `
 // Give each one its place in the row: ${order(group)}.
@@ -62,12 +78,12 @@ const moves = (order: number) => ({` : `
 const moves = {`}
   initial: { ${start} },
   animate: { ${end} },
-  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${one && !live.some(l => !(shape && VARS[l.key]) && coarse(l)) ? '' : `
+  transition: ${one ? body.replace(/\n {4}/g, '\n  ').replace(/\n {4}/g, '\n  ') : body},${leave}${exact(live, one) && exact(out, one2) ? '' : `
   // Keeps the movement exact. Without this, Motion simplifies it to a few straight lines.
   onUpdate: () => {},`}
 ${group ? '}) satisfies HTMLMotionProps<"div">' : '} satisfies HTMLMotionProps<"div">'};
-${live.some(l => l.key === 'color') ? `
-// The colors: ${s.palette!.join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
+${[...live, ...out].some(l => l.key === 'color') ? `
+// The colors: ${[...(live.some(l => l.key === 'color') ? s.palette! : []), ...(out.some(l => l.key === 'color') ? exit!.palette! : []).filter(c => !live.some(l => l.key === 'color') || !s.palette!.includes(c))].join(', ')}. Written as color(srgb …) so they blend evenly, as in CSS.
 ` : ''}${shape ? `
 // The transform is written out below, so its parts come in the same order as in the preview. Motion animates each part.
 ` : ''}
@@ -96,8 +112,9 @@ function frames(id: string, k: Track, put: (v: number) => string): string {
   return `@keyframes ${id} {\n${k.values.map((v, i) => `  ${n(k.times[i] * 100, 1)}% { ${put(v)}${i < k.eases.length ? ` animation-timing-function: ${cssEase(k.eases[i])};` : ''} }`).join('\n')}\n}`;
 }
 
-export function toCss(spec: Spec, name = 'Card', group?: Group): string {
-  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const id = kebab(name), use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0;
+/** The rules of one animation. `id` is what its keyframes are called. */
+function rules(spec: Spec, id: string, group?: Group) {
+  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0;
   const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} both` };
   const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
   if (!live.length && still(s.x) && still(s.y) && !first(s.x) && !first(s.y)) {
@@ -121,20 +138,40 @@ export function toCss(spec: Spec, name = 'Card', group?: Group): string {
   for (const l of more) { const key = l.key as keyof typeof NAME; out.push(frames(`${id}-${NAME[key]}`, l.track, v => `${line(l.key, v)};`)); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
   const away = rest.x || rest.y, ends = more.filter(l => rests(l, s) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l, s))};`).join('') + (inside.some(l => rests(l, s) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l, s))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
-  return `/* ${describe(s, `The ${name.toLowerCase()}`)} */${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}
-.${id} {
-  animation: ${parts.join(',\n    ')};${adds.includes('add') ? `\n  animation-composition: ${adds.join(', ')};` : ''}${s.origin ? `\n  transform-origin: ${s.origin.map(v => `${n(v)}%`).join(' ')};` : ''}
+  return { parts, adds, out, rest: `${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends}` };
 }
 
-${out.join('\n\n')}
+export function toCss(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
+  const id = kebab(name), a = rules(spec, id, group), b = exit ? rules(exit, `${id}-leaves`, group) : null, add = (q: { adds: string[] }) => q.adds.includes('add'), origin = spec.origin ?? exit?.origin, list = (q: { parts: string[]; adds: string[] }, mix: boolean) => `  animation: ${q.parts.join(',\n    ')};${mix ? `\n  animation-composition: ${add(q) ? q.adds.join(', ') : 'replace'};` : ''}`;
+  return `/* ${describe(spec, `The ${name.toLowerCase()}`)} */${b ? `
+/* On its way out: ${describe(exit!, `the ${name.toLowerCase()}`)}
+   CSS can't take it off the page. Add the class, wait until it is done, then remove it:
+   el.classList.add("leaving"); await Promise.all(el.getAnimations().map(a => a.finished)); el.remove(); */` : ''}${group ? `\n/* Give each one its place in the row, like style="--order: 1": ${order(group)}. */` : ''}
+.${id} {
+${list(a, add(a))}${origin ? `\n  transform-origin: ${origin.map(v => `${n(v)}%`).join(' ')};` : ''}
+}
+${b ? `
+.${id}.leaving {
+${list(b, add(a) || add(b))}
+}
+` : ''}
+${[...a.out, ...(b?.out ?? [])].join('\n\n')}
 
 @media (prefers-reduced-motion: reduce) {
-  .${id} { animation: none;${away ? ` translate: ${px(rest.x)} ${px(rest.y)};` : ''}${ends} }
+  .${id} { animation: none;${a.rest} }${b ? `
+  .${id}.leaving { animation: none; opacity: 0; }` : ''}
 }
 `;
 }
 
-export function toNote(spec: Spec, name = 'Card', group?: Group): string {
+export function toNote(spec: Spec, name = 'Card', group?: Group, exit?: Spec | null): string {
+  return `${about(spec, name)}${exit ? `
+On its way out, before it is removed: ${about(exit, name).replace(/^./, c => c.toLowerCase())}` : ''}
+${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${group.names.join(', ')}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position${exit ? ', and remove it at once when it leaves' : ''}.
+`;
+}
+/** One animation in words and numbers. */
+function about(spec: Spec, name: string): string {
   const s = spec.loop ? even(spec) : spec;
   const UNITS: Record<keyof Pose, string> = { x: 'px', y: 'px', scale: '', rotate: '°', opacity: '', scaleX: '', scaleY: '', rotateX: '°', rotateY: '°', skewX: '°', skewY: '°', blur: 'px', radius: 'px', color: '', shadow: 'px', reveal: '%' }, u = (l: Line, v: number) => (l.key === 'color' ? s.palette![Math.round(v)] : l.key === 'reveal' && v < 0 ? '0%' : `${n(v)}${UNITS[l.key]}`);
   const rule = (l: Line) => { const k = l.track, wait = l.delay ? `starts after ${ms(l.delay)}, ` : ''; return wait + (k.kind === 'spring' ? `spring, visual duration ${ms(k.visual)}, bounce ${n(k.bounce, 2)}` : k.kind === 'ease' ? `one easing curve, cubic-bezier(${k.ease.map(v => n(v, 2)).join(', ')}), ${ms(l.duration)}` : `keyframes ${k.values.map((v, i) => `${u(l, v)} at ${n(k.times[i] * 100, 0)}%`).join(', ')}, ${ms(l.duration)}`) };
@@ -144,7 +181,5 @@ export function toNote(spec: Spec, name = 'Card', group?: Group): string {
   return `${describe(s, `The ${name.toLowerCase()}`)}
 ${live.length || !extra ? `Moves from (${from}) to (${to}), measured from its normal place on the page.
 Timing: ${one ? a[0] ?? 'none' : live.map((l, i) => `${l.key}: ${a[i]}`).join('. ')}.
-` : ''}${extra}${s.origin ? `Everything turns and grows around the point at ${s.origin.map(v => `${n(v)}%`).join(' ')} of its box.\n` : ''}${s.loop ? `One round takes ${ms(s.duration)}. It ${s.loop.times ? `plays ${s.loop.times} times` : 'repeats forever'}${s.loop.back ? ', every other time backwards' : ''}.` : ''}${s.loop && !s.loop.times ? '' : `${s.loop ? ' ' : ''}At rest after ${ms(whole(s))}.`}
-${group ? `${group.names.length} elements do this, ${group.gap ? `each ${ms(group.gap)} after the one before` : 'all together'}: ${group.names.join(', ')}.\n` : ''}Use the same rule for similar elements and scale the distance to their size. With reduced motion on, skip the movement and show the end position.
-`;
+` : ''}${extra}${s.origin ? `Everything turns and grows around the point at ${s.origin.map(v => `${n(v)}%`).join(' ')} of its box.\n` : ''}${s.loop ? `One round takes ${ms(s.duration)}. It ${s.loop.times ? `plays ${s.loop.times} times` : 'repeats forever'}${s.loop.back ? ', every other time backwards' : ''}.` : ''}${s.loop && !s.loop.times ? '' : `${s.loop ? ' ' : ''}At rest after ${ms(whole(s))}.`}`;
 }

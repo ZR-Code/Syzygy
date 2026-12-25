@@ -5,7 +5,7 @@ import { Session, type At, type State } from './session.ts'; import { find, item
 const session = new Session(), VERSIONS: [VersionId, string, string][] = [['clean', 'Clean', 'the simplest'], ['close', 'Close', 'most like your hand'], ['snappy', 'Snappy', 'quick']];
 if (import.meta.env.DEV) (window as any).__syzygy = session;
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
-const FORMATS: [string, (s: Spec, n: string, g?: Group) => string][] = [['Motion', toMotion], ['CSS', toCss], ['For an agent', toNote]];
+const FORMATS: [string, (s: Spec, n: string, g?: Group, exit?: Spec | null) => string][] = [['Motion', toMotion], ['CSS', toCss], ['For an agent', toNote]];
 
 export function Tool() {
   const s = useSyncExternalStore(session.subscribe, session.get), [list, setList] = useState(false), adjusting = s.mode === 'playing' || s.mode === 'live';
@@ -14,7 +14,7 @@ export function Tool() {
   useLayoutEffect(() => { const d = document.documentElement.dataset; d.grip = s.grip ?? ''; d.choosing = String(s.mode === 'choosing'); session.settle() }, [s]);
   return <div data-tool-root><Overlay s={s} />{s.name && <Handles s={s} />}
     <section className={`dock ${s.mode}`} data-tool aria-label="Syzygy">
-      {adjusting && s.open === 'code' && s.code && <pre tabIndex={0}>{FORMATS[s.format][1](session.spec!, s.name, session.group)}</pre>}
+      {adjusting && s.open === 'code' && s.code && <pre tabIndex={0}>{FORMATS[s.format][1](session.both.enter, s.name, session.group, session.both.exit)}</pre>}
       {s.name ? <Steps s={s} more={adjusting ? <button className="plain" aria-expanded={list} aria-haspopup="dialog" disabled={s.mode === 'live'} onClick={() => setList(!list)}><Icon d="M10 4v12M4 10h12" />Add</button> : null} /> : null}
       {list && <Add close={() => setList(false)} />}
       {adjusting && s.open ? <Control key={s.open} s={s} id={s.open} /> : <Now s={s} />}
@@ -41,11 +41,11 @@ function Now({ s }: { s: State }) {
     ready: away ? 'It starts off the page. Press anywhere and drag it in.' : moved ? `Now drag the ${n} into place, the way it should move.` : `Move the ${n}, or pull a handle.`,
     acting: s.landing ? 'Let go to end in its normal place.' : 'Recording. Let go when it’s done.',
     live: `Recording the ${what}. Let go when it’s done.`,
-    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause anywhere to change that moment. Or hold a handle while it plays to record.') : on === 0 ? 'This is the start. Move, resize, stretch or turn it.' : on === 'end' ? `This is the end. ${travels ? 'Move, resize' : 'Resize'}, stretch or turn it.` : zone ? `${zone}Resize, stretch or turn it.` : travels ? 'Drag it to bend its path. Or resize, stretch or turn it.' : 'Resize, stretch or turn it at this moment.' }[s.mode];
+    playing: s.grip ? (s.grip === 'move' ? 'Bending its path here.' : `Setting the ${what} at this moment.`) : s.at === null ? s.part === 'out' && !(rests && !s.take?.back) ? (session.matches ? 'This is the entrance backwards. Change anything, or perform another exit.' : 'This is how it leaves. The entrance stays as it was.') : (rests ? `${rests} ${rests > 1 ? 'pauses' : 'pause'} ${s.pauses ? 'kept' : `removed. Keep ${rests > 1 ? 'them' : 'it'}?`}` : 'Pause anywhere to change that moment. Or hold a handle while it plays to record.') : on === 0 ? 'This is the start. Move, resize, stretch or turn it.' : on === 'end' ? `This is the end. ${travels ? 'Move, resize' : 'Resize'}, stretch or turn it.` : zone ? `${zone}Resize, stretch or turn it.` : travels ? 'Drag it to bend its path. Or resize, stretch or turn it.' : 'Resize, stretch or turn it at this moment.' }[s.mode];
   return <div className="now"><p role="status">{(s.mode === 'acting' || s.mode === 'live') && <i className="rec" aria-hidden />}{text}</p>
     {(s.mode === 'idle' || s.mode === 'choosing') && <div className="here">{s.mode === 'idle' && !!session.saved && session.last && <button className="plain" onClick={() => void session.load(session.last)}>Open the last one</button>}<button className="main big" aria-pressed={s.mode === 'choosing'} onClick={session.animate}>{s.mode === 'choosing' ? 'Cancel' : 'Animate'}</button></div>}
     {s.mode === 'setting' && <button className="main big" onClick={s.back ? session.toAdjust : session.toPerform}>{s.back ? 'Done' : 'Next'}</button>}
-    {s.mode === 'playing' && !paused && !!rests && !s.note && <button className="main" onClick={() => session.keepPauses(!s.pauses)}>{s.pauses ? `Remove ${rests > 1 ? 'them' : 'it'}` : `Keep ${rests > 1 ? 'them' : 'it'}`}</button>}
+    {s.mode === 'playing' && !paused && !!rests && !s.note && !(s.part === 'out' && s.take?.back) && <button className="main" onClick={() => session.keepPauses(!s.pauses)}>{s.pauses ? `Remove ${rests > 1 ? 'them' : 'it'}` : `Keep ${rests > 1 ? 'them' : 'it'}`}</button>}
     {paused && !s.grip && <div className="here">{typeof on === 'number' && on !== 0 && <button className="plain" aria-label="Delete pose" title="Delete pose" onClick={session.drop}><Icon d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.600L14 6" /></button>}</div>}</div>;
 }
 /** A number that can be clicked and typed over. `per` is how many of what is shown make one unit. */
@@ -60,7 +60,9 @@ function Num({ value, unit, label, set, min = -Infinity, max = Infinity, per = 1
 function Chips({ s }: { s: State }) {
   const all = session.fx, off = s.mode === 'live'; if (!all.length) return null;
   const more: Partial<Record<FxId, string>> = { duration: ms(session.lasts), delay: s.delay ? ms(s.delay) : '', repeat: s.loop ? `${s.loop.times ? `${s.loop.times} times` : 'forever'}${s.loop.back ? ', back and forth' : ''}` : '', bounce: `${Math.round((s.bounce ?? 0) * 100)}%`, strength: `${Math.round(s.strength * 100)}%`, group: s.others.length ? `${s.others.length + 1} together` : '', code: FORMATS[s.format][0] };
-  return <div className="chips" role="group" aria-label="Added">{all.map(id => { const i = item(id); return <span key={id} className={`chip ${s.open === id ? 'on' : ''}`}><button disabled={off} aria-expanded={s.open === id} onClick={() => session.open(s.open === id ? null : id)}>{i.name}{more[id] && <small>{more[id]}</small>}</button>{id !== 'saved' && <button className="x" disabled={off} aria-label={`Remove ${i.name}`} title="Remove" onClick={() => session.remove(id)}><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M5 5l10 10M15 5 5 15" /></svg></button>}</span> })}</div>;
+  const cross = (id: FxId, name: string) => <button className="x" disabled={off} aria-label={`Remove ${name}`} title="Remove" onClick={() => session.remove(id)}><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M5 5l10 10M15 5 5 15" /></svg></button>;
+  return <div className="chips" role="group" aria-label="Added">{all.map(id => { const i = item(id); if (id === 'exit') return <span key={id} className="chip pair"><span role="radiogroup" aria-label="Which one to change">{([['in', 'Entrance'], ['out', 'Exit']] as const).map(([p, t]) => <button key={p} role="radio" aria-checked={s.part === p} disabled={off} onClick={() => session.side(p)}>{t}</button>)}</span>{cross(id, i.name)}</span>;
+    return <span key={id} className={`chip ${s.open === id ? 'on' : ''}`}><button disabled={off} aria-expanded={s.open === id} onClick={() => session.open(s.open === id ? null : id)}>{i.name}{more[id] && <small>{more[id]}</small>}</button>{id !== 'saved' && cross(id, i.name)}</span> })}</div>;
 }
 const ms = (sec: number) => `${Math.round(sec * 1000)} ms`;
 
@@ -86,7 +88,7 @@ function Control({ s, id }: { s: State; id: FxId }) {
   else if (id === 'delay') body = <Slider label="Wait first" value={Math.min(2, s.delay)} min={0} max={2} step={0.01} set={session.later} num={<Num label="Delay" value={s.delay} unit="ms" per={1000} min={0} max={60} set={session.later} />} />;
   else if (id === 'repeat') { const l = s.loop ?? { times: 0, back: false }, set = (p: Partial<Loop>) => session.looping({ ...l, ...p }); body = <><Choice label="How often" all={[['Forever', !l.times, () => set({ times: 0 })], ['A few times', !!l.times, () => set({ times: l.times || 3 })]]} />{!!l.times && <Num label="Times" value={l.times} unit="times" min={2} max={999} set={v => set({ times: Math.round(v) })} />}<Choice label="Which way" all={[['Start over', !l.back, () => set({ back: false })], ['Back and forth', l.back, () => set({ back: true })]]} /></> }
   else if (id === 'group') return <Together s={s} />;
-  else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div><button className="plain" aria-expanded={s.code} onClick={() => session.write({ code: !s.code })}>{s.code ? 'Hide code' : 'Show code'}</button></>;
+  else if (id === 'code') body = <><div className="formats" role="radiogroup" aria-label="Copy as">{FORMATS.map(([t], n) => <button key={t} role="radio" aria-checked={n === s.format} onClick={() => session.write({ format: n })}>{t}</button>)}</div><button className="plain" aria-expanded={s.code} onClick={() => session.write({ code: !s.code })}>{s.code ? 'Hide code' : 'Show code'}</button>{s.leaves && s.format === 1 && <small className="limit">CSS can’t remove an element. The one line of script that does is in the code.</small>}</>;
   else if (id === 'saved') body = <><p>{session.saved === 1 ? '1 take is' : `${session.saved} takes are`} saved, only on this computer.</p><Forget /></>;
   return <div className="now edit">{body}{done}</div>;
 }
@@ -124,7 +126,7 @@ function PlayBar({ s }: { s: State }) {
 }
 
 function Copy({ s, blocked }: { s: State; blocked: () => void }) {
-  const format = s.format, [said, say] = useState(''), copy = async () => { const spec = session.spec!, text = FORMATS[format][1](spec, s.name, session.group); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(spec, s.name, session.group)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
+  const format = s.format, [said, say] = useState(''), copy = async () => { const { enter, exit } = session.both, text = FORMATS[format][1](enter, s.name, session.group, exit); try { await navigator.clipboard.writeText(format === 2 ? text : `${text}\n/*\nFor your agent:\n${toNote(enter, s.name, session.group, exit)}*/\n`); say('Copied') } catch { say('Select it above'); blocked() } setTimeout(() => say(''), 1800) };
   return <button className="main copy" onClick={copy} disabled={s.mode === 'live'}>{said || 'Copy code'}</button>;
 }
 

@@ -52,4 +52,4 @@ export type Pose = Point & Record<Prop, number>;
 export const NORMAL: Pose = { x: 0, y: 0, scale: 1, rotate: 0, rotateX: 0, rotateY: 0, skewX: 0, skewY: 0, scaleX: 1, scaleY: 1, opacity: 1, blur: 0, radius: -1, color: -1, shadow: 0, reveal: -30 }; // -1: the element's own. `reveal` is how much is hidden, in %; a little below 0, so what sticks out shows too
 
 export type VersionId = 'clean' | 'close' | 'snappy';
-export type Take = { samples: Sample[]; entrance: boolean; /** How far it goes, compared to the hand. 1 when there is none. */ gain?: number };
+export type Take = { samples: Sample[]; entrance: boolean; /** How far it goes, compared to the hand. 1 when there is none. */ gain?: number; /** Played backwards, as the way out. `bounce` is what the slider said on the way in. */ back?: { bounce: number | null }; /** Everything happens this far from where the hand was, in px of the hand. */ shift?: Point };
