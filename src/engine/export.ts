@@ -5,7 +5,7 @@ import { even } from './layers.ts';
 import { describe } from './understand.ts';
 import { complete, returns, roams, type Trigger } from './trigger.ts';
 import { gsapBody, gsapHead, toGsap } from './gsap.ts';
-import { answers, boxed, cssBoth, motionBoth, weave, type Also } from './both.ts';
+import { bare, boxed, cssBoth, stands, motionBoth, weave, type Also } from './both.ts';
 import { alike, css as paint, draw, isFill, placed, read } from './paint.ts';
 
 export const n = (v: number, d = 3) => String(+v.toFixed(d) + 0), sec = (v: number) => n(v, 3), ms = (v: number) => `${Math.round(v * 1000)}ms`;
@@ -77,6 +77,7 @@ function leaving(s: Spec, exit: Spec): (Line & { /** It begins somewhere else th
 export const START: Partial<Record<Trigger, string>> = { hover: 'It plays every time the mouse comes to it.', press: 'It plays every time it is pressed.', view: 'It plays once, when it scrolls into view.', open: 'It plays when it opens, and leaves when it closes: set `open`.' };
 export function toMotion(from: Spec, name = 'Card', group?: Group, goes?: Spec | null, when: Trigger = 'load', also?: Also | null): string {
   if (also) return motionBoth(from, name, group, goes, when, also);
+  if (goes && !group?.text && (when === 'press' || (when === 'hover' && roams(from, goes)))) return motionBoth(stands(from), name, group, null, 'load', { by: when, on: from, off: goes }); // Motion's own press doesn't hear the space bar, and its own focus can't be noticed by a box around it
   const [spec, exit0] = matched(from, goes), turns = when === 'open' && !!exit0, both = !!exit0 && (turns || returns(when)), whole = both ? complete(spec, exit0) : spec, s = whole.loop ? even(whole) : whole, exit = turns ? complete(exit0, spec) : exit0, all = turns ? [...new Set([...lines(s), ...lines(exit!)].map(l => l.key))] : [], out = turns ? all.map(k => ({ ...lineOf(exit!, k)!, jump: leaving(s, exit!).some(l => l.key === k && l.jump) })) : exit ? leaving(s, exit) : [], shape = ordered([...new Set([...lines(s), ...out].map(l => l.key))]);
   // With a written-out transform, everything in it needs a value from the start.
   const extra = turns ? all.filter(k => !lines(s).some(q => q.key === k)).map(k => lineOf(s, k)!) : shape ? out.filter(l => VARS[l.key] && !lines(s).some(q => q.key === l.key)).map((l): Line => ({ key: l.key, delay: 0, duration: 0, track: { kind: 'ease', from: NORMAL[l.key], to: NORMAL[l.key], ease: LINEAR } })) : [];
@@ -150,7 +151,7 @@ export function ${C}Motion(${text ? words.args() : 'props: HTMLMotionProps<"div"
     <motion.div
       initial={false}
       animate="rest"
-      ${wake}="${word}"
+      ${wake}="${word}"${when === 'hover' ? `\n      whileFocus="${word}"` : ''}
       ${part}
       {...props}${own}
     />`}
@@ -159,7 +160,7 @@ export function ${C}Motion(${text ? words.args() : 'props: HTMLMotionProps<"div"
 `;
   }
   const calm = `{ initial: false, animate: { ${rest} } }`, extras = [...(when === 'open' ? ['open'] : []), ...(group ? ['order = 0'] : [])], types = [...(when === 'open' ? ['open: boolean'] : []), ...(group ? ['order?: number'] : [])], args = extras.length ? `{ ${extras.join(', ')}, ...props }: HTMLMotionProps<"div"> & { ${types.join('; ')} }` : 'props: HTMLMotionProps<"div">';
-  const el = (pad: string, given: string, more = '') => `<motion.div${more}\n${pad}  ${given}\n${pad}  {...props}${own.replace(/\n {6}/, `\n${pad}  `)}\n${pad}/>`, tag = when === 'press' ? 'onTapStart' : 'onHoverStart';
+  const el = (pad: string, given: string, more = '') => `<motion.div${more}\n${pad}  ${given}\n${pad}  {...props}${own.replace(/\n {6}/, `\n${pad}  `)}\n${pad}/>`, tag = when === 'press' ? 'onTapStart' : 'onHoverStart', keyed = when === 'press' ? ' onKeyDown={e => e.key === " " && !e.repeat && play()}' : ' onFocus={e => e.target.matches(":focus-visible") && play()}';
   const steady = exact(live, one) && exact(out, one2), body2 = text ? (through ? `
   const controls = useAnimationControls();${words.body(` initial="wait" animate={controls} ${tag}={() => void controls.start("play")}`, `variants={reduced ? still : moves(ORDER)}${exact(live, one) ? '' : ' onUpdate={exact}'}`)}` : when === 'view' ? `
   const area = useRef<HTMLElementTagNameMap["${text.tag}"]>(null), seen = useInView(area, { once: true, amount: 0.3 });${words.body(' ref={area}', `{...(reduced ? ${calm} : seen ? moves(ORDER) : { initial: moves(0).initial })}`)}` : words.body(when === 'open' && exit ? ` key="${kebab(name)}"` : '', `{...(reduced ? ${normal && !shape ? '{}' : calm} : moves(ORDER))}`, when === 'open' ? (exit ? ['<AnimatePresence>{open && (', ')}</AnimatePresence>'] : ['open && (', ')']) : undefined)) : through ? `
@@ -168,9 +169,9 @@ export function ${C}Motion(${text ? words.args() : 'props: HTMLMotionProps<"div"
   return (${away ? `
     // This box stays in place, so the movement can't pull it away from the mouse.
     <motion.div onHoverStart={play}>
-      ${el('      ', `initial={initial} animate={controls}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}
+      ${el('      ', `initial={initial} animate={controls}${keyed}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}
     </motion.div>` : `
-    ${el('    ', `initial={initial} animate={controls} ${tag}={play}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}`}
+    ${el('    ', `initial={initial} animate={controls} ${tag}={play}${keyed}${exact(live, one) ? '' : ' onUpdate={onUpdate}'}`)}`}
   );` : when === 'view' && away ? `
   const area = useRef<HTMLDivElement>(null), seen = useInView(area, { once: true, amount: 0.3 });${group ? '\n  const { animate, ...wait } = moves(order);' : '\n  const { animate, ...wait } = moves;'}
   return (
@@ -241,9 +242,9 @@ export function springCurve(bounce: number, visual: number, duration: number): s
   const go = (a: number, b: number) => { let w = 0, at = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(v[i] - (v[a] + ((v[b] - v[a]) * (i - a)) / (b - a))); if (e > w) { w = e; at = i } } if (w > 0.0012) { keep.add(at); go(a, at); go(at, b) } }; go(0, N);
   return `linear(${[...keep].sort((a, b) => a - b).map(i => (i === 0 ? '0' : i === N ? '1' : `${n(v[i], 4)} ${n((i / N) * 100, 1)}%`)).join(', ')})`;
 }
-const cssEase = (e: Bezier) => (same(e, LINEAR) ? 'linear' : `cubic-bezier(${e.map(v => n(v, 2)).join(', ')})`), px = (v: number) => (v === 0 ? '0' : `${n(v)}px`);
+export const cssEase = (e: Bezier) => (same(e, LINEAR) ? 'linear' : `cubic-bezier(${e.map(v => n(v, 2)).join(', ')})`), px = (v: number) => (v === 0 ? '0' : `${n(v)}px`);
 
-function frames(id: string, k: Track, put: (v: number) => string): string {
+export function frames(id: string, k: Track, put: (v: number) => string): string {
   if (k.kind !== 'keys') return `@keyframes ${id} {\n  from { ${put(k.from)} }\n  to { ${put(k.to)} }\n}`;
   return `@keyframes ${id} {\n${k.values.map((v, i) => `  ${n(k.times[i] * 100, 1)}% { ${put(v)}${i < k.eases.length ? ` animation-timing-function: ${cssEase(k.eases[i])};` : ''} }`).join('\n')}\n}`;
 }
@@ -262,10 +263,10 @@ function capped(k: Track): Track {
   }); return { kind: 'keys', values, times, eases };
 }
 /** A gradient in CSS. A picture can't be animated there, but registered variables can: whatever changes gets one. */
-function gradient(id: string, palette: string[]) {
+export function gradient(id: string, palette: string[]) {
   const all = palette.map(read), one = all[0], decls: string[] = [], put: ((v: number) => string)[] = [], part = (name: string, syntax: string, get: (f: (typeof all)[number]) => string) => { if (all.every(f => get(f) === get(one))) return get(one); const v = `--${id}-${name}`; decls.push(`@property ${v} { syntax: "<${syntax}>"; inherits: false; initial-value: ${get(one)}; }`); put.push(i => `${v}: ${get(all[Math.round(i)])};`); return `var(${v})` };
   const place = one.place.map((_, i) => part(one.kind === 'linear' ? 'angle' : i ? 'down' : 'across', one.kind === 'linear' ? 'angle' : 'percentage', f => placed(f)[i])), stops = one.stops.map((_, i): [string, string] => [part(`color-${i + 1}`, 'color', f => f.stops[i].color), part(`stop-${i + 1}`, 'percentage', f => `${n(f.stops[i].at, 2)}%`)]);
-  return { decls, set: (v: number) => put.map(f => f(v)).join(' '), image: draw(one.kind, place, stops) };
+  return { decls, names: decls.map(q => q.match(/--[\w-]+/)![0]), set: (v: number) => put.map(f => f(v)).join(' '), image: draw(one.kind, place, stops) };
 }
 
 /** The rules of one animation. `id` is what its keyframes are called. */
@@ -302,6 +303,8 @@ export function rules(spec: Spec, id: string, group?: Group) {
 /** Before that, a gradient jumps from one color to the next instead of blending. */
 export const NEEDS = 'The gradient blends in Chrome 85, Safari 16.4, Firefox 128 and later. Older ones show it without blending.';
 /** CSS can't notice most of these by itself. */
+/** Each value has its own animation there, which takes registered variables. */
+export const LIVELY = 'With a hover or a press, the CSS moves in Chrome 85, Safari 16.4, Firefox 128 and later. Older ones change at once.';
 export const SCRIPT = 'CSS can’t notice this by itself. The few lines of script that do are in the code.', LATE = 'If it ends early, CSS plays to the end before it goes back. Motion turns round at once.';
 export const SPLIT = 'CSS can’t split text by itself. The script that does is in the code.';
 /** Puts every word, and every letter if it is asked, in a box of its own. */
@@ -328,7 +331,7 @@ function script(id: string, when: Trigger, two: boolean, away: boolean, loop?: S
   seen.unobserve(e.target);
 }), { threshold: 0.3 });
 ${all}.forEach(el => seen.observe(${area}));`;
-  const mouse = 'e.pointerType !== "touch" && ', starts = (on: string, off?: string) => when === 'hover' ? `  ${area}.addEventListener("pointerenter", e => ${mouse}${on});${off ? `\n  ${area}.addEventListener("pointerleave", () => ${off});` : ''}` : `  el.addEventListener("pointerdown", () => ${on});\n  el.addEventListener("keydown", e => e.key === "Enter" && !e.repeat && ${on});${off ? `\n  for (const end of ["pointerup", "pointercancel", "keyup"]) window.addEventListener(end, () => ${off});` : ''}`;
+  const mouse = 'e.pointerType !== "touch" && ', starts = (on: string, off?: string) => when === 'hover' ? `  ${area}.addEventListener("pointerenter", e => ${mouse}${on});${off ? `\n  ${area}.addEventListener("pointerleave", () => ${off});` : ''}\n  el.addEventListener("focusin", e => e.target.matches(":focus-visible") && ${on});${off ? `\n  el.addEventListener("focusout", () => ${off});` : ''}` : `  el.addEventListener("pointerdown", () => ${on});\n  el.addEventListener("keydown", e => (e.key === "Enter" || e.key === " ") && !e.repeat && ${on});${off ? `\n  for (const end of ["pointerup", "pointercancel", "keyup"]) window.addEventListener(end, () => ${off});` : ''}`;
   if (!two && when !== 'open') return `for (const el of ${all}) {
   const play = () => {
     el.classList.add("on");
@@ -412,9 +415,10 @@ ${STARTS[when]}${waits ? `${exit ? `. Until then it stays at its start. When ${w
 `;
 }
 function noteBoth(from: Spec, name: string, group: Group | undefined, out: Spec | null | undefined, when: Trigger, also: Also): string {
-  const w = weave(from, out, also), low = (s: string) => s.replace(/^./, c => c.toLowerCase()), hover = also.by === 'hover', text = toNote(w.enter, name, group, w.exit, when), i = text.indexOf('Use the same rule'); return `${text.slice(0, i)}Once it has arrived, and only then, it also does something ${hover ? 'while the mouse is on it' : 'while it is pressed'} (if ${hover ? 'the mouse is on it' : 'it is pressed'} earlier, that waits until it has arrived): ${low(about(w.on, name))}
-When ${hover ? 'the mouse leaves' : 'it is let go'} it goes back from wherever it is: ${low(about(w.off, name))}
-${boxed(w, also, when) && hover ? 'It moves away from under the mouse, so a box around it that stays in place has to notice the mouse.\n' : ''}${text.slice(i)}`;
+  const w = weave(from, out, also, when === 'open'), low = (s: string) => s.replace(/^./, c => c.toLowerCase()), none = bare(w, when), text = toNote(w.enter, name, group, w.exit, when), i = text.indexOf('Use the same rule'), one = (by: 'hover' | 'press') => { const q = w[by]; return q ? `${none ? `While ${by === 'hover' ? 'the mouse is on it' : 'it is pressed'}` : `Once it has arrived, and only then, while ${by === 'hover' ? 'the mouse is on it' : 'it is pressed'}`}: ${low(about(q.on, name))}\nWhen ${by === 'hover' ? 'the mouse leaves' : 'it is let go'}: ${low(about(q.off, name))}\n` : '' };
+  return `${none ? '' : text.slice(0, i)}${one('hover')}${one('press')}Every value goes on from wherever it is.${none ? '' : ' If the mouse is on it or it is pressed too early, that waits until it has arrived.'}${w.hover && w.press ? ` A press only takes over what it changes, and the hover keeps the rest.${w.shared.length ? ' What both change belongs to the press while it is held. Letting go returns to the hover look if the mouse is still on it, otherwise to normal.' : ''}` : ''}
+Touch never counts as a hover. ${[...(w.hover ? ['Focus from the keyboard counts as a hover'] : []), ...(w.press ? ['Enter and Space count as a press. A press ends wherever the finger is let go'] : [])].join('. ')}.
+${boxed(w, when) && w.hover ? 'It moves away from under the mouse, so a box around it that stays in place has to notice the mouse.\n' : ''}${text.slice(i)}`;
 }
 /** One of a group that has an animation of its own, and how long it waits for its turn. */
 export type Write = (s: Spec, name: string, g?: Group, exit?: Spec | null, when?: Trigger, also?: Also | null) => string;
@@ -426,7 +430,7 @@ export function toAll(write: Write, main: { spec: Spec; exit: Spec | null; name:
   // In one file every name is used once, and everything is imported at the top.
   const js = write === toMotion, IMPORT = /^import \{ (.*) \} from "(.*)";\n/gm, needs = new Map<string, Set<string>>(); if (js) for (const t of all) for (const [, names, from] of t.matchAll(IMPORT)) { if (!needs.has(from)) needs.set(from, new Set()); names.split(', ').forEach(q => needs.get(from)!.add(q)) }
   const kind = (q: string) => (q.startsWith('type ') ? 1 : 0), top = [...needs].map(([from, names]) => `import { ${[...names].sort((a, b) => kind(a) - kind(b)).join(', ')} } from "${from}";\n`).join('');
-  const once = (t: string, i: number) => { if (!js || all.length < 2) return t; if (!i) { let put = false; return t.replace(IMPORT, () => (put ? '' : ((put = true), top))) } return t.replace(IMPORT, '').split('\n').map(l => (l.trim().startsWith('//') ? l : l.replace(/\b(moves|still|exact|there)\b(?!:)/g, `$1${i + 1}`))).join('\n') };
+  const once = (t: string, i: number) => { if (!js || all.length < 2) return t; if (!i) { let put = false; return t.replace(IMPORT, () => (put ? '' : ((put = true), top))) } return t.replace(IMPORT, '').split('\n').map(l => (l.trim().startsWith('//') ? l : l.replace(/\b(moves|still|exact|there|acts|both)\b(?!:)/g, `$1${i + 1}`))).join('\n') };
   return all.map(once).map((t, i) => { const q = solos[i - (main ? 1 : 0)]; return q && solos.length + (main ? 1 : 0) > 1 ? `${write === toNote ? `Only for ${q.name}:` : js ? `// Only for ${q.name}, instead of the one above.` : `/* Only for ${q.name}, instead of the one above. */`}\n${t}` : t }).join('\n');
 }
 /** One animation in words and numbers. */

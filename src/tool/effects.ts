@@ -1,7 +1,7 @@
 // Everything that can be added in Adjust, in plain words. The list, the chips and the search all read from here.
 import type { Effects, LayerId } from '../engine/layers.ts';
 
-export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text' | 'keep' | 'also' | 'arrive';
+export type FxId = 'size' | 'angle' | 'stretch' | 'skew' | 'tilt' | 'pivot' | 'opacity' | 'shadow' | 'reveal' | 'blur' | 'corners' | 'color' | 'fadeIn' | 'fadeOut' | 'duration' | 'delay' | 'repeat' | 'bounce' | 'exit' | 'strength' | 'group' | 'solo' | 'stay' | 'code' | 'wrong' | 'saved' | 'over' | 'pop' | 'wobble' | 'when' | 'text' | 'keep' | 'also' | 'arrive' | 'hover' | 'press';
 /** A saved animation in the list, by its name. */
 export type Use = `use:${string}`; export type Row = Omit<Item, 'id'> & { id: FxId | Use };
 export type Key = LayerId | keyof Effects;
@@ -23,7 +23,7 @@ export const SECTIONS: [string, Item[]][] = [
   ]],
   ['Timing', [
     { id: 'when', name: 'When it plays', what: 'Change what starts it: hover, press, scroll, open', words: 'trigger event start click tap mouse over load page view visible appear dialog toggle interaction' },
-    { id: 'also', name: 'Hover or press', what: 'Something more once it’s there, with the mouse on it', words: 'trigger event mouse over click tap interaction lift second' },
+    { id: 'also', name: 'Hover or press', what: 'Something more once it’s there. It can have both', words: 'trigger event mouse over click tap interaction lift squash second' },
     { id: 'arrive', name: 'Entrance', what: 'Arrives first, then keeps doing this', words: 'enter appear intro load in fade first', plain: true },
     { id: 'duration', name: 'Duration', what: 'How long it takes, exactly', words: 'speed time faster slower length ms seconds' },
     { id: 'bounce', name: 'Bounce', what: 'Springs back a little at the end', words: 'spring elastic overshoot' },
@@ -56,7 +56,9 @@ export const REST: Item[] = [
   { id: 'wrong', name: 'It misread my hand', what: 'Marks this recording as misunderstood', words: 'wrong mistake feedback not what i meant', plain: true },
   { id: 'code', name: 'Code', what: 'Copy as Motion, CSS, GSAP or a note for your agent', words: 'export format show react css motion gsap agent' },
 ];
-export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
+/** Hover or press, once it is there. */
+const ACTS: Item[] = [{ id: 'hover', name: 'Hover', what: 'While the mouse is on it', words: '' }, { id: 'press', name: 'Press', what: 'While it is pressed', words: '' }];
+export const ITEMS = [...SECTIONS.flatMap(s => s[1]), ...ACTS, ...REST], item = (id: FxId) => ITEMS.find(q => q.id === id)!;
 /** What a search asks for although it can't be added here. */
 export const asked = (q: string, id: FxId) => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean), i = item(id); return w.length > 0 && w.every(p => p.length > 2 && `${i.name} ${i.words}`.toLowerCase().includes(p)) };
 export const find = (q: string, named: string[] = []): [string, Row[]][] => { const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); const yours = named.map((n): Row => ({ id: `use:${n}`, name: n, what: 'In place of what it does now', words: 'saved reuse use again preset' })); return [...SECTIONS.map(([t, all]): [string, Row[]] => [t, t === 'Yours' ? [...all, ...yours] : all]), ...(w.length ? [['Other', REST] as [string, Row[]]] : [])].map(([t, all]): [string, Row[]] => [t, all.filter(i => w.every(p => `${i.name} ${i.what} ${i.words}`.toLowerCase().includes(p)))]).filter(([, all]) => all.length) };
