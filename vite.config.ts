@@ -16,4 +16,8 @@ const takes = (): Plugin => ({ name: 'takes', configureServer(server) {
     let b = ''; q.on('data', d => { b += d; if (b.length > 5e6) q.destroy() }).on('end', () => { try { const t = JSON.parse(b); if (!/^[\w-]{1,60}$/.test(t.id)) return end(400, {}); writeFileSync(path.join(dir, t.id + '.json'), JSON.stringify(t)); end(200, { count: files().length }) } catch { end(400, {}) } });
   });
 } });
-export default defineConfig({ plugins: [react(), takes()], server: { host: '127.0.0.1', port: 5180, strictPort: true, watch: { ignored: ['**/tmp-export-*/**', '**/.syzygy/**', '**/test/**'] } }, clearScreen: false });
+/** The demo is a folder of files. The page itself forbids every connection, so what is made on it can't leave the browser. */
+const sealed = (): Plugin => ({ name: 'sealed', transformIndexHtml: { order: 'post', handler: html => ({ html: html.replace(/<title>.*?<\/title>/, '<title>Syzygy: act out an animation, get the code</title>'), tags: [
+  { tag: 'meta', injectTo: 'head-prepend', attrs: { 'http-equiv': 'Content-Security-Policy', content: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'" } },
+  { tag: 'meta', injectTo: 'head', attrs: { name: 'description', content: 'Drag something the way it should move and copy clean React, CSS or GSAP code. Nothing you make leaves your browser.' } }, { tag: 'meta', injectTo: 'head', attrs: { name: 'referrer', content: 'no-referrer' } }] }) } });
+export default defineConfig(({ mode }) => ({ plugins: mode === 'demo' ? [react(), sealed()] : [react(), takes()], base: mode === 'demo' ? './' : '/', build: { modulePreload: false, assetsInlineLimit: 0 }, preview: { host: '127.0.0.1', port: 5190, strictPort: true }, server: { host: '127.0.0.1', port: 5180, strictPort: true, watch: { ignored: ['**/tmp-export-*/**', '**/.syzygy/**', '**/test/**'] } }, clearScreen: false }));

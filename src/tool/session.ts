@@ -1,6 +1,6 @@
 // The whole flow: choose something, set the start, perform, adjust. Moves elements directly, so nothing waits for React.
 // While performing, whatever is grabbed leads and everything else follows. After that, a pose can be set at any moment.
-import { NORMAL, type Loop, type Point, type Pose, type Sample, type Spec, type Take, type VersionId, type Wipe } from '../engine/types.ts';
+import * as shelf from './shelf.ts'; import { NORMAL, type Loop, type Point, type Pose, type Sample, type Spec, type Take, type VersionId, type Wipe } from '../engine/types.ts';
 import { ITEMS, item, type FxId, type Key, type Use } from './effects.ts';
 import { clip, inner, pose, round, shadow, still, stop, total } from '../engine/play.ts';
 import { adjust, bounceOf, understand, type Reading } from '../engine/understand.ts';
@@ -222,7 +222,7 @@ export class Session {
     on('click', e => { if (this.swallow) { e.preventDefault(); e.stopPropagation(); this.swallow = false } }); on('dragstart', e => e.preventDefault());
     on('dblclick', this.deeper); on('keydown', this.key); on('keyup', e => { if (e.key === 'Alt') { document.documentElement.classList.remove('picking'); if (this.state.hover) this.set({ hover: null }) } });
     on('blur', e => { if (e.target !== window) return; document.documentElement.classList.remove('picking'); this.cancelDrag(); if (this.state.hover) this.set({ hover: null }) }); on('resize', () => this.measure());
-    void this.api('GET'); const id = new URLSearchParams(location.search).get('take'); if (id) void this.load(id);
+    void this.tell(shelf.look()); const id = new URLSearchParams(location.search).get('take'); if (id) void this.load(id);
     return () => { this.offs.forEach(f => f()); this.offs = []; cancelAnimationFrame(this.raf); this.put(null); this.join2() };
   }
   private swallow = false; private calm = 0;
@@ -358,8 +358,10 @@ export class Session {
 
   private still: Spec = { duration: 1, x: { kind: 'ease', from: 0, to: 0, ease: [0, 0, 1, 1] }, y: { kind: 'ease', from: 0, to: 0, ease: [0, 0, 1, 1] }, straight: true, features: [] };
 
+  /** The button isn't down any more, but nobody said so: it was let go where the page can't see it. */
+  private lost(e: PointerEvent) { return e.type !== 'pointerup' && !(e.buttons & 1) }
   private sample = (e: PointerEvent) => {
-    const d = this.drag; if (!d || d.id !== e.pointerId || !d.samples.length) return; const all = e.getCoalescedEvents?.() ?? [];
+    const d = this.drag; if (!d || d.id !== e.pointerId || !d.samples.length || this.lost(e)) return; const all = e.getCoalescedEvents?.() ?? [];
     for (const q of all.length ? all : [e]) { const l = d.samples[d.samples.length - 1]; if (q.timeStamp < l.t) continue; const v = d.at(q.clientX, q.clientY); d.way += Math.hypot(v.x - l.x, v.y - l.y); d.samples.push({ t: q.timeStamp, ...v }) }
   };
 
@@ -389,6 +391,7 @@ export class Session {
   private move = (e: PointerEvent) => {
     this.mouse = { at: { x: e.clientX, y: e.clientY }, over: e.target instanceof Element ? e.target : null }; this.point(e); const d = this.drag, s = this.state, p = { x: e.clientX, y: e.clientY };
     if (d && d.id === e.pointerId) {
+      if (this.lost(e)) return this.up(e);
       if (!d.moved) { if (Math.hypot(p.x - d.from.x, p.y - d.from.y) <= 3) return; d.moved = true; if (d.kind === 'act') this.set({ mode: 'acting' }) }
       if (d.kind === 'pin') { const v = d.at(p.x, p.y), snap = (q: number) => { const w = Math.min(150, Math.max(-50, q)), n = Math.round(w / 50) * 50; return Math.abs(w - n) <= 5 ? n : Math.round(w) }; this.set({ origin: [snap(v.x), snap(v.y)] }); this.look(); return }
       if (d.kind === 'lean') { const v = d.at(p.x, p.y), tilt = s.open === 'tilt', color = s.open === 'color' ? read(this.value('color') as string) : null, near = (q: number, lim: number) => Math.min(lim, Math.max(-lim, Math.abs(q) <= 2 ? 0 : Math.round(q))) + 0, set = (k: Amount, by: number, lim: number) => { const was = pose(this.build(d.before)!, this.when(s.at!))[k]; this.set(this.posing({ ...this.state, at: s.at }, k, near(was + by, lim))) }; if (color) { if (color.kind === 'linear' ? Math.hypot(v.x, v.y) >= 8 : true) this.set(this.posing({ ...this.state, at: s.at }, 'color', write({ ...color, place: this.pointed(color.kind, d, v) }))) } else if (tilt) { set('rotateY', v.x * 0.4, 180); set('rotateX', -v.y * 0.4, 180) } else { set('skewX', -v.x * 0.25, 80); set('skewY', v.y * 0.25, 80) } this.look(); return }
@@ -420,7 +423,7 @@ export class Session {
   private up = (e: PointerEvent) => {
     if (this.held) { this.held = false; this.ignoreClick(60); return }
     const g = this.going; if (g) { this.going = null; e.stopPropagation(); this.ignoreClick(60); if (Math.hypot(e.clientX - g.from.x, e.clientY - g.from.y) <= 4) g.to(); return }
-    const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); if (d.kind === 'pin' || d.kind === 'lean') { this.drag = null; if (d.moved) { this.remember(d.before); this.save() } this.set({}); this.show(); return } this.sample(e); const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
+    const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); if (d.kind === 'pin' || d.kind === 'lean') { this.drag = null; if (d.moved) { this.remember(d.before); this.save() } this.set({}); this.show(); return } this.sample(e); const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t && !this.lost(e)) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
     this.drag = null;
     if (d.kind === 'live') return this.keep(d);
     if (d.kind === 'pose' && this.wiggles(d)) {
@@ -728,7 +731,7 @@ export class Session {
     }; this.raf = requestAnimationFrame(go);
   }
 
-  private async api(method: string, body?: unknown) { try { const r = await fetch('/__takes', { method, body: body ? JSON.stringify(body) : undefined }); if (r.ok) { const got = await r.json(); this.saved = got.count; this.last = got.last ?? this.last; this.set({}) } } catch { /* saving is a convenience */ } }
+  private async tell(asked: ReturnType<typeof shelf.look>) { const got = await asked; if (got) { this.saved = got.count; this.last = got.last ?? this.last; this.set({}) } }
   private pack(p: Plan) { return { take: p.take!, start: p.start, end: p.end, poses: p.poses, steps: p.steps, lead: p.lead, version: p.version, pauses: p.pauses, speed: p.speed, ...(p.length !== null && { length: p.length }), ...(p.strength !== 1 && { strength: p.strength }), bounce: p.bounce, fade: p.fade, fadeIn: p.fadeIn, fadeOut: p.fadeOut, baked: p.baked, ...(LAYERS.some(q => p.hands[q]) && { layers: p.hands }), muted: p.muted, ...(p.wipe !== 'right' && { wipe: p.wipe }), ...(p.delay && { delay: p.delay }), ...(p.loop && { loop: p.loop }) } }
   /** What one of them does on its own. */
   private alone(e: HTMLElement): Alone { return Object.fromEntries(PARTS.filter(p => this.own(e, p)).map(p => [p, this.pack(this.planFor(e, p))])) }
@@ -737,14 +740,14 @@ export class Session {
   private bundle(): Bundle { const s = this.state; return { ...this.pack(this.planFor(null, 'in')), ...(s.leaves && { exit: this.own(null, 'out') ? this.pack(this.planFor(null, 'out')) : true as const }), ...(s.trigger !== 'load' && { trigger: s.trigger, ...(s.given && { given: true }) }), ...(s.also && { also: { by: s.also, on: this.pack(this.planFor(null, 'on')), ...(this.own(null, 'off') && { off: this.pack(this.planFor(null, 'off')) }) } }), ...(s.text && { text: s.text, beat: s.beat }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }) } as Bundle }
   /** The other way round. */
   private opened(t: Bundle) { const plan = this.unpack(t), out = t.exit && t.exit !== true ? this.unpack(t.exit) : null, on = t.also ? this.unpack(t.also.on) : null, off = t.also?.off ? this.unpack(t.also.off) : null, kept = ([['out', out], ['on', on], ['off', off]] as const).flatMap(([part, plan]): Kept[] => (plan ? [{ who: null, part, plan, twin: null }] : [])); return plan && { ...plan, text: t.text ?? null, beat: t.beat ?? EMPTY.beat, trigger: t.trigger ?? 'load' as const, given: !!t.given, leaves: !!t.exit, also: on && t.also!.by, part: 'in' as const, who: null, twin: null, plans: kept, chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin } }
-  private save(wait = 500) { if (this.trial) return; clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.api('POST', { id: s.id, name: s.name, home: this.main && this.main !== this.el ? this.spotOf(this.main) : s.home, ...this.bundle(), ...(this.main && this.single(this.main) && { alone: this.alone(this.main) }), wrong: s.wrong, own: this.main ? this.ownOf(this.main) : s.own, ...(s.others.length && { gap: s.gap, ...(s.order !== 'clicked' && { order: s.order }), others: s.others.map(e => { const r = this.spotOf(e); return { name: e.dataset.piece, home: { x: r.x, y: r.y }, ...(this.single(e) && { alone: this.alone(e) }) } }) }) }) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  private save(wait = 500) { if (this.trial) return; clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.tell(shelf.put({ id: s.id, name: s.name, home: this.main && this.main !== this.el ? this.spotOf(this.main) : s.home, ...this.bundle(), ...(this.main && this.single(this.main) && { alone: this.alone(this.main) }), wrong: s.wrong, own: this.main ? this.ownOf(this.main) : s.own, ...(s.others.length && { gap: s.gap, ...(s.order !== 'clicked' && { order: s.order }), others: s.others.map(e => { const r = this.spotOf(e); return { name: e.dataset.piece, home: { x: r.x, y: r.y }, ...(this.single(e) && { alone: this.alone(e) }) } }) }) })) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   /** Opens a saved take, from `?take=its-name`. Changing it saves a new one, so the old one stays as it was. */
   load = async (id: string) => {
-    const r = await fetch(`/__takes/${encodeURIComponent(id)}`).catch(() => null); if (!r?.ok) return; const t = await r.json() as Bundle & { name: string; home: Rect; wrong?: boolean; gap?: number; order?: Order; alone?: Alone; others?: { name: string; home: Point; alone?: Alone }[] }, plan = this.opened(t); if (!plan || this.state.mode !== 'idle') return;
+    const t = await shelf.get<Bundle & { name: string; home: Rect; wrong?: boolean; gap?: number; order?: Order; alone?: Alone; others?: { name: string; home: Point; alone?: Alone }[] }>(id); if (!t) return; const plan = this.opened(t); if (!plan || this.state.mode !== 'idle') return;
     const find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
     await document.fonts.ready; this.select(el); this.main = el; if (t.own) this.owns.set(el, t.own); const b = el.getBoundingClientRect(), friends = (t.others ?? []).map(o => ({ el: find(o.name, o.home), alone: o.alone })).filter((o, i, a) => o.el && o.el !== el && a.findIndex(q => q.el === o.el) === i), kept = [{ el, alone: t.alone }, ...friends].flatMap(o => PARTS.flatMap((part): Kept[] => { const p = o.alone?.[part], plan = p ? this.unpack(p) : null; return plan ? [{ who: o.el, part, plan, twin: null }] : [] })); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, ...plan, plans: [...plan.plans, ...kept], order: t.order ?? 'clicked', wrong: !!t.wrong, own: this.ownOf(el), gap: t.gap ?? EMPTY.gap, others: friends.map(o => o.el), id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
   };
   /** Is there something inside that can be picked too? */
   get inner() { return !!this.el?.querySelector(PIECE) }
-  forget = () => { this.last = ''; return this.api('DELETE') };
+  forget = () => { this.last = ''; return this.tell(shelf.clear()) };
 }
