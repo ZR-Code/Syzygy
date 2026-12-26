@@ -4,58 +4,52 @@
 
 **Don't describe the animation. Perform it.**
 
-Grab something on a web page, move it the way it should animate, and get clean animation code. Syzygy works out what you meant from an imperfect hand movement, then writes it for Motion for React, plain CSS and GSAP, with a short note your coding agent can reuse.
+Drag something on a web page the way it should move, and copy clean animation code for React (with Motion), CSS or GSAP. Syzygy works out what you meant from an imperfect hand movement.
 
-**Status: prototype.** It works on one demo page, for one element or several that move alike. It covers movement, shape, looks, timing, matching exits and groups. It is tested in the engines of Chrome, Firefox and Safari (Chromium, Firefox and WebKit, through Playwright), not yet in Safari itself.
+**[Try the demo](https://zr-code.github.io/Syzygy/)** in Chrome, Safari or Firefox, with a mouse or trackpad. There is nothing to install and no account. What you make stays in your browser.
 
-## Try it
+![A card is dragged to the left, then dragged back the way it should arrive. It plays again by itself, and the code is copied.](assets/clip.webp)
+
+One element can have an entrance, a hover, a press and an exit. You can also change size, angle, color, blur and more, animate several elements together, or bring in a headline word by word.
+
+**This is a prototype.** It works on one demo page, not on your own site yet.
+
+## Known limits
+
+**The page**
+- It needs a mouse or trackpad and a window at least 1150 px wide. It doesn't work on phones.
+- From the page you can only open your latest recording. Clearing the browser's data deletes it, and the animations you saved too.
+- With many effects the panel gets a second row, and the + Add list can cover the element while it's open.
+
+**What it understands**
+- If you pause in the middle of a straight slide and leave the pauses out, the slide becomes one smooth movement. Syzygy asks whether to keep them.
+- With a lot of bounce, the bar runs until everything is completely still, which is longer than the movement you notice.
+
+**The code**
+- **CSS** can't notice a mouse, a press, scrolling or a button by itself, can't split text into words, and can't remove something after its exit. The copied code has a short script for that.
+- **CSS** with an entrance and a hover or press, or with a hover and a press, moves in Chrome 85, Safari 16.4, Firefox 128 and later. So does a gradient that changes. Older browsers change at once.
+- **CSS** with only a hover or only a press finishes the movement before it goes back. Motion and GSAP turn round halfway.
+- **Motion** needs the element inside `AnimatePresence` for an exit. **GSAP** needs the `gsap` package, which has its own license.
+- An entrance finishes before a hover or a press begins. With a springy entrance, Motion can start up to about 0.3 s late.
+- A hover that repeats forever stops when a press changes the same thing. It starts again when the mouse comes back.
+- For the keyboard, the element or something in it has to be able to get focus, like a button or a link.
+- Text that comes in word by word can't have a hover or a press as well. An entrance that repeats forever can't have them either.
+- A gradient is straight or circular for the whole animation. It covers a background picture.
+- Distances are in pixels, so an animation made for a wide page may need smaller numbers on a phone.
+
+**Testing**
+- It is tested automatically in the engines of Chrome, Firefox and Safari. The copied code can differ from the preview by up to 2 px.
+
+## Run it yourself
 
 ```sh
 npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5180.
+Open http://127.0.0.1:5180. Everything runs on your computer: Syzygy calls no AI and sends nothing out. Recordings are saved in `.syzygy/takes`. `npm run demo` builds the online version and opens it at http://127.0.0.1:5190.
 
-1. Press **Animate** and click something on the page.
-2. **Set the start:** drag it to where it should begin. Resize or turn it too, if it should begin that way.
-3. **Perform:** drag it into place, the way it should move. Or pull a corner, or turn the round handle.
-4. **Adjust:** pause anywhere to change that moment.
-   - Drag it to bend its path, or resize, stretch or turn it. Each change is a dot on the bar that you can drag or delete.
-   - Pause in **before** or **after** to change it before it moves or after it lands, such as a squash or a wobble.
-   - Give each step its own feel and length.
-   - Wiggle a handle while it's paused, or hold it while it plays, to record the change.
-5. If you paused while performing, Syzygy says so and asks whether to keep the pauses.
-6. **+ Add** is a searchable list with everything else. Point at an effect to try it on the element. What you add becomes a chip: click it to change it, or remove it. Any number can be clicked and typed. **Hover or press** adds something more once it has arrived, so one element can have both. **When it plays** lets it wait for the mouse, a press, scrolling into view, or opening and closing. **Word by word** animates a headline by its words or letters. **Save to use again** keeps the animation under a name, in this browser only. Whatever you pick next, you can use it there instead of acting it out.
-   - **Shape:** pop, wobble, size, angle, 3D tilt, stretch, skew, the pivot and overall strength
-   - **Timing:** exact duration, bounce, delay, repeat (also back and forth) and a matching exit
-   - **Looks:** fades, color and gradients, blur, shadow, corners, reveal and opacity
-   - **Groups:** more elements in the order you choose, and one of them on its own
-   If the panel is in the way, **Hide** makes it a small bar. It also fades while you drag, and goes to the top when it would cover the element you picked.
-7. Pick a version and copy the code. **Show code** has React, CSS, GSAP and a note for an agent.
-8. Click anything else to animate it too. Every element keeps its animation.
-
-You can go back to any step without losing your work.
-
-## The demo
-
-```sh
-npm run demo
-```
-
-This builds the page as a folder of plain files, `dist/`, and opens it at http://127.0.0.1:5190. It needs no server of its own, no account and nothing to install. It has no tracking, and the page itself forbids every connection. Your last recording and the animations you save stay in the browser. It needs a mouse or trackpad and a window at least 1150 px wide.
-
-With `npm run dev`, everything runs on your computer. Syzygy calls no AI and sends nothing out. Your takes are saved in `.syzygy/takes`, and a button deletes them. To open one again, add `?take=` and its file name without `.json` to the address.
-
-## Checks
-
-- `npm test`: what Syzygy understands, whether exported code matches the preview and respects reduced motion, layers with every combination, and steps, bends, before and after, effects, exits and groups
-- `npm run test:flow`: the browser flows, while `npm run dev` is running
-- `npm run test:demo`: the built demo in all three engines, from the first click to the copied code, and that nothing gets out
-- `BROWSER=firefox` or `BROWSER=webkit` in front of the first two runs them in that engine. `npx playwright install firefox webkit` gets them
-- `npm run tune`: understanding on generated imperfect hand movements
-
-These catch faults. They don't show how it feels to use.
+`npm test` checks the exported code against the preview, `npm run test:flow` goes through the page in a browser while `npm run dev` is running, and `npm run test:demo` checks the built demo in all three engines.
 
 ## License
 

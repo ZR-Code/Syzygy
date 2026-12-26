@@ -1,9 +1,9 @@
 // Turns known animations into imperfect hand movements and checks what Syzygy makes of them.
 // node test/hands.ts tune          60 cases for tuning
-// node test/hands.ts unseen        30 other cases. Run once.
+// node test/hands.ts unseen        30 other cases. Run once. The result stays on this computer, in .syzygy.
 // node test/hands.ts again         the same 30 later on, to see that nothing got worse. They are no longer unseen.
 // node test/hands.ts stalls [n]    movements with an accidental pause in them. It has to go away when pauses are off.
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { Sample, Spec, Track, Bezier, Point } from '../src/engine/types.ts';
 import { at, total } from '../src/engine/play.ts';
 import { understand } from '../src/engine/understand.ts';
@@ -69,7 +69,7 @@ export function compare(a: Spec, b: Spec) {
 }
 
 if (process.argv[1]?.endsWith('hands.ts')) {
-  const how = process.argv[2], unseen = how === 'unseen', again = how === 'again', stalls = how === 'stalls', file = new URL('./unseen-result.json', import.meta.url); if (unseen && existsSync(file)) { console.log('The unseen set has already been used.'); process.exit(1) }
+  const how = process.argv[2], unseen = how === 'unseen', again = how === 'again', stalls = how === 'stalls', file = new URL('../.syzygy/unseen-result.json', import.meta.url); if (unseen && existsSync(file)) { console.log('The unseen set has already been used.'); process.exit(1) }
   const r = rng(unseen || again ? 90210 : stalls ? 41 : 7), n = unseen || again ? 30 : Number(process.argv[3] || 70), kinds: Kind[] = stalls ? ['easing', 'curve', 'windup', 'spring'] : KINDS, rows: any[] = [], t0 = performance.now();
   for (let i = 0; i < n; i++) {
     const c = make(kinds[i % kinds.length], r, stalls), g = understand({ samples: c.samples, entrance: c.entrance }), v = g && (c.kind === 'pause' && g.kept || g.joined); if (!g || !v) { rows.push({ i, kind: c.kind, got: 'nothing', ok: false }); continue }
@@ -80,5 +80,5 @@ if (process.argv[1]?.endsWith('hands.ts')) {
   const odd = rows.filter(x => x.pause !== (stalls || x.kind === 'pause')); console.log(`pause switch shown when it should be, and only then: ${n - odd.length}/${n}`, odd.map(x => `#${x.i} ${x.kind}`).join(', '));
   const e = rows.filter(x => x.ease); console.log(`right kind ${rows.filter(x => x.ok).length}/${n}; right easing family ${e.filter(x => x.ease === x.easeGot).length}/${e.length}`, e.filter(x => x.ease !== x.easeGot).map(x => `#${x.i} ${x.ease}→${x.easeGot}`).join(' '));
   const sum = { cases: n, rightKind: rows.filter(x => x.ok).length, rightEasing: `${e.filter(x => x.ease === x.easeGot).length}/${e.length}`, path: { middle: med('path'), worst: max('path') }, timing: { middle: med('timing'), worst: max('timing') }, close: { path: med('closePath'), timing: med('closeTiming') }, msPerTake: +ms.toFixed(1) }; console.log(JSON.stringify(sum));
-  if (unseen) writeFileSync(file, JSON.stringify({ ...sum, rows }, null, 1) + '\n');
+  if (unseen) mkdirSync(new URL('.', file), { recursive: true }), writeFileSync(file, JSON.stringify({ ...sum, rows }, null, 1) + '\n');
 }
