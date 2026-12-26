@@ -1,0 +1,13 @@
+/* Loud on purpose: none of this may reach Syzygy. */
+* { letter-spacing: 0.01em; } div { line-height: 1.7; } button { text-transform: uppercase; border: 3px solid teal; } section { min-height: 40px; } svg { display: none; } i { color: red; font-size: 30px; }
+body { margin: 0; font-family: serif; background: #f6f1e7; }
+.top { position: sticky; top: 0; z-index: 9999; display: flex; justify-content: space-between; padding: 14px 24px; background: #fff; }
+.pill { display: inline-block; padding: 4px 12px; border-radius: 20px; background: #ddd; }
+.wide { padding: 24px; max-width: 640px; margin: 0 auto; }
+.card { margin: 16px 0; padding: 16px; background: #fff; transition: all 0.3s; } .card:hover { transform: scale(1.01); background: #ffe; }
+.row { padding: 8px; }
+.center { position: relative; left: 50%; width: 200px; translate: -50% 0; background: #cde; }
+.spin { width: 60px; animation: spin 3s linear infinite; } @keyframes spin { to { rotate: 360deg; } }
+.scroller { height: 120px; overflow: auto; background: #eee; } .tall { height: 500px; padding-top: 220px; }
+.menu { position: absolute; padding: 12px; background: #fff; box-shadow: 0 4px 20px #0004; }
+.far { margin-top: 900px; padding: 20px; background: #cec; }

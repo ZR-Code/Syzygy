@@ -1,0 +1,39 @@
+// Asks the project's own server what a save would change, and tells it to go on. Nothing goes anywhere else.
+import type { Line } from '../server/edit.ts';
+import { MARK, wordFor, type Page } from './page.ts';
+
+declare const SYZYGY: { token: string; at: string };
+export type Shown = { file: string; isNew: boolean; parts: Line[][] };
+export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string } | { is: 'oops'; why: string };
+/** What the corner says after a save: how it went, and whether it can be undone. */
+export type Said = { text: string; undo: boolean; bad?: boolean } | null;
+
+const ask = async (what: string, body: unknown = {}): Promise<any> => { try { const r = await fetch(`${SYZYGY.at}${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-syzygy': SYZYGY.token }, body: JSON.stringify(body) }); const got = await r.json(); return r.ok ? got : { oops: got.why ?? `The server answered ${r.status}.` } } catch { return { oops: 'The project’s server doesn’t answer. Is it still running?' } } };
+const list = (files: string[]) => files.filter((f, i, a) => i === a.length - 1 || !/\.animations(-\d+)?\.css$/.test(f) || a.length === 1).at(0)!;
+
+export class Saver {
+  seen: Seen = { is: 'none' }; said: Said = null; private subs = new Set<() => void>(); private page: Page; private snap = { seen: this.seen, said: this.said };
+  constructor(page: Page) { this.page = page; page.subscribe(() => { if (this.seen.is !== 'none' && page.state.mode !== 'playing') this.back() }) }
+  subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } }; get = () => this.snap;
+  private put(seen: Seen, said = this.said) { this.seen = seen; this.said = said; this.snap = { seen, said }; this.subs.forEach(f => f()) }
+  back = () => this.put({ is: 'none' });
+  hush = () => this.put(this.seen, null);
+  /** What would change? */
+  look = async () => {
+    const e = this.page.chosen, spec = this.page.spec; if (!e || !spec) return; this.put({ is: 'asking' }, null); if (this.page.state.at !== null) this.page.toggle();
+    const got = await ask('plan', { place: e.getAttribute(MARK), near: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? null, name: wordFor(e), spec, facts: this.page.about });
+    if (this.seen.is !== 'asking') return; this.put(got.oops ? { is: 'oops', why: got.oops } : got.ok ? { is: 'plan', ...got } : { is: 'no', ...got });
+  };
+  save = async () => {
+    const s = this.seen; if (s.is !== 'plan' || s.busy) return; this.put({ ...s, busy: true }); const got = await ask('save', { id: s.id }); if (got.oops || !got.ok) return this.put({ ...s, busy: false, oops: got.oops ?? got.why });
+    this.put({ is: 'none' }, { text: `Saved in ${list(got.files)}`, undo: true }); this.page.close(); void this.check(s.how, s.files);
+  };
+  /** Does the page show it? A save that nobody sees is worth a word. */
+  private async check(how: 'css' | 'motion', files: Shown[]) {
+    if (how !== 'css') return; const cls = files.flatMap(f => f.parts.flat()).map(l => (l.kind === '+' ? /^\.([\w-]+) \{$/.exec(l.text)?.[1] : null)).find(Boolean); if (!cls) return; const said = this.said;
+    for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 150)); if (this.said !== said) return; const e: Element | undefined = document.getElementsByClassName(cls)[0]; if (e && getComputedStyle(e).animationName.includes(cls)) return; if (e && i > 12 && !matchMedia('(prefers-reduced-motion: reduce)').matches) return this.put(this.seen, { text: `${said!.text}, but something on this page switches it off. You can undo it.`, undo: true, bad: true }) }
+  }
+  undo = async () => { const got = await ask('undo'); this.put(this.seen, got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: false }); };
+  /** After the page was loaded again, the last save can still be undone. */
+  begin = async () => { const got = await ask('last'); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true }) };
+}

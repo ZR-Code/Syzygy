@@ -1,0 +1,42 @@
+// A hand and eyes for a page with Syzygy on it. Everything goes through what a person sees.
+import { chromium, firefox, webkit, type Locator, type Page } from 'playwright'; import { spawn, execFileSync, type ChildProcess } from 'node:child_process'; import { createHash } from 'node:crypto'; import { readdirSync, readFileSync, statSync } from 'node:fs'; import path from 'node:path';
+import { pose, whole } from '../../src/engine/play.ts';
+export type P = { x: number; y: number }; export const wait = (ms: number) => new Promise(r => setTimeout(r, ms)), io = (u: number) => (u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2);
+export const engine = { chromium, firefox, webkit }[(process.env.BROWSER ?? 'chromium') as 'chromium'];
+export const run = (cwd: string, cmd: string, ...args: string[]) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1e8 });
+/** Starts the project the way its owner would, and gives the address it says. */
+export async function dev(cwd: string, args: string[] = [], env: Record<string, string> = {}): Promise<{ url: string; stop: () => void; said: () => string }> {
+  const p: ChildProcess = spawn(path.join(cwd, 'node_modules/.bin/vite'), args, { cwd, env: { ...process.env, NO_COLOR: '1', ...env }, detached: true }); let out = ''; p.stdout!.on('data', d => { out += d }); p.stderr!.on('data', d => { out += d });
+  for (let i = 0; i < 300; i++) { const m = /Local:\s+(https?:\/\/\S+)/.exec(out); if (m) return { url: m[1], said: () => out, stop: () => { try { process.kill(-p.pid!) } catch { /* it is gone */ } } }; if (p.exitCode !== null) break; await wait(100) } throw new Error(`It didn’t start:\n${out}`);
+}
+/** Every file of a project, by what is in it. */
+export function state(root: string, skip = /^(node_modules|dist|build|\.git|\.vite|\.tanstack)$/): Map<string, string> { const all = new Map<string, string>(), go = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const at = path.join(d, e.name); if (e.isDirectory()) { if (!skip.test(e.name)) go(at) } else if (e.isFile() && !/\.(log|tsbuildinfo)$/.test(e.name)) all.set(path.relative(root, at), createHash('sha256').update(readFileSync(at)).digest('hex') + (statSync(at).mode & 0o777)) } }; go(root); return all }
+export const changed = (a: Map<string, string>, b: Map<string, string>) => [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) !== b.get(k)).sort();
+
+export function hand(p: Page) {
+  const button = (name: string | RegExp) => p.locator('syzygy-tool').getByRole('button', { name, exact: typeof name === 'string' }), says = async () => (await p.locator('syzygy-tool .now p').first().innerText().catch(() => '')).replace(/\n/g, ' ');
+  const mid = async (l: Locator): Promise<P> => { const r = (await l.boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 } };
+  const drag = async (c: P, f: (u: number) => P, ms = 500) => { await p.mouse.move(c.x, c.y); await p.mouse.down(); const t0 = Date.now(); let u = 0; while (u < 1) { u = Math.min(1, (Date.now() - t0) / ms); const q = f(u); await p.mouse.move(c.x + q.x, c.y + q.y); await wait(6) } await p.mouse.up(); await wait(80) };
+  /** What is chosen right now, by its frame. */
+  const frame = async () => { const r = (await p.locator('syzygy-tool .frame').boundingBox())!; return { x: r.x, y: r.y, w: r.width, h: r.height } };
+  /** Chooses exactly this element: a click on it, then what is around that if something inside it was hit. */
+  const pick = async (l: Locator, at?: P) => {
+    const want = await l.evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, n: (() => { let i = 0; for (let q: Element | null = e; q && q !== document.body; q = q.parentElement) i++; return i })() } }), c = at ?? { x: want.x + want.w / 2, y: want.y + want.h / 2 }; await p.mouse.move(c.x - 3, c.y); await p.mouse.move(c.x, c.y); await p.mouse.click(c.x, c.y); await p.locator('syzygy-tool .around').waitFor({ timeout: 3000 });
+    const all = p.locator('syzygy-tool .around button'), n = await all.count(); if (n < want.n) throw new Error(`The click hit something else: ${await p.locator('syzygy-tool .around').innerText()}`); await all.nth(want.n - 1).click(); await wait(60);
+  };
+  const samples: { spec: any } = { spec: null }; p.on('request', r => { if (r.url().endsWith('/__syzygy/plan')) samples.spec = r.postDataJSON() });
+  /** From somewhere else into its place. */
+  const act = async (l: Locator, from: P, ms = 600) => {
+    const grab = async () => { const f = await frame(), v = p.viewportSize()!; return { x: Math.min(v.width - 4, Math.max(4, f.x + f.w / 2)), y: Math.min(v.height - 4, Math.max(4, f.y + Math.min(f.h / 2, 40))) } }; void l;
+    let c = await grab(); await drag(c, u => ({ x: from.x * io(u), y: from.y * io(u) }), 300); await button('Next').click(); await wait(60); c = await grab(); await drag(c, u => ({ x: -from.x * io(u), y: -from.y * io(u) }), ms); await button('Save to my code').waitFor({ timeout: 3000 });
+  };
+  /** Presses “Save to my code” and says what comes up. */
+  const look = async () => { await button('Save to my code').click(); await p.locator('syzygy-tool :is(.plan, .no)').or(p.locator('syzygy-tool [role=alert]')).first().waitFor({ timeout: 20000 }); const no = p.locator('syzygy-tool .no p'); return (await no.count()) ? { ok: false as const, why: (await no.innerText()).replace(/\n/g, ' ') } : { ok: true as const, files: await p.locator('syzygy-tool .plan .file').allInnerTexts(), tell: await p.locator('syzygy-tool .tell').allInnerTexts(), text: await p.locator('syzygy-tool .plan .files').innerText() } };
+  return { p, button, says, mid, drag, frame, pick, act, look, samples, animate: () => button('Animate').click(), said: () => p.locator('syzygy-tool .said span').innerText() };
+}
+/** Follows an element from the moment it is there, in px from where it comes to rest. Put into the page before anything runs. */
+export const WATCH = `window.__watch = sel => { const q = window.__seen = []; let e = null, t0 = 0; const go = () => { const n = document.querySelector(sel); if (n && n !== e) { e = n; q.length = 0; t0 = performance.now() } if (e) { const a = e.getAnimations().find(a => a instanceof CSSAnimation && /-enter/.test(a.animationName)), r = e.getBoundingClientRect(); q.push({ t: a && a.currentTime !== null ? +a.currentTime / 1000 : null, w: (performance.now() - t0) / 1000, x: r.x, y: r.y }) } if (performance.now() - t0 < 6000 || !e) requestAnimationFrame(go) }; go() }`;
+/** How far off the page is from what the preview showed, in px, over the whole animation. */
+export function off(seen: { t: number | null; w: number; x: number; y: number }[], spec: any): { most: number; moved: number; n: number } {
+  const rest = seen.at(-1)!, end = pose(spec, whole(spec)); let most = 0, moved = 0, n = 0; for (const s of seen) if (s.t !== null) { const q = pose(spec, s.t), x = s.x - rest.x + end.x, y = s.y - rest.y + end.y; most = Math.max(most, Math.hypot(x - q.x, y - q.y)); moved = Math.max(moved, Math.hypot(x, y)); n++ } return { most, moved, n };
+}
