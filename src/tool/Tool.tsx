@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { NORMAL, type Loop, type Spec, type VersionId, type Wipe } from '../engine/types.ts'; import { bounceOf } from '../engine/understand.ts'; import type { Feel, LeadId } from '../engine/layers.ts'; import { LATE, LIVELY, NEEDS, SCRIPT, SPLIT, toCss, toMotion, toNote, type Write } from '../engine/export.ts'; import { toGsap } from '../engine/gsap.ts'; import { returns, type Trigger } from '../engine/trigger.ts'; import { css, isFill, MOST, plainest, read, widen, write, type Fill } from '../engine/paint.ts';
 import { partOf, Session, type At, type Order, type State } from './session.ts'; import { CODE, DEMO } from './shelf.ts'; import { asked, find, item, REST, STYLES, TILES, type FxId, type Row, type Use } from './effects.ts';
 
@@ -13,9 +13,9 @@ export function Tool() {
   useEffect(() => { if (s.mode !== 'playing') setList(false) }, [s.mode]);
   useLayoutEffect(() => { const d = document.documentElement.dataset; d.grip = s.grip ?? ''; d.choosing = String(s.mode === 'choosing'); session.settle() }, [s]);
   // Hidden it is a small bar. It stays that way through the steps, until it is shown again or everything is closed.
-  const [small, shrink] = useState(false), tiny = small && !!s.name, top = useTop(s); useEffect(() => { if (!s.name) shrink(false) }, [s.name]);
+  const [small, shrink] = useState(false), tiny = small && !!s.name, top = useTop(s), panel = useRef<HTMLElement>(null); useClear(panel); useEffect(() => { if (!s.name) shrink(false) }, [s.name]);
   return <div data-tool-root><Overlay s={s} />{s.name && <Handles s={s} />}
-    <section className={`dock ${s.mode} ${top ? 'dock-high' : ''} ${session.dragging ? 'dock-aside' : ''} ${tiny ? 'dock-small' : ''}`} data-tool aria-label="Syzygy">
+    <section className={`dock ${s.mode} ${top ? 'dock-high' : ''} ${session.dragging ? 'dock-aside' : ''} ${tiny ? 'dock-small' : ''}`} data-tool aria-label="Syzygy" ref={panel}>
       {tiny ? <Small s={s} show={() => shrink(false)} /> : <>
       {adjusting && s.open === 'code' && <pre tabIndex={0}>{session.code(FORMATS[s.format][1])}</pre>}
       {s.name ? <Steps s={s} hide={() => { setList(false); shrink(true) }} /> : null}
@@ -118,6 +118,17 @@ const ms = (sec: number) => `${Math.round(sec * 1000)} ms`;
 const mine = (id: FxId | Use): id is Use => id.startsWith('use:');
 const Tiny = ({ i, s }: { i: Row; s: State }) => <i className={`tiny ${mine(i.id) ? 'mine' : i.id}`} style={i.id === 'color' ? { ['--from' as string]: css(session.colors[0] ?? session.fresh), ['--to' as string]: css(session.colors.at(-1) ?? s.own!.color) } : undefined} aria-hidden><b /></i>;
 /** Resting on an effect shows it on the element itself. */
+/** Whatever covers the animation while it moves lets it show through, and comes back when it rests. While it is being used it stays: the mouse moves on it, or rests on it without trying an effect. */
+function useClear(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const e = ref.current; if (!e) return; let used = performance.now() + 700, under = -1e9, over = false, raf = 0, was = new Map<HTMLElement, string>(); const use = (q: Event) => { if (q.type === 'pointermove') over = true; used = Math.max(used, performance.now()) }, out = () => { over = false }, kinds = ['pointermove', 'pointerdown', 'keydown', 'wheel'];
+    const go = () => {
+      raf = requestAnimationFrame(go); const now = performance.now(), all = session.get().mode === 'playing' && session.get().at === null ? session.moves : [], box = e.getBoundingClientRect(), next = new Map<HTMLElement, string>();
+      for (const m of all) { const look = m.style.cssText; next.set(m, look); if (was.has(m) && was.get(m) !== look) { const r = m.getBoundingClientRect(); if (r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) under = now } } was = next;
+      e.classList.toggle('see', now - under < 250 && now - used > 500 && (session.tasting || !(over || e.querySelector('button:focus-visible'))));
+    }; for (const k of kinds) e.addEventListener(k, use, { passive: true }); e.addEventListener('pointerleave', out); raf = requestAnimationFrame(go); return () => { cancelAnimationFrame(raf); for (const k of kinds) e.removeEventListener(k, use); e.removeEventListener('pointerleave', out); e.classList.remove('see') };
+  }, []);
+}
 function useTaste(wait: number) {
   const [aim, take] = useState<FxId | Use | null>(null), on = useRef(false);
   useEffect(() => { if (!aim && !on.current) return; const t = setTimeout(() => { on.current = !!aim; session.taste(aim) }, aim ? wait : 60); return () => clearTimeout(t) }, [aim]); useEffect(() => () => { if (on.current) session.taste(null) }, []);
@@ -139,6 +150,7 @@ function All({ s, close }: { s: State; close: () => void }) {
   const jump = (n: number) => { if (!flat[n]) return; go(n); take(flat[n].id); requestAnimationFrame(() => box.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })) };
   /** The closest tile in the next line, up or down. */
   const line = (way: 1 | -1) => { if (sel < 0) return jump(0); const all = [...box.current!.querySelectorAll('[role=option]')].map(e => e.getBoundingClientRect()), me = all[sel], next = all.map((r, i) => ({ i, y: (r.y - me.y) * way, x: Math.abs(r.x - me.x) })).filter(r => r.y > 4).sort((a, b) => a.y - b.y || a.x - b.x)[0]; if (next) jump(next.i) };
+  useClear(box);
   // Never taller than what is above the panel, and where it covers the least of the element.
   const h = s.home; useLayoutEffect(() => { const e = box.current!, fit = () => { const dock = e.closest('.dock')!.getBoundingClientRect(), r = e.getBoundingClientRect(), room = e.closest('.dock-high') ? innerHeight - r.top - 10 : r.bottom - 10, w = Math.min(WIDE, innerWidth - 32), over = (x: number) => (h ? Math.max(0, Math.min(x + w, h.x + h.w) - Math.max(x, h.x)) : 0), spots = [dock.right - w, innerWidth - w - 16, dock.x, 16].map(x => Math.min(innerWidth - w - 16, Math.max(16, x))), x = spots.reduce((a, b) => (over(b) < over(a) - 4 ? b : a)); e.style.setProperty('--room', `${Math.max(220, room)}px`); e.style.left = `${x - dock.x}px` }; fit(); window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit) });
   return <div className="add" ref={box} onPointerLeave={() => take(null)} role="dialog" aria-label="All effects" data-typing onKeyDown={e => { const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (e.key === 'Escape') { e.stopPropagation(); close() } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); line(e.key === 'ArrowDown' ? 1 : -1) } else if (by && at >= 0) { e.preventDefault(); jump(at + by) } else if (e.key === 'Enter' && one) { e.preventDefault(); pick(one) } }}>

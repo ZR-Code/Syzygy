@@ -19,7 +19,7 @@ One element can have an entrance, a hover, a press and an exit. You can add effe
 **The page**
 - It needs a mouse or trackpad and a window at least 1150 px wide. It doesn't work on phones.
 - From the page you can only open your latest recording. Clearing the browser's data deletes it, and the animations you saved too.
-- With many effects the panel gets a second row, and the list of all effects can cover the element while it's open.
+- With many effects the panel gets a second row, and the list of all effects can cover the element. Both let the animation show through while it moves.
 
 **What it understands**
 - If you pause in the middle of a straight slide and leave the pauses out, the slide becomes one smooth movement. Syzygy asks whether to keep them.

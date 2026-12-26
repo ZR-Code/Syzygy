@@ -146,6 +146,10 @@ export class Session {
   get chosen() { return this.main }
   /** Something on the page is being dragged. */
   get dragging() { return !!this.drag && (this.drag.moved || !!this.state.grip) }
+  /** What moves on the page, also when it is only being tried. */
+  get moves() { return this.pieces.length ? this.pieces : this.members }
+  /** An effect is only being tried. */
+  get tasting() { return !!this.trial }
   get members(): HTMLElement[] { return this.main ? [this.main, ...this.state.others] : [] }
   /** What it is called. Several with the same name are numbered as they are on the page. */
   label = (e: HTMLElement) => { const n = e.dataset.piece!, same = [...document.querySelectorAll<HTMLElement>(PIECE)].filter(q => q.dataset.piece === n); return this.members.filter(q => q.dataset.piece === n).length > 1 ? `${n} ${same.indexOf(e) + 1}` : n };
