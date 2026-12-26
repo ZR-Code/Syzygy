@@ -1,6 +1,6 @@
 // What starts an animation, and what happens when that is over: the mouse leaves, the finger lets go, or it is closed.
 import { NORMAL, PROPS, type Pose, type Spec, type Track } from './types.ts';
-import { first, last, partAt, pose, round, stop, total, whole } from './play.ts';
+import { first, last, partAt, pose, round, still, stop, total, whole } from './play.ts';
 import { alike } from './paint.ts';
 import { colorAt, even } from './layers.ts';
 
@@ -33,8 +33,8 @@ export function complete(enter: Spec, exit: Spec): Spec {
   return r;
 }
 /** The same, from where it is right now. */
-function since(s: Spec, p: Pose, color: string | null): Spec {
-  const r: Spec = { ...s }; for (const k of KEYS) { const t = track(s, k); if (!t) continue; if (k === 'color') { if (color) r.palette = alike([color, ...s.palette!.slice(1)]); continue } if (k === 'radius' && p[k] < 0) continue; swap(r, k, begin(t, p[k])) }
+export function since(s: Spec, p: Pose, color: string | null): Spec {
+  const r: Spec = { ...s }; for (const k of KEYS) { const t = track(s, k); if (!t) continue; if (k === 'color') { if (color && still(t)) { r.palette = alike([color, s.palette![Math.round(first(t))]]); r.color = { ...s.color!, track: { kind: 'ease', from: 0, to: 1, ease: SOFT } } } else if (color) r.palette = alike([color, ...s.palette!.slice(1)]); continue } if (k === 'radius' && p[k] < 0) continue; swap(r, k, begin(t, p[k])) }
   return r;
 }
 
