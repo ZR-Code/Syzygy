@@ -244,7 +244,7 @@ export function understand(take: Take): Reading | null {
 }
 
 const way = (x: number, y: number) => [Math.abs(y) > Math.abs(x) * 0.35 ? (y < 0 ? 'up' : 'down') : '', Math.abs(x) > Math.abs(y) * 0.35 ? (x < 0 ? 'left' : 'right') : ''].filter(Boolean).join(' and ');
-const names: [Feature, string][] = [['windup', 'winds up first'], ['pause', 'rests on the way'], ['overshoot', 'goes past the end and springs back']];
+const names: [Feature, string][] = [['windup', 'winds up first'], ['pause', 'rests on the way'], ['overshoot', 'goes past the end and springs back'], ['rattle', 'shakes from side to side']];
 /** One plain sentence about what was understood. */
 /** A layer in a few characters, for its track. */
 export function short(k: 'scale' | 'rotate', p: Part): string {

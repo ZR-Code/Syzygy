@@ -15,7 +15,7 @@ export function flip<T extends Way>(p: T): T {
   const take: Take = { ...p.take!, back: { bounce: p.bounce }, ...(move && (on.x || on.y) && { shift: { x: on.x / g, y: on.y / g } }) }, turn = (t: number) => Math.round((1 - t) * 1e6) / 1e6 || 0.001;
   return { ...p, take, reading: understand(take), bounce: null, delay: 0, loop: null, fade: p.fadeOut, fadeIn: false, fadeOut: p.fade || p.fadeIn,
     start: { ...looks(p.end), x: last.x + on.x, y: last.y + on.y } as Start, end: { ...looks(p.start), ...(move ? { x: neg(on.x), y: neg(on.y) } : { x: p.start.x, y: p.start.y }) } as End,
-    poses: p.poses.map(q => ({ ...q, t: turn(q.t) })).reverse(), steps: p.steps.map(q => ({ ...q, t: turn(q.t), ...(q.feel && { feel: BACK[q.feel] }) })).reverse() };
+    poses: p.poses.filter(q => !q.beat).map(q => ({ ...q, t: turn(q.t) })).reverse(), steps: p.steps.map(q => ({ ...q, t: turn(q.t), ...(q.feel && { feel: BACK[q.feel] }) })).reverse() };
 }
 
 /** What the entrance leaves behind, such as another color, is still there while it goes. */

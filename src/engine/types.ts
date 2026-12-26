@@ -9,7 +9,7 @@ export type Track =
   | { kind: 'spring'; from: number; to: number; bounce: number; visual: number } // visual: seconds until it first looks finished
   | { kind: 'keys'; values: number[]; times: number[]; eases: Bezier[] };
 
-export type Feature = 'overshoot' | 'windup' | 'pause' | 'shake' | 'return' | 'curve' | 'steps';
+export type Feature = 'overshoot' | 'windup' | 'pause' | 'shake' | 'return' | 'curve' | 'steps' | 'rattle'; // rattle: shakes on top of a movement
 
 export type Spec = {
   /** Seconds. For springs this is the time the hand took; the spring itself may settle later. */

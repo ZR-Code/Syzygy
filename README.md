@@ -10,7 +10,7 @@ Drag something on a web page the way it should move, and copy clean animation co
 
 ![A card is dragged to the left, then dragged back the way it should arrive. It plays again by itself, and the code is copied.](assets/clip.webp)
 
-One element can have an entrance, a hover, a press and an exit. You can also change size, angle, color, blur and more, animate several elements together, or bring in a headline word by word.
+One element can have an entrance, a hover, a press and an exit. You can add effects like a 3D tilt, a bounce or a color, or a ready-made style like Drop, Swing or Shake, animate several elements together, and bring in a headline word by word.
 
 **This is a prototype.** It works on one demo page, not on your own site yet.
 
@@ -19,7 +19,7 @@ One element can have an entrance, a hover, a press and an exit. You can also cha
 **The page**
 - It needs a mouse or trackpad and a window at least 1150 px wide. It doesn't work on phones.
 - From the page you can only open your latest recording. Clearing the browser's data deletes it, and the animations you saved too.
-- With many effects the panel gets a second row, and the + Add list can cover the element while it's open.
+- With many effects the panel gets a second row, and the list of all effects can cover the element while it's open.
 
 **What it understands**
 - If you pause in the middle of a straight slide and leave the pauses out, the slide becomes one smooth movement. Syzygy asks whether to keep them.
