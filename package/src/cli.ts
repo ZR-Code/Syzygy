@@ -13,7 +13,7 @@ const BY_HAND = `\nTo add it yourself, put this in your Vite config:\n\n  ${LINE
 async function init(): Promise<number> {
   const got = inspect(process.cwd()); if (!got.project) { say(`${got.why}\nNothing was changed.`); return 1 } const { root, react, vite, motion } = got.project;
   if (!installed(root, 'syzygy-motion')) { say('Syzygy isn’t installed in this project yet. Run this first:\n\n  npm install -D syzygy-motion\n\nNothing was changed.'); return 1 }
-  const s = setup(root); if (!s.file) { if (s.done) { say(`${s.why} Start your project as usual, and look for the Syzygy button in the corner.`); return 0 } say(`${s.why} Nothing was changed.${BY_HAND}`); return 1 }
+  const s = setup(root); if (!s.file) { if ('done' in s && s.done) { say(`${s.why} Start your project as usual, and look for the Syzygy button in the corner.`); return 0 } say(`${s.why} Nothing was changed.${BY_HAND}`); return 1 }
   say(`React ${react} and Vite ${vite}. Animations will be saved ${motion ? `with ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'}, which this project has` : 'as CSS'}.\n\nThis is the change to ${paint(1, path.relative(root, s.file))}:\n`);
   for (const part of diff(s.before, s.after)) { for (const l of part) say(l.kind === ' ' ? `    ${l.text}` : paint(l.kind === '+' ? 32 : 31, `  ${l.kind} ${l.text}`)); say() }
   if (!process.argv.includes('--yes')) {

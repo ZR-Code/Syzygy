@@ -44,6 +44,8 @@ export default function syzygy(): Plugin {
     apply: (_, { command, isPreview }) => command === 'serve' && !isPreview && !process.env.VITEST,
     configResolved(c) { config = c; const got = inspect(c.root); if (got.project) { project = got.project; store = new Store(project.root, path.resolve(c.root, c.build.outDir)) } else c.logger.warn(`[syzygy] ${got.why} It stays off, and your project runs as usual.`) },
     configureServer(server) { if (project) server.middlewares.use(serve(server) as never) },
+    /** A style file that an undo took away has nothing left to load. The page stops using it with the file that named it. */
+    hotUpdate({ type, file }) { if (project && type === 'delete' && store.gone.has(path.normalize(file))) return [] },
     transform(code, id, o) {
       const file = id.split('?')[0]; if (!project || o?.ssr || id.startsWith('\0') || !isCode(file) || file.includes('/node_modules/') || !path.isAbsolute(file)) return;
       let disk: string; try { disk = readFileSync(file, 'utf8') } catch { return } if (disk !== code) return; // something changed it on the way, so places in it wouldn't be right

@@ -10,6 +10,8 @@ type Saved = { id: string; at: number; files: { file: string; before: string | n
 const now = (file: string) => (existsSync(file) ? readFileSync(file) : null), same = (a: Buffer | null, b: Buffer | null) => (a && b ? a.equals(b) : a === b);
 
 export class Store {
+  /** New files that an undo took away again. */
+  readonly gone = new Set<string>();
   private open = new Map<string, Change[]>(); private log: string; private root: string; private outDir?: string;
   constructor(root: string, outDir?: string) { this.root = root; this.outDir = outDir; this.log = path.join(tmpdir(), `syzygy-motion-${userInfo().username.replace(/\W/g, '')}`, `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`) }
   /** Keeps a change that is being looked at. Only the last few. */
@@ -21,7 +23,7 @@ export class Store {
   /** All of the files, or none. */
   private swap(all: { file: string; from: Buffer | null; to: Buffer | null }[]): string | null {
     for (const f of all) if (!same(now(f.file), f.from)) return path.relative(this.root, f.file); const done: typeof all = [];
-    try { for (const f of all) { done.push(f); if (f.to) writeFileSync(f.file, f.to); else rmSync(f.file) } } catch (e) { for (const f of done.reverse()) if (f.from) writeFileSync(f.file, f.from); else rmSync(f.file, { force: true }); throw e } return null;
+    try { for (const f of all) { done.push(f); if (f.to) this.gone.delete(f.file); if (f.to) writeFileSync(f.file, f.to); else rmSync(f.file) } } catch (e) { for (const f of done.reverse()) if (f.from) writeFileSync(f.file, f.from); else rmSync(f.file, { force: true }); throw e } return null;
   }
   save(id: string): { ok: true; files: string[] } | { ok: false; why: string } {
     const changes = this.open.get(id); if (!changes) return { ok: false, why: 'This change isn’t known any more. Press “Save to my code” again.' }; if (!this.safe(changes.map(c => ({ file: c.file, isNew: !c.before })))) return { ok: false, why: 'One of the files may not be changed any more.' };
@@ -33,7 +35,7 @@ export class Store {
   undo(): { ok: true; files: string[] } | { ok: false; why: string } {
     const all = this.saves, s = all.at(-1); if (!s) return { ok: false, why: 'There is no save to undo.' }; const buf = (t: string | null) => (t === null ? null : Buffer.from(t, 'base64'));
     if (!this.safe(s.files.map(f => ({ file: f.file, isNew: f.before === null })))) return { ok: false, why: 'One of the files may not be changed any more.' };
-    const off = this.swap([...s.files].reverse().map(f => ({ file: f.file, from: buf(f.after), to: buf(f.before) }))); if (off) return { ok: false, why: `${off} changed after the save, so undoing it here could remove your work. Use Git or your editor to go back.` };
+    for (const f of s.files) if (f.before === null) this.gone.add(f.file); const off = this.swap([...s.files].reverse().map(f => ({ file: f.file, from: buf(f.after), to: buf(f.before) }))); if (off) return { ok: false, why: `${off} changed after the save, so undoing it here could remove your work. Use Git or your editor to go back.` };
     this.keep(all.slice(0, -1)); return { ok: true, files: s.files.map(f => path.relative(this.root, f.file)) };
   }
 }

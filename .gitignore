@@ -6,3 +6,7 @@ dist/
 .syzygy/
 syzygy-report/
 tmp-export-*/
+package/dist/
+package/LICENSE
+*.tgz
+package/test/made.json

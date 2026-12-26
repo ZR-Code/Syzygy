@@ -53,33 +53,54 @@ type Packed = Saved & { strength?: number }; type Alone = Partial<Record<Part, P
 /** Everything about an animation that isn't about the elements: what is saved to use again. */
 type Bundle = Packed & { exit?: true | Packed; trigger?: Trigger; given?: boolean; text?: By; beat?: number; chips?: FxId[]; also?: { by: By2; on: Packed; off?: Packed; press?: { on: Packed; off?: Packed } }; quiet?: State['quiet']; bare?: true };
 const SHELF = 'syzygy.animations';
+/** Styles that a moment of the animation sets. Empty ones are the element's own. */
+export type Look = Record<'transform' | 'clipPath' | 'boxShadow' | 'textShadow' | 'transformOrigin' | 'translate' | 'scale' | 'rotate' | 'opacity' | 'filter' | 'borderRadius' | 'backgroundColor' | 'color' | 'backgroundImage' | 'backgroundClip' | 'webkitTextFillColor', string>;
+const BARE: Look = { transform: '', clipPath: '', boxShadow: '', textShadow: '', transformOrigin: '', translate: '', scale: '', rotate: '', opacity: '', filter: '', borderRadius: '', backgroundColor: '', color: '', backgroundImage: '', backgroundClip: '', webkitTextFillColor: '' };
 type Drag = { id: number; from: Point; grip: LeadId; /** Setting the start, acting, setting a pose, changing one part while it plays, moving the pivot, or tilting it by hand. */ kind: 'set' | 'act' | 'pose' | 'live' | 'pin' | 'lean'; at: (x: number, y: number) => Point; samples: Sample[]; before: State; moved: boolean; way: number; /** Live: what the hand did, and when. */ track: { t: number; v: number }[]; /** The gradient when the drag began. */ color?: string; /** It is being recorded, although it was paused. */ wild?: boolean };
 
 /** Has this browser seen the first hint of Adjust? */
 const MET = 'syzygy.met';
 
 export class Session {
+  // Where it runs. The demo has marked parts and may change them. On a page that isn't ours, these are replaced.
+  /** What shows the state to the styles: which handle is held, and whether something is being chosen. */
+  root: HTMLElement = document.documentElement;
+  /** What the mouse is on. */
+  protected on5(e: Event): Element | null { return e.target instanceof Element ? e.target : null }
+  /** Everything here that can be picked, from the outside in. */
+  protected path(t: Element): HTMLElement[] { const all: HTMLElement[] = []; for (let e = t.closest<HTMLElement>(PIECE); e; e = e.parentElement?.closest<HTMLElement>(PIECE) ?? null) all.unshift(e); return all }
+  nameOf(e: HTMLElement): string { return e.dataset.piece! }
+  /** All that are called the same, as they are on the page. */
+  protected kin(name: string): HTMLElement[] { return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name) }
+  /** Puts a look on an element, or takes it off. */
+  protected wear(e: HTMLElement, look: Look | null) { Object.assign(e.style, look ?? BARE) }
+  /** From now on every movement of the mouse comes here. */
+  protected grab(t: Element, id: number) { t.setPointerCapture(id) }
+  /** What the label says while something is being chosen. */
+  protected tagOf(e: HTMLElement) { return this.nameOf(e) }
+  /** The one with the handles. */
+  protected mark5(e: HTMLElement, on: boolean) { e.classList.toggle('syz-live', on) }
   /** Nobody has added or copied anything here yet. */
-  fresh1 = (() => { try { return !localStorage.getItem(MET) } catch { return false } })();
+  fresh1 = (() => { try { return !shelf.OWN && !localStorage.getItem(MET) } catch { return false } })();
   /** From now on the hint is about the next things to do. */
   met = () => { if (!this.fresh1 || this.trial) return; this.fresh1 = false; try { localStorage.setItem(MET, '1') } catch { /* it is shown again */ } this.subs.forEach(f => f()) };
   state = EMPTY; saved = 0; trail: SVGPolylineElement | null = null; /** Follows time on the play bar. */ head: HTMLElement | null = null; /** Shows the value next to the hand. */ meter: HTMLElement | null = null; /** The outline with the handles. */ frame: HTMLElement | null = null; /** Shows the path while it is paused. */ way: SVGPolylineElement | null = null; last = '';
-  private el: HTMLElement | null = null; private past: { s: State; el: HTMLElement | null; main: HTMLElement | null }[] = []; private future: typeof this.past = [];
-  private subs = new Set<() => void>(); private raf = 0; /** Seconds into the animation. Below zero and past the end it rests. */ private time = 0; private drag: Drag | null = null;
-  private offs: (() => void)[] = []; private saver = 0;
+  protected el: HTMLElement | null = null; protected past: { s: State; el: HTMLElement | null; main: HTMLElement | null }[] = []; protected future: typeof this.past = [];
+  protected subs = new Set<() => void>(); protected raf = 0; /** Seconds into the animation. Below zero and past the end it rests. */ protected time = 0; protected drag: Drag | null = null;
+  protected offs: (() => void)[] = []; protected saver = 0;
 
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } };
   get = () => this.trial ?? this.state;
   /** What there really is, while something is only being tried. */
-  private trial: State | null = null;
+  protected trial: State | null = null;
   /** Shows an effect on the element without adding it. Null goes back to how it was. */
   taste = (id: FxId | Use | null) => {
     if (this.trial) { this.state = this.trial; this.trial = null; if (!id) { this.set({}); this.show() } } const s = this.state; if (id?.startsWith('use:')) { this.trial = s; this.use(id.slice(4)); return } if (!id || s.mode !== 'playing') return; if (this.has(id as FxId) || ['group', 'solo', 'code', 'saved', 'wrong', 'over', 'pivot', 'when', 'keep'].includes(id)) { this.show(); return }
     this.trial = s; this.add(id as FxId); if (this.state.at !== null) this.state = { ...this.state, at: null }; this.play(0);
   };
-  private set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
+  protected set(p: Partial<State>) { this.state = { ...this.state, ...p }; this.subs.forEach(f => f()) }
   // Animations with a name, to use on other elements. They stay in this browser.
-  named: ({ name: string } & Bundle)[] = (() => { try { const all = JSON.parse(localStorage.getItem(SHELF) ?? '[]'); return Array.isArray(all) ? all.filter(q => q?.name && q.take) : [] } catch { return [] } })();
+  named: ({ name: string } & Bundle)[] = (() => { if (shelf.OWN) return []; try { const all = JSON.parse(localStorage.getItem(SHELF) ?? '[]'); return Array.isArray(all) ? all.filter(q => q?.name && q.take) : [] } catch { return [] } })();
   private stock(all: typeof this.named) { try { localStorage.setItem(SHELF, JSON.stringify(all)); this.named = all; return true } catch { return false } }
   /** Saves this one under a name. One with that name is replaced. */
   keepAs = (name: string) => {
@@ -134,15 +155,16 @@ export class Session {
   /** Has it anything of its own? */
   private single(e: HTMLElement) { return PARTS.some(p => this.own(e, p)) }
   /** The handles go to another one of the group. */
-  private stand(el: HTMLElement) { this.el?.classList.remove('syz-live'); this.el = el; el.classList.add('syz-live'); this.set({ home: this.spotOf(el) }) }
+  protected stand(el: HTMLElement) { if (this.el) this.mark5(this.el, false); this.el = el; this.mark5(el, true); this.set({ home: this.spotOf(el) }) }
   /** Where it is on the page when nothing moves it. */
-  private spotOf(el: HTMLElement): Rect { return this.bare(el, () => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }) }
+  protected spotOf(el: HTMLElement): Rect { return this.bare(el, () => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }) }
   /** Looks at an element without what the animation does to it. */
-  private bare<T>(el: HTMLElement, f: () => T): T { const was = el.getAttribute('style'), worn = this.worn.has(el); if (worn) this.dress(el, null); const r = f(); if (worn) { el.setAttribute('style', was ?? ''); this.worn.add(el) } return r }
-  private owns = new WeakMap<HTMLElement, Own>();
+  protected bare<T>(el: HTMLElement, f: () => T): T { const was = el.getAttribute('style'), worn = this.worn.has(el); if (worn) this.dress(el, null); const r = f(); if (worn) { el.setAttribute('style', was ?? ''); this.worn.add(el) } return r }
+  protected get empty(): State { return { ...EMPTY, version: this.state.version, format: this.state.format } }
+  protected owns = new WeakMap<HTMLElement, Own>();
   private ownOf(el: HTMLElement): Own { let o = this.owns.get(el); if (!o) this.owns.set(el, (o = this.bare(el, () => this.looks(el)))); return o }
   /** The first one chosen, and the others. */
-  private main: HTMLElement | null = null;
+  protected main: HTMLElement | null = null;
   get chosen() { return this.main }
   /** Something on the page is being dragged. */
   get dragging() { return !!this.drag && (this.drag.moved || !!this.state.grip) }
@@ -154,11 +176,11 @@ export class Session {
   get tasting() { return !!this.trial }
   get members(): HTMLElement[] { return this.main ? [this.main, ...this.state.others] : [] }
   /** What it is called. Several with the same name are numbered as they are on the page. */
-  label = (e: HTMLElement) => { const n = e.dataset.piece!, same = [...document.querySelectorAll<HTMLElement>(PIECE)].filter(q => q.dataset.piece === n); return this.members.filter(q => q.dataset.piece === n).length > 1 ? `${n} ${same.indexOf(e) + 1}` : n };
+  label = (e: HTMLElement) => { const n = this.nameOf(e), same = this.kin(n); return this.members.filter(q => this.nameOf(q) === n).length > 1 ? `${n} ${same.indexOf(e) + 1}` : n };
   /** Those with something of their own, and the one that is getting it. */
   get singles() { return this.members.filter(e => e === this.state.who || this.single(e)) }
   /** What the handles are on. */
-  get called() { return this.el?.dataset.piece ?? this.state.name }
+  get called() { return this.el ? this.nameOf(this.el) : this.state.name }
   /** How many go before it. */
   private rank(e: HTMLElement) { const all = this.members, n = all.length, o = this.state.order; if (o === 'clicked') return Math.max(0, all.indexOf(e)); const i = [...all].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)).indexOf(e); return o === 'first' ? i : o === 'last' ? n - 1 - i : Math.abs(i - (n - 1) / 2) - (n % 2 ? 0 : 0.5) }
   private slot(e: HTMLElement, part = this.state.part) { return this.state.others.length && !returns(this.state.trigger) && FROM[part] === 'in' ? this.rank(e) * this.state.gap : 0 }
@@ -237,18 +259,19 @@ export class Session {
     if ('onpointerrawupdate' in window) on('pointerrawupdate' as 'pointermove', this.sample, { capture: true, passive: true });
     on('pointermove', e => { if (!('onpointerrawupdate' in window)) this.sample(e); this.move(e) });
     on('click', e => { if (this.swallow) { e.preventDefault(); e.stopPropagation(); this.swallow = false } }); on('dragstart', e => e.preventDefault());
-    on('dblclick', this.deeper); on('keydown', this.key); on('keyup', e => { this.keyed = false; if (e.key === 'Alt') { document.documentElement.classList.remove('picking'); if (this.state.hover) this.set({ hover: null }) } });
-    on('blur', e => { if (e.target !== window) return; this.held = this.keyed = false; document.documentElement.classList.remove('picking'); this.cancelDrag(); if (this.state.hover) this.set({ hover: null }) }); on('resize', () => this.measure());
+    on('dblclick', this.deeper); on('keydown', this.key); on('keyup', e => { this.keyed = false; if (e.key === 'Alt') { this.root.classList.remove('picking'); if (this.state.hover) this.set({ hover: null }) } });
+    on('blur', e => { if (e.target !== window) return; this.held = this.keyed = false; this.root.classList.remove('picking'); this.cancelDrag(); if (this.state.hover) this.set({ hover: null }) }); on('resize', () => this.measure());
     void this.tell(shelf.look()); const id = new URLSearchParams(location.search).get('take'); if (id) void this.load(id);
     return () => { this.offs.forEach(f => f()); this.offs = []; cancelAnimationFrame(this.raf); this.put(null); this.join2() };
   }
-  private swallow = false; private calm = 0;
+  protected swallow = false; private calm = 0;
   /** The click that follows a drag isn't meant for the page. */
   private ignoreClick(ms: number) { this.swallow = true; clearTimeout(this.calm); this.calm = window.setTimeout(() => { this.swallow = false }, ms) }
-  private worn = new Set<HTMLElement>();
-  private dress(e: HTMLElement, p: Partial<Pose> | null, color: string | null = null, wipe = this.state.wipe, own = this.state.own) {
-    const s = e.style, q = { ...NORMAL, ...p }, paint = own?.paint ?? 'backgroundColor', deep = q.rotateX || q.rotateY || q.skewX || q.skewY, wide = q.scale * (deep ? 1 : q.scaleX), tall = q.scale * (deep ? 1 : q.scaleY), [ox, oy] = this.state.origin; s.transform = deep ? inner(q) : ''; const text = own?.paint === 'color'; s.clipPath = q.reveal > NORMAL.reveal ? clip(q.reveal, wipe) : ''; s.boxShadow = q.shadow && !text ? shadow(q.shadow, { on: 'boxShadow', own: own?.shadow ?? '' }) : ''; s.textShadow = q.shadow && text ? shadow(q.shadow) : ''; s.transformOrigin = p && (ox !== 50 || oy !== 50) ? `${ox}% ${oy}%` : ''; s.translate = q.x || q.y ? `${q.x}px ${q.y}px` : ''; s.scale = wide === 1 && tall === 1 ? '' : wide === tall ? String(wide) : `${wide} ${tall}`; s.rotate = q.rotate ? `${q.rotate}deg` : ''; s.opacity = q.opacity === 1 ? '' : String(q.opacity);
-    s.filter = q.blur ? `blur(${q.blur}px)` : ''; s.borderRadius = q.radius < 0 ? '' : `${q.radius}px`; s.backgroundColor = s.color = s.backgroundImage = s.backgroundClip = s.webkitTextFillColor = ''; if (isFill(color)) { s.backgroundImage = css(color); if (text) { s.backgroundClip = 'text'; s.webkitTextFillColor = 'transparent' } } else if (color) s[paint] = color; if (p) this.worn.add(e); else this.worn.delete(e);
+  protected worn = new Set<HTMLElement>();
+  protected dress(e: HTMLElement, p: Partial<Pose> | null, color: string | null = null, wipe = this.state.wipe, own = this.state.own) {
+    if (!p) { this.wear(e, null); this.worn.delete(e); return }
+    const s: Look = { ...BARE }, q = { ...NORMAL, ...p }, paint = own?.paint ?? 'backgroundColor', deep = q.rotateX || q.rotateY || q.skewX || q.skewY, wide = q.scale * (deep ? 1 : q.scaleX), tall = q.scale * (deep ? 1 : q.scaleY), [ox, oy] = this.state.origin; if (deep) s.transform = inner(q); const text = own?.paint === 'color'; if (q.reveal > NORMAL.reveal) s.clipPath = clip(q.reveal, wipe); if (q.shadow && !text) s.boxShadow = shadow(q.shadow, { on: 'boxShadow', own: own?.shadow ?? '' }); if (q.shadow && text) s.textShadow = shadow(q.shadow); if (ox !== 50 || oy !== 50) s.transformOrigin = `${ox}% ${oy}%`; if (q.x || q.y) s.translate = `${q.x}px ${q.y}px`; if (wide !== 1 || tall !== 1) s.scale = wide === tall ? String(wide) : `${wide} ${tall}`; if (q.rotate) s.rotate = `${q.rotate}deg`; if (q.opacity !== 1) s.opacity = String(q.opacity);
+    if (q.blur) s.filter = `blur(${q.blur}px)`; if (q.radius >= 0) s.borderRadius = `${q.radius}px`; if (isFill(color)) { s.backgroundImage = css(color); if (text) { s.backgroundClip = 'text'; s.webkitTextFillColor = 'transparent' } } else if (color) s[paint] = color; this.wear(e, s); this.worn.add(e);
   }
   private put(p: (Point & Partial<Pose>) | null, color: string | null = null) { if (!this.el) return; this.sync(); for (const e of this.pieces.length ? this.pieces : [this.el]) this.dress(e, p, color); this.place({ ...NORMAL, ...p }) }
   /** The whole group at one moment of the one with the handles. When it plays, that is the time since its own turn, with its delay and repeats. */
@@ -277,10 +300,10 @@ export class Session {
   /** Draws the path, so it is clear what dragging changes. */
   private trace() { const h = this.state.home, s = this.spec; if (!this.way || !h || !s) return; const T = total(s), n = 80, pts = Array.from({ length: n + 1 }, (_, i) => pose(s, (i / n) * T)); this.way.setAttribute('points', pts.map(q => `${(h.x + h.w / 2 + q.x).toFixed(1)},${(h.y + h.h / 2 + q.y).toFixed(1)}`).join(' ')) }
   private mark(t: number) { if (this.head) this.head.style.left = `${Math.min(1, Math.max(0, this.toBar(t / total(this.spec!)))) * 100}%` }
-  private measure() { if (!this.el || this.drag) return; const s = this.el.style, was = [s.translate, s.scale, s.rotate]; s.translate = s.scale = s.rotate = ''; const r = this.el.getBoundingClientRect(); [s.translate, s.scale, s.rotate] = was; this.set({ home: { x: r.x, y: r.y, w: r.width, h: r.height } }) }
+  protected measure() { if (!this.el || this.drag) return; const s = this.el.style, was = [s.translate, s.scale, s.rotate]; s.translate = s.scale = s.rotate = ''; const r = this.el.getBoundingClientRect(); [s.translate, s.scale, s.rotate] = was; this.set({ home: { x: r.x, y: r.y, w: r.width, h: r.height } }) }
   /** The whole thing first. Inside what is selected already, one level deeper each time. */
-  private piece(t: EventTarget | null) {
-    if (!(t instanceof Element) || t.closest('[data-tool]')) return null; const all: HTMLElement[] = []; for (let e = t.closest<HTMLElement>(PIECE); e; e = e.parentElement?.closest<HTMLElement>(PIECE) ?? null) all.unshift(e);
+  protected piece(t: EventTarget | null) {
+    if (!(t instanceof Element) || t.closest('[data-tool]')) return null; const all = this.path(t);
     const i = this.el && this.state.mode !== 'idle' ? all.findLastIndex(e => e.contains(this.el)) : -1; return all[Math.min(all.length - 1, i + 1)] ?? null;
   }
   private inside(e: Point, p: Start) { const h = this.state.home; if (!h) return false; const a = (-p.rotate * Math.PI) / 180, m = this.middle(p), x = e.x - m.x, y = e.y - m.y; return Math.abs(x * Math.cos(a) - y * Math.sin(a)) <= Math.max(SMALL, h.w * p.scale * p.scaleX) / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) <= Math.max(SMALL, h.h * p.scale * p.scaleY) / 2 }
@@ -288,7 +311,7 @@ export class Session {
   /** The start is off the page, so there is nothing to grab there. */
   get away() { const h = this.state.home, o = this.state.start; if (!h) return false; const w = Math.min(innerWidth, h.x + o.x + h.w) - Math.max(0, h.x + o.x), v = Math.min(innerHeight, h.y + o.y + h.h) - Math.max(0, h.y + o.y); return w < 24 || v < 24 }
 
-  private remember(s = this.state) { if (this.trial) return; this.past.push({ s: { ...s, hover: null, landing: false, grip: null, open: null, mode: s.mode === 'choosing' ? 'idle' : s.mode }, el: this.el, main: this.main }); if (this.past.length > 100) this.past.shift(); this.future = [] }
+  protected remember(s = this.state) { if (this.trial) return; this.past.push({ s: { ...s, hover: null, landing: false, grip: null, open: null, mode: s.mode === 'choosing' ? 'idle' : s.mode }, el: this.el, main: this.main }); if (this.past.length > 100) this.past.shift(); this.future = [] }
   get canUndo() { return this.past.length > 0 }
   get canRedo() { return this.future.length > 0 }
   private restore(from: typeof this.past, to: typeof this.past) {
@@ -299,33 +322,33 @@ export class Session {
   }
   undo = () => this.restore(this.past, this.future);
   redo = () => this.restore(this.future, this.past);
-  private select(el: HTMLElement | null) { cancelAnimationFrame(this.raf); this.strip(true); this.put(null); this.join2(); this.el?.classList.remove('syz-live'); this.el = el; el?.classList.add('syz-live') }
+  protected select(el: HTMLElement | null) { cancelAnimationFrame(this.raf); this.strip(true); this.put(null); this.join2(); if (this.el) this.mark5(this.el, false); this.el = el; if (el) this.mark5(el, true) }
   /** Puts the element where the current step wants it. A start that fades in stays faintly visible while it waits. */
-  private show() { cancelAnimationFrame(this.raf); const s = this.state, m = s.mode; this.sync(); this.strip(m !== 'playing'); if (m === 'playing') { if (s.at === null) this.play(); else this.look() } else if (m === 'ready' || m === 'setting') this.put(this.waiting(), s.start.color ?? null); else this.put(null) }
+  protected show() { cancelAnimationFrame(this.raf); const s = this.state, m = s.mode; this.sync(); this.strip(m !== 'playing'); if (m === 'playing') { if (s.at === null) this.play(); else this.look() } else if (m === 'ready' || m === 'setting') this.put(this.waiting(), s.start.color ?? null); else this.put(null) }
   private waiting(): Pose { const { color, ...o } = this.state.start; return { ...NORMAL, ...Object.fromEntries(Object.entries(o).filter(q => q[1] !== undefined)), opacity: this.state.fade ? 0.4 : Math.max(0.4, o.opacity ?? 1), reveal: Math.min(75, o.reveal ?? NORMAL.reveal) } }
   /** Its colors, corners and shadow. The mouse is on it when it is chosen, so what it does under the mouse is left out: a copy beside it isn't hovered. */
-  private looks(el: HTMLElement): Own { if (!el.matches(':hover')) return this.styled(el, el); const copy = el.cloneNode(true) as HTMLElement; copy.style.position = 'absolute'; copy.style.visibility = 'hidden'; el.after(copy); try { return this.styled(copy, el) } finally { copy.remove() } }
-  private styled(of: HTMLElement, el: HTMLElement): Own { const c = getComputedStyle(of), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor', ...(c.boxShadow !== 'none' && { shadow: c.boxShadow }) } }
+  protected looks(el: HTMLElement): Own { if (!el.matches(':hover')) return this.styled(el, el); const copy = el.cloneNode(true) as HTMLElement; copy.style.position = 'absolute'; copy.style.visibility = 'hidden'; el.after(copy); try { return this.styled(copy, el) } finally { copy.remove() } }
+  protected styled(of: HTMLElement, el: HTMLElement): Own { const c = getComputedStyle(of), r = el.getBoundingClientRect(), hex = (v: string) => `#${(v.match(/[\d.]+/g) ?? ['0', '0', '0']).slice(0, 3).map(q => Math.round(+q).toString(16).padStart(2, '0')).join('')}`, clear = /transparent|, 0\)$/.test(c.backgroundColor) && c.backgroundImage === 'none'; return { radius: Math.round(Math.min(parseFloat(c.borderTopLeftRadius) || 0, r.height / 2)), color: hex(clear ? c.color : c.backgroundColor), paint: clear ? 'color' : 'backgroundColor', ...(c.boxShadow !== 'none' && { shadow: c.boxShadow }) } }
 
   /** The animations of the other elements. Nothing is lost by going to another one, or by closing. */
-  private shelf = new Map<HTMLElement, { s: State; el: HTMLElement }>();
+  protected shelf = new Map<HTMLElement, { s: State; el: HTMLElement }>();
   private shelve() { if (!this.main || !this.el) return; const s = this.state, keep = s.back ?? s; if (keep.take) this.shelf.set(this.main, { s: { ...keep, mode: 'playing', at: null, open: null, hover: null, grip: null, note: '', landing: false }, el: keep.who ?? this.main }); else this.shelf.delete(this.main) }
   /** The one on the shelf that this belongs to. */
   private kept4(t: Element | null) { for (const [main, q] of this.shelf) if (main !== this.main && t && [main, ...q.s.others].some(e => e.contains(t))) return { main, ...q }; return null }
   /** What has an animation already, by name. */
-  get shelved() { return [...this.shelf].map(([e, q]) => (q.s.others.length ? `${q.s.others.length + 1} × ${e.dataset.piece}` : e.dataset.piece!)) }
+  get shelved() { return [...this.shelf].map(([e, q]) => (q.s.others.length ? `${q.s.others.length + 1} × ${this.nameOf(e)}` : this.nameOf(e))) }
   /** Goes back to an element that has an animation. */
-  private resume(q: { main: HTMLElement; s: State; el: HTMLElement }) { this.remember(); this.shelve(); this.select(q.el); this.main = q.main; document.documentElement.classList.remove('picking'); this.state = { ...q.s, format: this.state.format }; this.set({ home: this.spotOf(q.el) }); this.show() }
+  protected resume(q: { main: HTMLElement; s: State; el: HTMLElement }) { this.remember(); this.shelve(); this.select(q.el); this.main = q.main; this.root.classList.remove('picking'); this.state = { ...q.s, format: this.state.format }; this.set({ home: this.spotOf(q.el) }); this.show() }
   /** What a click would go to: something that isn't part of this animation. */
-  private elsewhere(t: Element | null): HTMLElement | null { const s = this.state; if (!this.el || !(s.mode === 'playing' || s.mode === 'setting' || (s.mode === 'ready' && !this.away))) return null; const hit = this.piece(t); return hit && !this.members.some(e => e === hit || e.contains(t)) ? hit : null }
+  protected elsewhere(t: Element | null): HTMLElement | null { const s = this.state; if (!this.el || !(s.mode === 'playing' || s.mode === 'setting' || (s.mode === 'ready' && !this.away))) return null; const hit = this.piece(t); return hit && !this.members.some(e => e === hit || e.contains(t)) ? hit : null }
 
-  private pick(el: HTMLElement) {
-    this.remember(); this.shelve(); const version = this.state.version; this.select(el); this.main = el; this.owns.set(el, this.looks(el)); document.documentElement.classList.remove('picking'); const r = el.getBoundingClientRect();
-    this.state = { ...EMPTY, version, format: this.state.format, mode: 'setting', own: this.ownOf(el), name: el.dataset.piece!, home: { x: r.x, y: r.y, w: r.width, h: r.height } }; this.set({}); this.show();
+  protected pick(el: HTMLElement) {
+    this.remember(); this.shelve(); const version = this.state.version; this.select(el); this.main = el; this.owns.set(el, this.looks(el)); this.root.classList.remove('picking'); const r = el.getBoundingClientRect();
+    this.state = { ...EMPTY, version, format: this.state.format, mode: 'setting', own: this.ownOf(el), name: this.nameOf(el), home: { x: r.x, y: r.y, w: r.width, h: r.height } }; this.set({}); this.show();
   }
 
   /** A double click selects what is inside. */
-  private deeper = (e: MouseEvent) => { if (this.state.mode !== 'setting' || !this.el?.contains(e.target as Node)) return; e.preventDefault(); const el = this.piece(e.target); if (el && el !== this.el) this.pick(el) };
+  protected deeper = (e: MouseEvent) => { if (this.state.mode !== 'setting' || !this.el?.contains(this.on5(e))) return; e.preventDefault(); const el = this.piece(this.on5(e)); if (el && el !== this.el) this.pick(el) };
 
   /** Turns pointer positions into what the grip changes: an offset, a size (both as units from normal) or an angle. The pointer stays on the handle. */
   private reader(grip: LeadId, handle: string, from: Point, p: Start): Drag['at'] {
@@ -339,9 +362,9 @@ export class Session {
     const angle = (x: number, y: number) => (Math.atan2(y - c.y, x - c.x) * 180) / Math.PI; let was = angle(from.x, from.y), sum = p.rotate; return (x, y) => { const a = angle(x, y); let d = a - was; d -= Math.round(d / 360) * 360; was = a; sum += d; return { x: toPull('rotate', sum), y: 0 } };
   }
 
-  private down = (e: PointerEvent) => {
-    if (this.trying && e.button === 0 && e.target instanceof Element && this.members.some(q => q.contains(e.target as Node))) { e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; this.held = true; this.mouse = { at: { x: e.clientX, y: e.clientY }, over: e.target, touch: e.pointerType === 'touch' }; return }
-    if (e.button !== 0 || this.drag) return; const t = e.target instanceof Element ? e.target : null, handle = t?.closest<HTMLElement>('[data-handle]')?.dataset.handle; if (!handle && t?.closest('[data-tool]')) return;
+  protected down = (e: PointerEvent) => {
+    if (this.trying && e.button === 0 && this.members.some(q => q.contains(this.on5(e)))) { e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; this.held = true; this.mouse = { at: { x: e.clientX, y: e.clientY }, over: this.on5(e), touch: e.pointerType === 'touch' }; return }
+    if (e.button !== 0 || this.drag) return; const t = this.on5(e), handle = t?.closest<HTMLElement>('[data-handle]')?.dataset.handle; if (!handle && t?.closest('[data-tool]')) return;
     const p = { x: e.clientX, y: e.clientY }, hit = this.piece(t); let s = this.state; const grip: LeadId = handle ? (handle === 'turn' ? 'rotate' : handle === 'e' ? 'scaleX' : handle === 's' ? 'scaleY' : 'scale') : 'move', lean = !handle && s.mode === 'playing' && this.drags && !!this.el && !!t && this.el.contains(t);
     if (s.open === 'solo' && !handle) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); const el = this.members.find(q => q.contains(t)); if (el) this.solo(el); return }
     if (s.open === 'group' && s.joining) { e.preventDefault(); e.stopPropagation(); this.ignoreClick(400); const el = this.friend(t); if (el) this.together(el); return }
@@ -356,7 +379,7 @@ export class Session {
     if (handle === 'pivot' || lean) {
       // The pivot, or the element itself while its tilt or skew is open. It stops there first, so it can be seen.
       e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; const from = this.state; if (s.at === null) { this.goTo(handle ? this.nearest() : this.moment); s = this.state } const o = s.origin, h = s.home!;
-      try { (t as HTMLElement).setPointerCapture(e.pointerId) } catch { /* not needed for mice */ }
+      try { this.grab(t!, e.pointerId) } catch { /* not needed for mice */ }
       this.drag = { id: e.pointerId, from: p, grip: 'move', kind: handle ? 'pin' : 'lean', at: handle ? (x, y) => ({ x: o[0] + ((x - p.x) / h.w) * 100, y: o[1] + ((y - p.y) / h.h) * 100 }) : (x, y) => ({ x: x - p.x, y: y - p.y }), samples: [], before: from.at === null ? { ...from } : s, moved: false, way: 0, track: [], ...(s.open === 'color' && { color: this.value('color') as string }) }; return;
     }
     e.preventDefault(); e.stopPropagation(); clearTimeout(this.calm); this.swallow = true; const adjusting = s.mode === 'playing', before = s;
@@ -368,7 +391,7 @@ export class Session {
     } const starting = adjusting && s.at === 0;
     const kind: Drag['kind'] = s.mode === 'setting' || (starting && grip === 'move') ? 'set' : !adjusting ? 'act' : s.at === null ? 'live' : 'pose';
     if (kind !== 'live') cancelAnimationFrame(this.raf); const { color: _, ...here } = pose(this.spec ?? this.still, Math.min(this.spec ? total(this.spec) : 0, Math.max(0, this.time))), now: Start = adjusting ? here : s.start, at = this.reader(grip, handle ?? '', p, now), first = at(p.x, p.y);
-    try { (t as HTMLElement).setPointerCapture(e.pointerId) } catch { /* not needed for mice */ }
+    try { this.grab(t!, e.pointerId) } catch { /* not needed for mice */ }
     this.drag = { id: e.pointerId, from: p, grip, kind, at, samples: [{ t: e.timeStamp, ...first }], before, moved: false, way: 0, track: [] };
     this.trail?.setAttribute('points', ''); this.point(e); if (kind === 'act') this.put(this.waiting(), s.start.color ?? null); if (grip !== 'move') this.say(grip, now[grip]); this.set({ ...(kind === 'live' && { mode: 'live' as Mode }), hover: null, note: '', grip });
   };
@@ -377,7 +400,7 @@ export class Session {
 
   /** The button isn't down any more, but nobody said so: it was let go where the page can't see it. */
   private lost(e: PointerEvent) { return e.type !== 'pointerup' && !(e.buttons & 1) }
-  private sample = (e: PointerEvent) => {
+  protected sample = (e: PointerEvent) => {
     const d = this.drag; if (!d || d.id !== e.pointerId || !d.samples.length || this.lost(e)) return; const all = e.getCoalescedEvents?.() ?? [];
     for (const q of all.length ? all : [e]) { const l = d.samples[d.samples.length - 1]; if (q.timeStamp < l.t) continue; const v = d.at(q.clientX, q.clientY); d.way += Math.hypot(v.x - l.x, v.y - l.y); d.samples.push({ t: q.timeStamp, ...v }) }
   };
@@ -405,8 +428,8 @@ export class Session {
   private point(e: PointerEvent) { if (this.meter) this.meter.style.translate = `${e.clientX + 20}px ${e.clientY - 34}px` }
   private say(id: LayerId, v: number) { if (this.meter) this.meter.textContent = id === 'rotate' ? `${Math.round(v)}°` : `${id === 'scaleX' ? '↔ ' : id === 'scaleY' ? '↕ ' : ''}${Math.round(v * 100)}%` }
 
-  private move = (e: PointerEvent) => {
-    this.mouse = { at: { x: e.clientX, y: e.clientY }, over: e.target instanceof Element ? e.target : null, touch: e.pointerType === 'touch' }; this.point(e); const d = this.drag, s = this.state, p = { x: e.clientX, y: e.clientY };
+  protected move = (e: PointerEvent) => {
+    this.mouse = { at: { x: e.clientX, y: e.clientY }, over: this.on5(e), touch: e.pointerType === 'touch' }; this.point(e); const d = this.drag, s = this.state, p = { x: e.clientX, y: e.clientY };
     if (d && d.id === e.pointerId) {
       if (this.lost(e)) return this.up(e);
       if (!d.moved) { if (Math.hypot(p.x - d.from.x, p.y - d.from.y) <= 3) return; d.moved = true; if (d.kind === 'act') this.set({ mode: 'acting' }) }
@@ -424,10 +447,10 @@ export class Session {
       if (d.grip === 'move') { const h = s.home!; this.trail?.setAttribute('points', d.samples.map(q => `${(h.x + h.w / 2 + q.x).toFixed(1)},${(h.y + h.h / 2 + q.y).toFixed(1)}`).join(' ')) } else this.say(d.grip, toValue(d.grip, v.x));
       return;
     }
-    const choosing = e.altKey || s.mode === 'choosing' || (s.open === 'group' && s.joining) || s.open === 'solo'; document.documentElement.classList.toggle('picking', choosing);
-    if (choosing) { const el = s.open === 'solo' ? this.members.find(q => q.contains(e.target as Node)) ?? null : s.open === 'group' && s.joining ? this.friend(e.target) : this.piece(e.target), r = el?.getBoundingClientRect(); if (el && r && (el !== this.el || s.open === 'solo')) { this.set({ hover: { name: el.dataset.piece!, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return } }
-    const next = !d && !(e.buttons & 1) && e.target instanceof Element ? this.elsewhere(e.target) : null;
-    if (next) { const q = this.kept4(e.target as Element), r = (q?.main ?? next).getBoundingClientRect(), name = q ? `${q.main.dataset.piece}, animated` : next.dataset.piece!; if (s.hover?.name !== name || s.hover.rect.x !== r.x || s.hover.rect.y !== r.y) this.set({ hover: { name, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return }
+    const choosing = e.altKey || s.mode === 'choosing' || (s.open === 'group' && s.joining) || s.open === 'solo'; this.root.classList.toggle('picking', choosing);
+    if (choosing) { const el = s.open === 'solo' ? this.members.find(q => q.contains(this.on5(e))) ?? null : s.open === 'group' && s.joining ? this.friend(this.on5(e)) : this.piece(this.on5(e)), r = el?.getBoundingClientRect(); if (el && r && (el !== this.el || s.open === 'solo')) { this.set({ hover: { name: this.tagOf(el), rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return } }
+    const next = !d && !(e.buttons & 1) ? this.elsewhere(this.on5(e)) : null;
+    if (next) { const q = this.kept4(this.on5(e)), r = (q?.main ?? next).getBoundingClientRect(), name = q ? `${this.nameOf(q.main)}, animated` : this.tagOf(next); if (s.hover?.name !== name || s.hover.rect.x !== r.x || s.hover.rect.y !== r.y) this.set({ hover: { name, rect: { x: r.x, y: r.y, w: r.width, h: r.height } } }); return }
     if (s.hover) this.set({ hover: null });
   };
 
@@ -436,8 +459,8 @@ export class Session {
   /** The same for size and angle, where a full turn counts too. A handle is hard to bring back exactly, so this is generous. Gives where it lands, in units. */
   private back(id: LayerId, v: Sample[]): number | null { const e = v[v.length - 1].x, goal = id === 'rotate' ? Math.round(e / TURN) * TURN : 0; let reach = 0; for (const q of v) reach = Math.max(reach, Math.abs(q.x - goal)); return Math.abs(e - goal) <= Math.min(30, reach * 0.35) ? goal : null }
 
-  private going: { to: () => void; from: Point } | null = null;
-  private up = (e: PointerEvent) => {
+  protected going: { to: () => void; from: Point } | null = null;
+  protected up = (e: PointerEvent) => {
     if (this.held) { this.held = false; this.ignoreClick(60); return }
     const g = this.going; if (g) { this.going = null; e.stopPropagation(); this.ignoreClick(60); if (Math.hypot(e.clientX - g.from.x, e.clientY - g.from.y) <= 4) g.to(); return }
     const d = this.drag; if (!d || d.id !== e.pointerId) return; e.stopPropagation(); this.ignoreClick(60); if (d.kind === 'pin' || d.kind === 'lean') { this.drag = null; if (d.moved) { this.remember(d.before); this.save() } this.set({}); this.show(); return } this.sample(e); const l = d.samples[d.samples.length - 1]; if (e.timeStamp > l.t && !this.lost(e)) d.samples.push({ t: e.timeStamp, x: l.x, y: l.y });
@@ -663,7 +686,7 @@ export class Session {
     if (this.state.mode !== 'playing' || trigger === this.state.trigger || (this.state.also && returns(trigger))) return; this.remember(); this.side('in'); this.set({ trigger, ...this.ungiven, open: 'when' }); const s = this.state;
     if (!s.leaves && (trigger === 'open' || (returns(trigger) && [null, ...this.singles].some(e => goes(this.specOf(e, 'in')!))))) this.set({ leaves: true, given: true }); this.show(); this.save();
   };
-  open = (id: FxId | null) => { const s = this.state; if (s.mode !== 'playing') return; document.documentElement.classList.remove('picking'); if (id === 'group') this.solo(null); if ((id === 'hover' || id === 'press') && partOf(s.part) !== id) this.side(OF[id][0]); if ((id === 'group' || id === 'solo' || id === 'when' || id === 'hover' || id === 'press') && this.state.at !== null) this.toggle(); this.set({ open: id, hover: null, note: '', code: id === 'code', joining: id === 'group' && !s.others.length }); const tries = (q: FxId | null) => q === 'when' || q === 'hover' || q === 'press'; if (tries(id) || tries(s.open)) this.show() };
+  open = (id: FxId | null) => { const s = this.state; if (s.mode !== 'playing') return; this.root.classList.remove('picking'); if (id === 'group') this.solo(null); if ((id === 'hover' || id === 'press') && partOf(s.part) !== id) this.side(OF[id][0]); if ((id === 'group' || id === 'solo' || id === 'when' || id === 'hover' || id === 'press') && this.state.at !== null) this.toggle(); this.set({ open: id, hover: null, note: '', code: id === 'code', joining: id === 'group' && !s.others.length }); const tries = (q: FxId | null) => q === 'when' || q === 'hover' || q === 'press'; if (tries(id) || tries(s.open)) this.show() };
   invite = (joining: boolean) => this.set({ joining, hover: null });
   /** The moment a control changes. */
   get moment(): At { return this.state.at ?? (this.state.part === 'in' ? 0 : 'end') }
@@ -696,23 +719,23 @@ export class Session {
   write = (p: { format?: number; code?: boolean }) => this.set(p);
   /** What a click would add: the outermost thing that isn't already part of this. */
   private friend(t: EventTarget | null): HTMLElement | null {
-    if (!(t instanceof Element) || t.closest('[data-tool]') || !this.el) return null; const all: HTMLElement[] = []; for (let e = t.closest<HTMLElement>(PIECE); e; e = e.parentElement?.closest<HTMLElement>(PIECE) ?? null) all.unshift(e);
+    if (!(t instanceof Element) || t.closest('[data-tool]') || !this.el) return null; const all = this.path(t);
     const { others } = this.state, had = all.find(e => others.includes(e)); return had ?? all.find(e => this.members.every(q => !e.contains(q) && !q.contains(e))) ?? null;
   }
   private together(el: HTMLElement) { const s = this.state; this.remember(); this.set({ others: s.others.includes(el) ? s.others.filter(q => q !== el) : [...s.others, el], plans: s.plans.filter(q => q.who !== el), hover: null }); if (!this.members.includes(this.el!)) this.stand(this.main!); this.strip(); this.play(); this.save() }
   /** The ones called the same, such as the other items of a menu. */
-  get alike() { return !this.main || this.state.text ? [] : [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e !== this.main && e.dataset.piece === this.state.name && !this.state.others.includes(e)) }
+  get alike(): HTMLElement[] { return !this.main || this.state.text ? [] : this.kin(this.state.name).filter(e => e !== this.main && !this.state.others.includes(e)) }
   addAlike = () => { const more = this.alike; if (!more.length) return; this.remember(); this.set({ others: [...this.state.others, ...more], order: 'first', joining: false, hover: null }); this.open('group'); this.play(); this.save() };
   spread = (gap: number) => { this.set({ gap }); this.save() };
   /** Who goes first. It plays again, to show it. */
   sort = (order: Order) => { this.remember(); this.set({ order }); this.replay(); this.save() };
-  private cancelDrag() { const d = this.drag; if (!d) return false; this.drag = null; this.ignoreClick(400); this.state = { ...d.before, landing: false, grip: null }; this.set({}); this.show(); return true }
-  escape = () => { const s = this.state; if (this.cancelDrag() || s.mode === 'idle') return; if (s.open) return this.open(null); if (s.mode === 'choosing') { this.set({ mode: 'idle', hover: null }); document.documentElement.classList.remove('picking'); return }
+  protected cancelDrag() { const d = this.drag; if (!d) return false; this.drag = null; this.ignoreClick(400); this.state = { ...d.before, landing: false, grip: null }; this.set({}); this.show(); return true }
+  escape = () => { const s = this.state; if (this.cancelDrag() || s.mode === 'idle') return; if (s.open) return this.open(null); if (s.mode === 'choosing') { this.set({ mode: 'idle', hover: null }); this.root.classList.remove('picking'); return }
     // Backing out of a new take or start keeps the animation there already is.
     if (s.back) { this.state = s.back; this.set({ note: '' }); this.show(); return } this.close() };
   close = () => { if (this.drag || this.state.mode === 'idle') return; if (this.state.take) this.met(); this.remember(this.state.back ?? this.state); this.shelve(); this.select(null); this.main = null; this.state = { ...EMPTY, version: this.state.version, format: this.state.format }; this.set({}) };
   /** Takes the whole animation away and begins again with the same element. */
-  over = () => { const el = this.main; if (!el || this.state.mode !== 'playing') return; this.remember(); const { version, format } = this.state; this.shelf.delete(el); this.select(el); this.state = { ...EMPTY, version, format, mode: 'setting', own: this.ownOf(el), name: el.dataset.piece!, home: this.spotOf(el) }; this.set({}); this.show() };
+  over = () => { const el = this.main; if (!el || this.state.mode !== 'playing') return; this.remember(); const { version, format } = this.state; this.shelf.delete(el); this.select(el); this.state = { ...EMPTY, version, format, mode: 'setting', own: this.ownOf(el), name: this.nameOf(el), home: this.spotOf(el) }; this.set({}); this.show() };
   /** From now on a click chooses what to animate. */
   animate = () => { if (this.state.mode === 'idle') this.set({ mode: 'choosing' }); else if (this.state.mode === 'choosing') this.escape() };
   private snapshot() { const s = this.state; return s.back ?? (s.mode === 'playing' ? { ...s, hover: null, note: '', open: null } : null) }
@@ -742,19 +765,19 @@ export class Session {
   };
   bouncy = (bounce: number) => { this.set({ bounce }); if (this.state.at !== null) this.look(); this.save() };
 
-  private key = (e: KeyboardEvent) => {
-    if ((e.target as Element).closest?.('[data-typing]') && !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input:not([type=color]):not([type=range])'))) return; // undo works everywhere, except while typing
-    if (e.key === 'Alt') { document.documentElement.classList.add('picking'); e.preventDefault(); return }
+  protected key = (e: KeyboardEvent) => {
+    if (this.on5(e)?.closest('[data-typing]') && !((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !this.on5(e)?.matches('input:not([type=color]):not([type=range])'))) return; // undo works everywhere, except while typing
+    if (e.key === 'Alt') { this.root.classList.add('picking'); e.preventDefault(); return }
     const k = e.key.toLowerCase(), s = this.state;
     if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return }
-    if (e.metaKey || e.ctrlKey) return; if (this.trying && (k === 'enter' || k === ' ') && this.members.some(q => q.contains(e.target as Node))) { this.keyed = true; e.preventDefault(); return }
-    if (k === 'escape') this.escape(); else if (k === 'enter' && s.mode === 'setting') { if ((e.target as Element).closest?.('.dock button')) return; if (s.back) this.toAdjust(); else this.toPerform() } else if (k === ' ' && s.mode === 'playing' && !(e.target as Element).closest?.('.dock button, .dock input')) this.toggle(); else if (k === 'backspace' || k === 'delete') this.drop(); else if (k === '1') this.choose('clean'); else if (k === '2') this.choose('close'); else if (k === '3') this.choose('snappy'); else if (k === 'r') this.toPerform(); else if (k === 'p') this.keepPauses(!s.pauses); else return; e.preventDefault();
+    if (e.metaKey || e.ctrlKey) return; if (this.trying && (k === 'enter' || k === ' ') && this.members.some(q => q.contains(this.on5(e)))) { this.keyed = true; e.preventDefault(); return }
+    if (k === 'escape') this.escape(); else if (k === 'enter' && s.mode === 'setting') { if (this.on5(e)?.closest('.dock button')) return; if (s.back) this.toAdjust(); else this.toPerform() } else if (k === ' ' && s.mode === 'playing' && !this.on5(e)?.closest('.dock button, .dock input')) this.toggle(); else if (k === 'backspace' || k === 'delete') this.drop(); else if (k === '1') this.choose('clean'); else if (k === '2') this.choose('close'); else if (k === '3') this.choose('snappy'); else if (k === 'r') this.toPerform(); else if (k === 'p') this.keepPauses(!s.pauses); else return; e.preventDefault();
   };
 
   /** Plays over and over, with a short rest at each end. While a handle is held it runs at the pace of the hand, and past the end for as long as the hand goes on. */
   /** While its control is open it waits for the real thing, so it can be tried on the page. */
   get trying() { const s = this.state; return s.mode === 'playing' && (s.open === 'when' ? s.trigger !== 'load' || !!s.also : s.open === 'hover' || s.open === 'press') && !this.trial }
-  /** `area` notices the mouse. For text that is all of it, and the words follow after their wait. */ private runs = new Map<HTMLElement, { run: Runner; home: Rect; roams: boolean; on: boolean; area: HTMLElement; wait: number }>(); private mouse: { at: Point; over: Element | null; touch?: boolean } = { at: { x: -1, y: -1 }, over: null }; private held = false; /** Enter or Space is down. */ private keyed = false;
+  /** `area` notices the mouse. For text that is all of it, and the words follow after their wait. */ private runs = new Map<HTMLElement, { run: Runner; home: Rect; roams: boolean; on: boolean; area: HTMLElement; wait: number }>(); protected mouse: { at: Point; over: Element | null; touch?: boolean } = { at: { x: -1, y: -1 }, over: null }; protected held = false; /** Enter or Space is down. */ protected keyed = false;
   /** A finger is no mouse, and focus from the keyboard counts as one. */
   private hovers(e: HTMLElement, box: boolean, h: Rect) { const { at: m, over, touch } = this.mouse, f = document.activeElement; return (!touch && !over?.closest('[data-tool]') && (e.contains(over) || (box && m.x >= h.x && m.x <= h.x + h.w && m.y >= h.y && m.y <= h.y + h.h))) || (!!f && e.contains(f) && f.matches(':focus-visible')) }
   private presses(e: HTMLElement, was: boolean) { return (this.held && (was || e.contains(this.mouse.over))) || (this.keyed && e.contains(document.activeElement)) }
@@ -820,14 +843,14 @@ export class Session {
   private bundle(): Bundle { const s = this.state; return { ...this.pack(this.planFor(null, 'in')), ...(s.leaves && { exit: this.own(null, 'out') ? this.pack(this.planFor(null, 'out')) : true as const }), ...(s.trigger !== 'load' && { trigger: s.trigger, ...(s.given && { given: true }) }), ...(s.also && { also: s.also === 'both' ? { by: 'hover' as const, ...this.packed('hover'), press: this.packed('press') } : { by: s.also, ...this.packed(s.also) } }), ...((s.quiet.hover || s.quiet.press) && { quiet: s.quiet }), ...(s.bare && { bare: true as const }), ...(s.text && { text: s.text, beat: s.beat }), ...(s.chips.length && { chips: s.chips }), ...((s.origin[0] !== 50 || s.origin[1] !== 50) && { origin: s.origin }) } as Bundle }
   /** The other way round. */
   private opened(t: Bundle) { const plan = this.unpack(t), out = t.exit && t.exit !== true ? this.unpack(t.exit) : null, [on, off, down, up] = [t.also, t.also?.press].flatMap(q => [q?.on, q?.off]).map(q => (q ? this.unpack(q) : null)), by = t.also?.by, [a, z] = OF[by ?? 'hover'], kept = ([['out', out], [a, on], [z, off], ['down', down], ['up', up]] as const).flatMap(([part, plan]): Kept[] => (plan ? [{ who: null, part, plan, twin: null }] : [])); const bare = !!t.bare && !!on; if (bare && plan) kept.splice(kept.findIndex(q => q.part === a), 1, { who: null, part: 'in', plan, twin: null }); /* there the hover or the press comes first */ return plan && { ...(bare ? on! : plan), text: t.text ?? null, beat: t.beat ?? EMPTY.beat, trigger: t.trigger ?? 'load' as const, given: !!t.given, leaves: !!t.exit, also: on && by ? (down ? 'both' as const : by) : null, quiet: t.quiet ?? {}, bare, part: bare ? a : 'in' as Part, who: null, twin: null, plans: kept, chips: t.chips ?? [], origin: t.origin ?? EMPTY.origin } }
-  private save(wait = 500) { if (this.trial) return; clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.tell(shelf.put({ id: s.id, name: s.name, home: this.main && this.main !== this.el ? this.spotOf(this.main) : s.home, ...this.bundle(), ...(this.main && this.single(this.main) && { alone: this.alone(this.main) }), wrong: s.wrong, own: this.main ? this.ownOf(this.main) : s.own, ...(s.others.length && { gap: s.gap, ...(s.order !== 'clicked' && { order: s.order }), others: s.others.map(e => { const r = this.spotOf(e); return { name: e.dataset.piece, home: { x: r.x, y: r.y }, ...(this.single(e) && { alone: this.alone(e) }) } }) }) })) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
+  protected save(wait = 500) { if (this.trial) return; clearTimeout(this.saver); const go = () => { const s = this.state; if (s.take) void this.tell(shelf.put({ id: s.id, name: s.name, home: this.main && this.main !== this.el ? this.spotOf(this.main) : s.home, ...this.bundle(), ...(this.main && this.single(this.main) && { alone: this.alone(this.main) }), wrong: s.wrong, own: this.main ? this.ownOf(this.main) : s.own, ...(s.others.length && { gap: s.gap, ...(s.order !== 'clicked' && { order: s.order }), others: s.others.map(e => { const r = this.spotOf(e); return { name: this.nameOf(e), home: { x: r.x, y: r.y }, ...(this.single(e) && { alone: this.alone(e) }) } }) }) })) }; if (wait) this.saver = window.setTimeout(go, wait); else go() }
   /** Opens a saved take, from `?take=its-name`. Changing it saves a new one, so the old one stays as it was. */
   load = async (id: string) => {
     const t = await shelf.get<Bundle & { name: string; home: Rect; wrong?: boolean; gap?: number; order?: Order; alone?: Alone; others?: { name: string; home: Point; alone?: Alone }[] }>(id); if (!t) return; const plan = this.opened(t); if (!plan || this.state.mode !== 'idle') return;
-    const find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return [...document.querySelectorAll<HTMLElement>(PIECE)].filter(e => e.dataset.piece === name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
+    const find = (name: string, at: Point) => { const far = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return Math.hypot(b.x - at.x, b.y - at.y) }; return this.kin(name).sort((a, b) => far(a) - far(b))[0] }, el = find(t.name, t.home); if (!el) return;
     await document.fonts.ready; this.select(el); this.main = el; if (t.own) this.owns.set(el, t.own); const b = el.getBoundingClientRect(), friends = (t.others ?? []).map(o => ({ el: find(o.name, o.home), alone: o.alone })).filter((o, i, a) => o.el && o.el !== el && a.findIndex(q => q.el === o.el) === i), kept = [{ el, alone: t.alone }, ...friends].flatMap(o => PARTS.flatMap((part): Kept[] => { const p = o.alone?.[part] ?? (plan.also === 'press' && partOf(part) === 'press' ? o.alone?.[part === 'down' ? 'on' : 'off'] : undefined) /* how a press was saved before */, mine = p ? this.unpack(p) : null; return mine && !(plan.also === 'press' && partOf(part) === 'hover') ? [{ who: o.el, part, plan: mine, twin: null }] : [] })); this.state = { ...EMPTY, mode: 'playing', name: t.name, home: { x: b.x, y: b.y, w: b.width, h: b.height }, ...plan, plans: [...plan.plans, ...kept], order: t.order ?? 'clicked', wrong: !!t.wrong, own: this.ownOf(el), gap: t.gap ?? EMPTY.gap, others: friends.map(o => o.el), id: `${id.slice(0, 40)}-${Math.random().toString(36).slice(2, 6)}` }; this.set({}); this.show();
   };
   /** Is there something inside that can be picked too? */
-  get inner() { return !!this.el?.querySelector(PIECE) }
+  get inner(): boolean { return !!this.el?.querySelector(PIECE) }
   forget = () => { this.last = ''; return this.tell(shelf.clear()) };
 }
