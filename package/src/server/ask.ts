@@ -9,7 +9,7 @@ export type Facts = {
   transform: boolean; translate: boolean; turned: boolean; /** Its transform changes when it is hovered or pressed. */ shifts: boolean; /** A CSS transition runs on its transform, or did until another rule ended it. */ eases: boolean; /** A rule that is overruled now moved it, or will. */ appears: boolean;
   /** Something around it is scaled or turned. */ warped: boolean;
 };
-export type Ask = { /** Null when nothing says where it comes from. */ place: Place | null; /** The nearest place around it. */ near: Place | null; name: string; spec: Spec; facts: Facts };
+export type Ask = { /** Null when nothing says where it comes from. */ place: Place | null; /** The nearest place around it. */ near: Place | null; /** Only when nothing is around it, such as in a popup a package puts at the end of the page: the first place inside it. */ inner: Place | null; name: string; spec: Spec; facts: Facts };
 
 const num = (v: unknown, lim = 1e5): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim, list = (v: unknown, n = 400): v is unknown[] => Array.isArray(v) && v.length <= n;
 const ease = (v: unknown): Bezier | null => (list(v, 4) && v.length === 4 && v.every(q => num(q, 100)) ? [...v] as Bezier : null);
@@ -29,5 +29,5 @@ export function specOf(v: any): Spec | null {
 const words = (v: unknown) => (list(v) ? v.filter((q): q is string => typeof q === 'string').map(q => q.slice(0, 200)) : []);
 export function askOf(v: any): Ask | null {
   const spec = specOf(v?.spec), f = v?.facts; if (!spec || !f || !num(f.count) || typeof f.tag !== 'string') return null;
-  return { place: hear(v.place), near: hear(v.near), name: String(v.name ?? 'Element').replace(/[^\p{L}\p{N} _-]/gu, ' ').trim().slice(0, 60) || 'Element', spec, facts: { count: f.count, tag: f.tag.toLowerCase().replace(/[^a-z0-9]/g, ''), display: String(f.display ?? ''), classes: words(f.classes), animations: words(f.animations), later: words(f.later), transform: !!f.transform, translate: !!f.translate, turned: !!f.turned, shifts: !!f.shifts, eases: !!f.eases, appears: !!f.appears, warped: !!f.warped } };
+  return { place: hear(v.place), near: hear(v.near), inner: hear(v.inner), name: String(v.name ?? 'Element').replace(/[^\p{L}\p{N} _-]/gu, ' ').trim().slice(0, 60) || 'Element', spec, facts: { count: f.count, tag: f.tag.toLowerCase().replace(/[^a-z0-9]/g, ''), display: String(f.display ?? ''), classes: words(f.classes), animations: words(f.animations), later: words(f.later), transform: !!f.transform, translate: !!f.translate, turned: !!f.turned, shifts: !!f.shifts, eases: !!f.eases, appears: !!f.appears, warped: !!f.warped } };
 }

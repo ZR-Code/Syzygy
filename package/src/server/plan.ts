@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { File } from '@babel/types';
 import { toCss, toNote } from '../../../src/engine/export.ts';
 import type { Ask } from './ask.ts';
-import { elementAt, importsOf, isCode, nameOf, read, rootOf, walk, type Found, type Node } from './ast.ts';
+import { elementAt, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, type Found, type Node } from './ast.ts';
 import { apply, diff, type Edit, type Line } from './edit.ts';
 import { addClass, styleOf, written, type Resolve } from './looks.ts';
 import { allowed, sources, type Project } from './project.ts';
@@ -34,9 +34,9 @@ const WORD: Record<string, string> = { a: 'link', p: 'text', span: 'label', ul: 
 const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z\d]+/g, ' ').trim().toLowerCase();
 
 export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
-  const { place, near, facts, spec } = ask, { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
+  const { place, near, facts, spec } = ask, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
   try {
-    if (!place) return no(near ? 'This element is drawn by an installed package or written in as finished HTML, so there is no place in your code to save it to.' : 'Nothing in this project’s code says where this element comes from.');
+    if (!place) return no(near || inner ? 'This element is drawn by an installed package or written in as finished HTML, so there is no place in your code to save it to.' : 'Nothing in this project’s code says where this element comes from.');
     const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
     if (fingerprint(code) !== place.print) { snippet = ''; return no('The page shows an older version of this file. Wait until it has updated, or reload the page, and try again.') } snippet = lineAt(code, place.line);
     if (!Buffer.from(code, 'utf8').equals(bytes)) return no('This file isn’t plain UTF-8 text, so changing it could damage it.');
@@ -89,14 +89,14 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
 
     // What it means for everything else that this code draws.
-    const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? used(all, comp.name) : 0;
+    const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? await used(all, comp.name, file, ctx) : 0;
     if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
     if (!motion && facts.appears) tell.push('This project moves or changes it already when it appears, so both will play at once. Look at it after saving. You can undo it.');
     if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
     return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
   } catch (e) {
-    if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
-    return { ok: false, why: e.message, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
+    if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : inner ? `I don’t know the exact place. What is inside it is written in ${inner.file}, line ${inner.line}, so look at what is around that. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
+    return { ok: false, why: e.message, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : inner ? `around ${inner.file}, line ${inner.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
   }
 }
 /** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */
@@ -108,7 +108,12 @@ const styled = ({ open }: Found) => { const s = styleOf(open); let has = false; 
 const motionPart = (ast: File, name: string) => /^(motion|framer-motion)(\/|$)/.test(importsOf(ast).get(rootOf(name))?.from ?? '');
 /** Is every bracket in this CSS closed, so that something can come after it? */
 function closed(css: string) { let deep = 0; for (const [c] of css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '').matchAll(/[{}]/g)) if ((deep += c === '{' ? 1 : -1) < 0) return false; return deep === 0 && (css.split('/*').length === css.split('*/').length) }
-/** How often a component is used in the project. Names in comments and types don't count. */
-function used(all: { file: string; text: string }[], name: string): number {
-  let n = 0; for (const q of all) { if (!isCode(q.file) || !q.text.includes(`<${name}`)) continue; try { walk(read(q.text, q.file).program, e => { if (e.type === 'JSXOpeningElement' && nameOf(e.name) === name) n++ }) } catch { /* it isn't used by code that can't be read */ } } return n;
+/** How often a component is used in the project, also under another name. Names in comments and types don't count, and neither does something else with the same name. */
+async function used(all: { file: string; text: string }[], name: string, home: string, ctx: Ctx): Promise<number> {
+  const stem = path.basename(home).replace(/\.[jt]sx?$/, ''); let n = 0;
+  for (const q of all) {
+    if (!isCode(q.file) || !(q.text.includes(name) || q.text.includes(stem))) continue; let ast: File; try { ast = read(q.text, q.file) } catch { continue } // code that can't be read doesn't use it
+    const imports = importsOf(ast), mine = new Set<string>(imports.has(name) ? [] : [name]); for (const [local, i] of imports) { if (i.type || (!/^[./]/.test(i.from) && ctx.project.isPackage(packageOf(i.from)))) continue; if (local === name || i.name === name || (i.name === 'default' && await ctx.resolve(i.from, q.file).catch(() => null) === home)) mine.add(local) }
+    walk(ast.program, e => { if (e.type === 'JSXOpeningElement' && mine.has(nameOf(e.name))) n++ });
+  } return n;
 }

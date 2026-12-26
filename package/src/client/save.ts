@@ -23,7 +23,7 @@ export class Saver {
   /** What would change? */
   look = async () => {
     const e = this.page.chosen, spec = this.page.spec; if (!e || !spec) return; this.put({ is: 'asking' }, null); if (this.page.state.at !== null) this.page.toggle();
-    const got = await ask('plan', { place: e.getAttribute(MARK), near: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? null, name: wordFor(e), spec, facts: this.page.about });
+    const got = await ask('plan', { place: e.getAttribute(MARK), near: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? null, inner: e.querySelector(`[${MARK}]`)?.getAttribute(MARK) ?? null, name: wordFor(e), spec, facts: this.page.about });
     if (this.seen.is !== 'asking') return; this.put(got.oops ? { is: 'oops', why: got.oops } : got.ok ? { is: 'plan', ...got } : { is: 'no', ...got });
   };
   save = async () => {

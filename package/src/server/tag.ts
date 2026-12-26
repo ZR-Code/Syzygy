@@ -45,7 +45,8 @@ async function exported(file: string, name: string, isPackage: (name: string) =>
 /** Is this component made by a package? The project's own ones are followed to the HTML they draw instead. */
 export function foreignOf(ast: File, isPackage: (name: string) => boolean, near = new Map<string, Kind>()): (name: string) => Kind | null {
   const imports = importsOf(ast), made = new Map<string, Node[]>();
-  walk(ast.program, n => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) made.set(n.id.name, [...(made.get(n.id.name) ?? []), n.init]) });
+  walk(ast.program, n => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) made.set(n.id.name, [...(made.get(n.id.name) ?? []), n.init]);
+    if (n.type === 'VariableDeclarator' && n.id.type === 'ObjectPattern' && n.init) for (const p of n.id.properties) if (p.type === 'ObjectProperty' && p.value.type === 'Identifier') made.set(p.value.name, [...(made.get(p.value.name) ?? []), n.init]) }); // const { Footer } = Layout
   const outside = (name: string) => { const i = imports.get(name); return !!i && !i.type && !/^[./]/.test(i.from) && isPackage(packageOf(i.from)) && !OTHER.test(packageOf(i.from)) };
   const kind = (n: Node, deep = 0): 'import' | 'styled' | 'html' | null => {
     if (deep > 6) return null; const next = (q: Node) => kind(q, deep + 1);
