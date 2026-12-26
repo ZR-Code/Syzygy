@@ -60,8 +60,8 @@ export function place(c: Clock, kept: boolean, samples: Timed): Timed {
 
 /** Everything further from normal, or closer to it: `r` times as far. Fades, reveals and colors stay, and whole turns stay whole. */
 export function stronger<S extends Loose<Start>, E extends Loose<End>>(p: { start: S; end: E; poses: Dot[] }, r: number, own?: Own): { start: S; end: E; poses: Dot[]; /** Kept as they are. */ whole: string[] } {
-  const keys = ['x', 'y', ...LAYERS, 'rotateX', 'rotateY', 'skewX', 'skewY', 'blur', 'radius', 'shadow'] as const, whole = keys.filter(k => { if (!k.startsWith('rotate')) return false; const a = p.start[k] ?? 0, b = p.end[k] ?? 0; return a !== b && a % 360 === 0 && b % 360 === 0 });
-  const go = <T extends object>(q: T): T => { const o = { ...q } as Record<string, unknown>; for (const k of keys) { const v = o[k]; if (typeof v !== 'number' || whole.includes(k)) continue; const n = k === 'x' || k === 'y' ? 0 : k === 'radius' ? plain(k, own) : NORMAL[k]; o[k] = n + (v - n) * r } return o as T };
+  const keys = ['x', 'y', 'shake', ...LAYERS, 'rotateX', 'rotateY', 'skewX', 'skewY', 'blur', 'radius', 'shadow'] as const, whole = keys.filter(k => { if (!k.startsWith('rotate')) return false; const a = p.start[k as 'rotate'] ?? 0, b = p.end[k as 'rotate'] ?? 0; return a !== b && a % 360 === 0 && b % 360 === 0 });
+  const go = <T extends object>(q: T): T => { const o = { ...q } as Record<string, unknown>; for (const k of keys) { const v = o[k]; if (typeof v !== 'number' || whole.includes(k)) continue; const n = k === 'x' || k === 'y' || k === 'shake' ? 0 : k === 'radius' ? plain(k, own) : NORMAL[k]; o[k] = n + (v - n) * r } return o as T };
   return { start: go(p.start), end: go(p.end), poses: p.poses.map(go), whole };
 }
 
@@ -145,8 +145,8 @@ function safe(k: Track): Track {
 const round = (v: number, n: number) => Math.round(v * n) / n + 0, fine = { scale: 1000, rotate: 10, scaleX: 1000, scaleY: 1000 };
 
 /** A size, an angle or both, set at one moment. `t` is a share of the hand's time, pauses included, so it stays with its moment of the movement. */
-export type Dot = { t: number; /** Bends the path: how far from where the hand was. */ x?: number; y?: number; /** Put there by itself, so that a change before or after the movement stays there. */ rest?: boolean } & Partial<Record<LayerId, number>> & Effects;
-export const holds = (q: Dot) => q.x !== undefined || [...LAYERS, ...EFFECTS].some(k => q[k] !== undefined);
+export type Dot = { t: number; /** Bends the path: how far from where the hand was. */ x?: number; y?: number; /** Sideways on top of whatever the path does, in px, also after it lands. */ shake?: number; /** A beat of a style. The way out leaves it out: nobody wants to wait for a wobble before something goes. */ beat?: true; /** Put there by itself, so that a change before or after the movement stays there. */ rest?: boolean } & Partial<Record<LayerId, number>> & Effects;
+export const holds = (q: Dot) => q.x !== undefined || q.shake !== undefined || [...LAYERS, ...EFFECTS].some(k => q[k] !== undefined);
 /** When each pose comes, as a share of the movement's length on the timeline that is playing. Poses set during a pause keep a little room when the pause is taken out. */
 export const moments = (c: Clock, kept: boolean, dots: { t: number }[]) => (dots.length ? place(c, kept, dots.map((q, i) => ({ t: q.t, v: i * 100 }))).map(q => q.t / span(c, kept)) : []);
 /** And back. */
@@ -226,6 +226,18 @@ function bent(s: Spec, bumps: { t: number; x: number; y: number }[], end: Point)
   const x = go(s.x, 'x'), y = go(s.y, 'y'); return { ...s, duration: ms(D), x, y, straight: s.straight && !pts.length, features: pts.length && !s.cuts ? [...s.features.filter(f => f !== 'curve'), 'curve'] : s.features };
 }
 
+/** Shakes it sideways on top of its movement. What comes after the movement is simply added to its end, so the movement itself stays exactly as it was. */
+function shaken(s: Spec, all: { t: number; v: number }[]): Spec {
+  if (!all.some(p => p.v)) return s; const a = all[0], z = all[all.length - 1], pts = [...(a.v ? [{ t: Math.max(0, a.t - 0.06), v: 0 }] : []), ...all, ...(z.v ? [{ t: z.t + 0.08, v: 0 }] : [])]; const d = s.duration, T = pts[pts.length - 1].t, still0 = still(s.x) && still(s.y), D = ms(Math.max(T, still0 ? 0 : total({ ...s, wait: undefined, loop: undefined, ...Object.fromEntries(PROPS.map(k => [k, undefined])) }))), from = Math.max(0, pts[0].t), hand = through([{ t: 0, v: 0 }, ...pts.map(p => ({ t: p.t - from, v: p.v })).filter(p => p.t > 0), ...(T < D - 0.002 ? [{ t: D - from, v: 0 }] : [])]).track as Extract<Track, { kind: 'keys' }>;
+  const n4 = (v: number) => Math.round(v * 1e4) / 1e4, late = (k: Track) => { const q = k.kind === 'keys' ? k : { values: [first(k), last(k)], times: [0, 1], eases: [k.kind === 'ease' ? k.ease : FLAT] }; return { values: q.values, times: q.times.map(t => n4((t * d) / D)), eases: q.eases } }, tail = hand.times.slice(1).map(t => n4((from + t * (D - from)) / D)); tail[tail.length - 1] = 1;
+  const x: Track = still(s.x) ? { kind: 'keys', values: [...(from ? [first(s.x)] : []), ...hand.values.map(v => round(first(s.x) + v, 10))], times: [0, ...(from ? [n4(from / D)] : []), ...tail], eases: [...(from ? [FLAT] : []), ...hand.eases] }
+    : s.x.kind !== 'spring' && from >= d - 1e-6 ? (q => ({ kind: 'keys', values: [...q.values, ...(from > d + 1e-6 ? [last(s.x)] : []), ...hand.values.slice(1).map(v => round(last(s.x) + v, 10))], times: [...q.times, ...(from > d + 1e-6 ? [n4(from / D)] : []), ...tail], eases: [...q.eases, ...(from > d + 1e-6 ? [FLAT] : []), ...hand.eases] }))(late(s.x))
+    : curve(u => (u >= 1 ? last(s.x) : trackAt(s.x, u * D, d)) + trackAt(hand, u * D - from, D - from), [...(s.x.kind === 'keys' ? s.x.times.map(t => (t * d) / D) : [d / D]), ...pts.map(p => p.t / D)], 0.6, 32);
+  const y: Track = s.y.kind === 'spring' || still(s.y) || D === d ? s.y : (q => ({ kind: 'keys', values: [...q.values, last(s.y)], times: [...q.times, 1], eases: [...q.eases, FLAT] }))(late(s.y));
+  return { ...s, duration: D, x, y, straight: s.straight && still(s.y), features: still0 ? ['shake'] : [...s.features, 'rattle'] };
+}
+const FLAT: Bezier = [0, 0, 1, 1];
+
 export type Own = { radius: number; color: string; paint: Paint; /** Its box shadow, as CSS. */ shadow?: string };
 type Loose<T> = Omit<T, 'scaleX' | 'scaleY'> & { scaleX?: number; scaleY?: number };
 export type Play = { start: Loose<Start>; lead: LeadId; fade: boolean; fadeIn?: boolean; fadeOut?: boolean; /** Parts recorded on top, in takes from before there were poses. */ hands?: Partial<Record<LayerId, LayerTake | null>>; hidden: Partial<Record<LeadId, boolean>>; poses?: Dot[]; end?: Loose<End>; /** The leading size or angle was turned into poses. */ baked?: boolean; steps?: Step[]; /** It fades out over the whole way, like a fade in backwards. */ leaves?: boolean; /** What the element looks like by itself. */ own?: Own; /** The point it turns around, in %. */ origin?: [number, number]; /** Which way it is revealed. */ wipe?: Wipe; /** Seconds before it starts, and how often it plays. */ delay?: number; loop?: Loop | null };
@@ -264,7 +276,7 @@ export function perform(raw: Spec, clock: Clock, kept: boolean, simple: boolean,
   for (const k of AMOUNTS) { const n = plain(k, p.own), a = start[k] ?? n, b = end[k] ?? n, pts = dots.flatMap((q, i) => (q[k] === undefined ? [] : [{ t: when[i], v: q[k] }])); if (pts.some(q => q.v !== n) || a !== n || b !== n) parts[k] = run(pts, a, b) }
   { const n = p.own?.color ?? '#000000', a = start.color ?? n, b = end.color ?? n, pts = dots.flatMap((q, i) => (q.color === undefined ? [] : [{ t: when[i], c: q.color }])), all = [a, ...pts.map(q => q.c), b]; if (all.some(c => c !== n)) { parts.color = run(pts.map((q, i) => ({ t: q.t, v: i + 1 })), 0, all.length - 1); look.palette = alike(all); look.paint = p.own?.paint ?? 'backgroundColor' } }
   const mine = id === 'move' ? base : { ...base, x: by(q => round(start.x * q + (end.x ?? 0) * (1 - q), 1)), y: by(q => round(start.y * q + (end.y ?? 0) * (1 - q), 1)), straight: true };
-  const s = { ...bent(compose(mine, span(clock, kept) / 1000, { ...hand, move: !hidden.move, fadeIn: !!p.fadeIn || (p.fade && !!p.fadeOut), fadeOut: !!p.fadeOut && !along }), hidden.move ? [] : bumps, id === 'move' && !hidden.move ? { x: end.x ?? 0, y: end.y ?? 0 } : { x: 0, y: 0 }), ...look };
+  const s = { ...bent(compose(mine, span(clock, kept) / 1000, { ...hand, move: !hidden.move, fadeIn: !!p.fadeIn || (p.fade && !!p.fadeOut), fadeOut: !!p.fadeOut && !along }), hidden.move ? [] : bumps, id === 'move' && !hidden.move ? { x: end.x ?? 0, y: end.y ?? 0 } : { x: 0, y: 0 }), ...look }; Object.assign(s, shaken(s, dots.flatMap((q, i) => (q.shake === undefined || when[i] < 0 ? [] : [{ t: when[i], v: q.shake }]))));
   const { opacity: dim, ...rest } = parts; Object.assign(s, rest); if (s.shadow) s.cast = p.own?.paint === 'color' ? { on: 'textShadow', own: '' } : { on: 'boxShadow', own: p.own?.shadow ?? '' }; if (s.reveal) s.wipe = p.wipe ?? 'right';
   for (const k of ['scale', 'scaleX', 'scaleY', 'blur', 'radius', 'shadow'] as const) if (s[k]) s[k] = { ...s[k], track: safe(s[k].track) };
   if (along) s.opacity = { delay: 0, duration: d, track: by(q => round(Math.min(1, Math.max(0, q)), 100)) };
