@@ -65,7 +65,8 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (foreign) return no(`<${tagName}> is made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
       if (facts.transform || facts.turned || styled(found)) return no('It has a transform of its own, and Motion would replace it.');
       if (facts.shifts) return no('It has a transform on hover or press, and Motion would switch that off.');
-      if (facts.eases) return no('It has a CSS transition on its transform, which would slow every step of a Motion animation down.');
+      if (facts.appears) return no('This project moves it already when it appears or changes, with a class that is added to it and another that ends it. Two movements at once would not look like the preview.');
+      if (facts.eases) return no('It has a CSS transition on its transform, at least for a while, which would slow every step of a Motion animation down.');
       if (all.some(q => /\bLazyMotion\b/.test(q.text))) return no('This project loads Motion in parts (LazyMotion), so it isn’t certain that this one would run.');
       const busy = found.open.attributes.find(a => a.type === 'JSXAttribute' && /^(onDrag|onDragStart|onDragEnd|onAnimationStart)$/.test(nameOf(a.name as Node))); if (busy?.type === 'JSXAttribute') return no(`It uses ${nameOf(busy.name as Node)}, which means something else to Motion.`);
       const passes = found.open.attributes.some(a => a.type === 'JSXSpreadAttribute'), m = motionFor(spec, name, tagName, { ts, react: ctx.project.react, passes, taken: q => names.has(q) }), have = importsOf(ast), edits: Edit[] = [], fresh: string[] = [];
@@ -90,6 +91,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     // What it means for everything else that this code draws.
     const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? used(all, comp.name) : 0;
     if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
+    if (!motion && facts.appears) tell.push('This project moves or changes it already when it appears, so both will play at once. Look at it after saving. You can undo it.');
     if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
     return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
   } catch (e) {

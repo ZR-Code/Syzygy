@@ -11,6 +11,7 @@ export function App() {
     return () => document.removeEventListener('pointerdown', away, true);
   }, []);
   useEffect(() => { const key = e => { if (e.key === 'n') count(q => q + 1); }; document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, []);
+  const late = useRef(null); useEffect(() => { const e = late.current; e.classList.add('late'); const a = setTimeout(() => e.classList.add('in'), 50), b = setTimeout(() => e.classList.add('done'), 700); return () => { clearTimeout(a); clearTimeout(b); }; }, []);
   return (
     <>
       <header className="top"><strong>Trial</strong><a className="pill" href="#away">Go away</a></header>
@@ -23,6 +24,7 @@ export function App() {
         <Card title="Second" />
         <ul className="rows">{ROWS.map(r => <li key={r} className="row">{r}</li>)}</ul>
         <div className="center">In the middle</div>
+        <p ref={late}>It comes in by itself</p>
         <div className="spin">Busy</div>
         <div className="scroller"><div className="tall"><p className="deep">Deep inside</p></div></div>
         <div ref={box}><button className="opens" onClick={() => open(true)}>Menu</button>{menu && <div className="menu" role="menu"><button role="menuitem">Cut</button></div>}</div>

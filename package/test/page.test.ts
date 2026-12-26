@@ -17,6 +17,7 @@ await part('on, clicks and keys choose and do nothing else', async (p, h) => {
   await p.keyboard.press('ArrowUp'); assert.match(await p.locator('syzygy-tool .around [aria-current]').innerText(), /^header/); await p.keyboard.press('ArrowDown'); assert.match(await p.locator('syzygy-tool .around [aria-current]').innerText(), /^link/);
 });
 await part('styles stay apart', async (p, h) => {
+  await wait(900);
   const app = () => p.evaluate(() => [...document.querySelectorAll('#root *')].filter(e => !e.closest('.spin')).map(e => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return `${e.tagName} ${r.x} ${r.y} ${r.width} ${r.height} ${c.font} ${c.color} ${c.backgroundColor} ${c.letterSpacing} ${c.cursor}` })), mine = await app(); await h.animate(); await p.mouse.move(5, 300); assert.deepEqual(await app(), mine); await h.button('Cancel').click();
   const look = await h.button('Animate').evaluate(e => { const c = getComputedStyle(e), s = getComputedStyle(e.querySelector('svg')!); return [c.textTransform, c.borderTopWidth, c.letterSpacing === '0.01em', s.display] }); assert.equal(look[0], 'none'); assert.equal(look[1], '0px'); assert.notEqual(look[3], 'none');
 });
@@ -39,6 +40,7 @@ for (const [name, sel, from, how] of [['a button', '.count', { x: 0, y: -80 }, 1
   await p.addInitScript(s => { (window as any).__watch(s) }, sel); await p.reload(); await wait(2500); const again = off(await seen(p), h.samples.spec.spec); console.log(`   after saving ${live.most.toFixed(2)} px off over ${live.moved.toFixed(0)} px, ${live.n} frames; after loading ${again.most.toFixed(2)} px, ${again.n} frames; ${files.join(', ')}`); assert.ok(live.most < 2 && again.most < 2 && live.n > 8 && again.n > 8, 'plays as previewed'); assert.ok(live.moved > 40 && again.moved > 40);
   await h.button('Undo save').click(); await wait(500); assert.match(await h.said(), /^Undone/); assert.deepEqual(changed(before, state(cwd)), []);
 });
+await part('what the app moves in by itself', async (p, h) => { await wait(900); await h.animate(); await h.pick(p.locator('.late')); await h.act(p.locator('.late'), { x: 120, y: 0 }); const got = await h.look(); if (motion) assert.ok(!got.ok && /when it appears/.test(got.why)); else assert.ok(got.ok && got.tell.some(t => /when it appears/.test(t)), JSON.stringify(got)) });
 await part('only its own page may ask', async (p, h) => {
   const u = new URL(d.url), token = /"token":"(\w+)"/.exec(await p.evaluate(() => fetch('/__syzygy/client.js').then(r => r.text())))![1], good = { host: u.host, origin: u.origin, 'content-type': 'application/json', 'x-syzygy': token, 'sec-fetch-site': 'same-origin' };
   const go = (method: string, at: string, headers: Record<string, string>, body = '{}') => new Promise<number>((ok, no) => { const q = http.request({ host: u.hostname, port: u.port, path: at, method, headers }, r => { r.resume(); ok(r.statusCode!) }); q.on('error', no); q.end(method === 'POST' ? body : undefined) }), last = (h: Record<string, string>) => go('POST', '/__syzygy/last', h), without = (k: string) => Object.fromEntries(Object.entries(good).filter(([q]) => q !== k));

@@ -11,6 +11,8 @@ export type Said = { text: string; undo: boolean; bad?: boolean } | null;
 const ask = async (what: string, body: unknown = {}): Promise<any> => { try { const r = await fetch(`${SYZYGY.at}${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-syzygy': SYZYGY.token }, body: JSON.stringify(body) }); const got = await r.json(); return r.ok ? got : { oops: got.why ?? `The server answered ${r.status}.` } } catch { return { oops: 'The project’s server doesn’t answer. Is it still running?' } } };
 const list = (files: string[]) => files.filter((f, i, a) => i === a.length - 1 || !/\.animations(-\d+)?\.css$/.test(f) || a.length === 1).at(0)!;
 
+/** Some projects load the whole page again after every change. What was said a moment ago is said once more then. */
+const KEY = 'syzygy:said', keep = (text: string | null): string | null => { try { if (text) { sessionStorage.setItem(KEY, `${Date.now()} ${text}`); setTimeout(() => sessionStorage.removeItem(KEY), 4000); return null } const had = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); return had && Date.now() - parseInt(had, 10) < 4000 ? had.slice(had.indexOf(' ') + 1) : null } catch { return null } };
 export class Saver {
   seen: Seen = { is: 'none' }; said: Said = null; private subs = new Set<() => void>(); private page: Page; private snap = { seen: this.seen, said: this.said };
   constructor(page: Page) { this.page = page; page.subscribe(() => { if (this.seen.is !== 'none' && page.state.mode !== 'playing') this.back() }) }
@@ -33,7 +35,7 @@ export class Saver {
     if (how !== 'css') return; const cls = files.flatMap(f => f.parts.flat()).map(l => (l.kind === '+' ? /^\.([\w-]+) \{$/.exec(l.text)?.[1] : null)).find(Boolean); if (!cls) return; const said = this.said;
     for (let i = 0; i < 40; i++) { if (i === 10 && !document.getElementsByClassName(cls).length) this.put(this.seen, { ...said!, text: `${said!.text}. It isn’t on the page right now: open it again to see it move.` }); await new Promise(r => setTimeout(r, 150)); if (this.said?.undo !== true || !this.said.text.startsWith(said!.text)) return; const e: Element | undefined = document.getElementsByClassName(cls)[0]; if (e && getComputedStyle(e).animationName.includes(cls)) return; if (e && i > 12 && !matchMedia('(prefers-reduced-motion: reduce)').matches) return this.put(this.seen, { text: `${said!.text}, but something on this page switches it off. You can undo it.`, undo: true, bad: true }) }
   }
-  undo = async () => { const got = await ask('undo'); this.put(this.seen, got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: false }); };
+  undo = async () => { const got = await ask('undo'), said: Said = got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: false }; if (!said.bad) keep(said.text); this.put(this.seen, said) };
   /** After the page was loaded again, the last save can still be undone. */
-  begin = async () => { const got = await ask('last'); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true }) };
+  begin = async () => { const text = keep(null); if (text) return this.put(this.seen, { text, undo: false }); const got = await ask('last'); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true }) };
 }

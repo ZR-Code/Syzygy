@@ -5,7 +5,7 @@ import type { File } from '@babel/types';
 import { importsOf, nameOf, read, walk, type Node } from './ast.ts';
 import { apply, type Edit } from './edit.ts';
 
-export const NAMES = ['ts', 'mts', 'js', 'mjs', 'cts', 'cjs'].map(e => `vite.config.${e}`), LINE = "import syzygy from 'syzygy-motion';";
+export const /** The order Vite looks in. */ NAMES = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'].map(e => `vite.config.${e}`), LINE = "import syzygy from 'syzygy-motion';";
 export type Setup = { file: string; before: string; after: string; why?: undefined } | { file?: undefined; why: string; /** Is it there already? */ done?: boolean };
 
 /** Every object that the config can be. */

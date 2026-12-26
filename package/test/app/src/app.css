@@ -11,3 +11,4 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 .scroller { height: 120px; overflow: auto; background: #eee; } .tall { height: 500px; padding-top: 220px; }
 .menu { position: absolute; padding: 12px; background: #fff; box-shadow: 0 4px 20px #0004; }
 .far { margin-top: 900px; padding: 20px; background: #cec; }
+.late { transform: translateY(30px); transition: transform 0.5s; } .late.in { transform: none; } .late.done { transition: none; }
