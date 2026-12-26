@@ -1,0 +1,107 @@
+// Works out exactly what a save would change, or says why it can't be sure. Nothing is written here.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { File } from '@babel/types';
+import { toCss, toNote } from '../../../src/engine/export.ts';
+import type { Ask } from './ask.ts';
+import { elementAt, importsOf, isCode, nameOf, read, rootOf, walk, type Found, type Node } from './ast.ts';
+import { apply, diff, type Edit, type Line } from './edit.ts';
+import { addClass, styleOf, written, type Resolve } from './looks.ts';
+import { allowed, sources, type Project } from './project.ts';
+import { fingerprint, foreignOf } from './tag.ts';
+import { cssFor, kebab, lands, motionFor } from './write.ts';
+
+export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
+export type Shown = { file: string; isNew: boolean; parts: Line[][] };
+export type Plan = { ok: true; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; changes: Change[] };
+export type No = { ok: false; why: string; code: string; note: string; where: string | null };
+type Ctx = { project: Project; outDir?: string; resolve: (from: string, importer: string) => Promise<string | null> };
+class Unsure extends Error {}
+const no = (why: string): never => { throw new Unsure(why) };
+
+const lineAt = (code: string, line: number) => code.split(/\r?\n/)[line - 1]?.trim() ?? '';
+/** The outermost thing here that draws: the component this belongs to. */
+function componentOf(parents: Node[]): { name: string; root: Node | null } | null {
+  for (let i = 0; i < parents.length; i++) { const n = parents[i], up = parents[i - 1]; let name = '', f: Node | null = null;
+    if (n.type === 'FunctionDeclaration') { name = n.id?.name ?? ''; f = n } else if (n.type === 'ClassDeclaration') { name = n.id?.name ?? ''; f = n } else if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) { name = n.id.name; f = n.init as Node } else if (n.type === 'ArrowFunctionExpression' && up?.type === 'ExportDefaultDeclaration') f = n;
+    if (f && /^[A-Z]/.test(name)) return { name, root: f }; }
+  return null;
+}
+/** Is this what the component draws, and not a part of it? */
+const outermost = (parents: Node[]) => !parents.some(p => p.type === 'JSXElement' || p.type === 'JSXFragment');
+const listed = (parents: Node[]) => parents.some((p, i) => p.type === 'CallExpression' && p.callee.type === 'MemberExpression' && /^(map|flatMap|from)$/.test(nameOf(p.callee.property as Node)) && parents.slice(i + 1).some(q => /Function/.test(q.type)));
+const WORD: Record<string, string> = { a: 'link', p: 'text', span: 'label', ul: 'list', ol: 'list', li: 'item', img: 'picture', svg: 'icon', h1: 'title', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', tr: 'row', td: 'cell', th: 'cell', div: 'box', button: 'button', nav: 'menu', header: 'header', footer: 'footer', section: 'section', article: 'card', aside: 'aside', form: 'form', input: 'field', textarea: 'field', select: 'choice', label: 'label', main: 'page', dialog: 'dialog', figure: 'figure', video: 'video', table: 'table' };
+const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z\d]+/g, ' ').trim().toLowerCase();
+
+export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
+  const { place, near, facts, spec } = ask, { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
+  try {
+    if (!place) return no(near ? 'This element is drawn by an installed package or written in as finished HTML, so there is no place in your code to save it to.' : 'Nothing in this project’s code says where this element comes from.');
+    const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
+    if (fingerprint(code) !== place.print) { snippet = ''; return no('The page shows an older version of this file. Wait until it has updated, or reload the page, and try again.') } snippet = lineAt(code, place.line);
+    if (!Buffer.from(code, 'utf8').equals(bytes)) return no('This file isn’t plain UTF-8 text, so changing it could damage it.');
+    let ast: File; try { ast = read(code, file) } catch { return no('This file can’t be read as React code right now.') }
+    const found = elementAt(ast, place.line, place.col); if (!found) return no('The element isn’t where the page says it is.');
+    const isPackage = ctx.project.isPackage, tagName = nameOf(found.open.name), foreign = /^[a-z][^.]*$/.test(tagName) ? null : foreignOf(ast, isPackage)(tagName), motion = ctx.project.motion, comp = componentOf(found.parents);
+    if (!foreign && tagName !== facts.tag) return no('The element on the page isn’t the one in the code.');
+    name = !comp ? words(path.basename(file).replace(/\..*$/, '')) + (outermost(found.parents) ? '' : ` ${WORD[facts.tag] ?? facts.tag}`) : words(comp.name) + (outermost(found.parents) ? '' : ` ${/^[A-Z]\w*$/.test(tagName) ? words(tagName) : WORD[facts.tag] ?? facts.tag}`); name = [...new Set(name.split(' '))].join(' ') || 'element';
+    where = `${place.file}, line ${place.line}`;
+
+    // What the page says about it.
+    if (facts.display === 'inline') return no('It is part of a line of text, and browsers can’t move that on its own. Pick the element around it, or let it be an inline-block.');
+    if (facts.display === 'contents' || facts.display === 'none') return no('It has no box of its own on the page, so there is nothing to move.');
+    if (facts.warped) return no('Something around it is scaled or turned, so the distances you see aren’t the ones the code would need.');
+    if (facts.animations.length) return no(`It has an animation already (${facts.animations.join(', ')}). Saving this one would take its place.`);
+    if (facts.later.length) return no(`It already animates at other moments, such as when it is hovered, opened or closed (${facts.later.join(', ')}). Saving this one would switch that off.`);
+    if (foreign && motionPart(ast, tagName)) return no('Motion animates this element already, and two animations on one element would get in each other’s way.');
+
+    const ts = /\.tsx?$/.test(file), eol = code.includes('\r\n') ? '\r\n' : '\n', first = ast.program.body.find(n => n.type === 'ImportDeclaration'), quote = first?.type === 'ImportDeclaration' ? code[first.source.start!] : '"', semi = first ? code[first.end! - 1] === ';' : true;
+    const all = sources(root, ctx.outDir), text = (t: string) => t.replace(/\r?\n/g, eol), tell: string[] = [], changes: Change[] = [], shown: Shown[] = [], names = new Set<string>(); walk(ast.program, n => { if (n.type === 'Identifier' || n.type === 'JSXIdentifier') names.add(n.name) });
+    const put = (at: string, before: string | null, after: string) => { changes.push({ file: at, before: before === null ? null : Buffer.from(before), after: Buffer.from(after) }); shown.push({ file: path.relative(root, at), isNew: before === null, parts: diff(before ?? '', after) }) };
+    const imports = ast.program.body.filter(n => n.type === 'ImportDeclaration'), under = imports.length ? imports.at(-1)!.end! + (/^[ \t]*(\/\/.*|\/\*.*\*\/[ \t]*)?(?=\r?\n|$)/.exec(code.slice(imports.at(-1)!.end!))?.[0].length ?? 0) : null, start = ast.program.body[0]?.start ?? 0, /** On a line of its own under the imports, or above everything. */ add = (t: string): Edit => (under === null ? { at: start, end: start, text: text(`${t}\n${t.includes('\n') ? '\n' : ''}`) } : { at: under, end: under, text: text(`\n${t}`) });
+    let after: string;
+    if (motion) {
+      if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes needs version 12 or later.`);
+      if (foreign) return no(`<${tagName}> is made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
+      if (facts.transform || facts.turned || styled(found)) return no('It has a transform of its own, and Motion would replace it.');
+      if (facts.shifts) return no('It has a transform on hover or press, and Motion would switch that off.');
+      if (facts.eases) return no('It has a CSS transition on its transform, which would slow every step of a Motion animation down.');
+      if (all.some(q => /\bLazyMotion\b/.test(q.text))) return no('This project loads Motion in parts (LazyMotion), so it isn’t certain that this one would run.');
+      const busy = found.open.attributes.find(a => a.type === 'JSXAttribute' && /^(onDrag|onDragStart|onDragEnd|onAnimationStart)$/.test(nameOf(a.name as Node))); if (busy?.type === 'JSXAttribute') return no(`It uses ${nameOf(busy.name as Node)}, which means something else to Motion.`);
+      const passes = found.open.attributes.some(a => a.type === 'JSXSpreadAttribute'), m = motionFor(spec, name, tagName, { ts, react: ctx.project.react, passes, taken: q => names.has(q) }), have = importsOf(ast), edits: Edit[] = [], fresh: string[] = [];
+      const bring = (from: string[], wants: string[]) => { const missing = wants.filter(w => { const bareName = w.replace('type ', ''), had = have.get(bareName); if (!had) { if (names.has(bareName) && !/^type /.test(w)) no(`${bareName} means something else in this file.`); return true } if (!from.includes(had.from) || had.name !== bareName) no(`${bareName} means something else in this file.`); return had.type && !w.startsWith('type ') }); if (missing.length) fresh.push(`import { ${missing.join(', ')} } from ${quote}${from[0]}${quote}${semi ? ';' : ''}`) };
+      bring([motion.from, 'motion/react', 'framer-motion'], m.imports.motion); if (m.imports.react.length) bring(['react'], m.imports.react);
+      const body = m.body.split('\n').map(l => (l.startsWith('//') || l.trim().startsWith('//') ? l : quote === "'" ? l.replace(/"/g, "'") : l)).map(l => (semi ? l : l.replace(/;$/, ''))).join('\n');
+      edits.push(add(`${fresh.join('\n')}${fresh.length ? '\n' : ''}\n${body}`), { at: found.open.name.start!, end: found.open.name.end!, text: m.tag }); const close = found.el.closingElement; if (close) edits.push({ at: close.name.start!, end: close.name.end!, text: m.tag });
+      after = apply(code, edits);
+    } else {
+      if (facts.translate && !lands(spec)) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
+      const base = `${kebab(name)}-enter`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
+      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!written(own as Node).some(c => facts.classes.includes(c))) return no(`<${tagName}> is made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
+      const resolve: Resolve = async from => { const at = await ctx.resolve(from, file); try { return at ? { file: at, code: readFileSync(at, 'utf8') } : null } catch { return null } };
+      const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign, resolve }); if (!got.edits) return no(got.why!);
+      const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
+      const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
+      const rule = cssFor(spec, name, cls, facts.translate), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
+      after = apply(code, [...got.edits, ...(imports.some(n => n.type === 'ImportDeclaration' && n.source.value === rel) ? [] : [add(`import ${quote}${rel}${quote}${semi ? ';' : ''}`)])]);
+    }
+    try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
+
+    // What it means for everything else that this code draws.
+    const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? used(all, comp.name) : 0;
+    if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
+    if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
+    return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
+  } catch (e) {
+    if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
+    return { ok: false, why: e.message, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
+  }
+}
+const styled = ({ open }: Found) => { const s = styleOf(open); let has = false; if (s) walk(s, n => { if (n.type === 'ObjectProperty' && /^(transform|translate|rotate|scale)$/.test(nameOf(n.key as Node))) has = true }); return has };
+const motionPart = (ast: File, name: string) => /^(motion|framer-motion)(\/|$)/.test(importsOf(ast).get(rootOf(name))?.from ?? '');
+/** Is every bracket in this CSS closed, so that something can come after it? */
+function closed(css: string) { let deep = 0; for (const [c] of css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '').matchAll(/[{}]/g)) if ((deep += c === '{' ? 1 : -1) < 0) return false; return deep === 0 && (css.split('/*').length === css.split('*/').length) }
+/** How often a component is used in the project. Names in comments and types don't count. */
+function used(all: { file: string; text: string }[], name: string): number {
+  let n = 0; for (const q of all) { if (!isCode(q.file) || !q.text.includes(`<${name}`)) continue; try { walk(read(q.text, q.file).program, e => { if (e.type === 'JSXOpeningElement' && nameOf(e.name) === name) n++ }) } catch { /* it isn't used by code that can't be read */ } } return n;
+}
