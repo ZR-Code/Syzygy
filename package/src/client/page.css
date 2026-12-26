@@ -4,6 +4,8 @@
 .root > * { pointer-events: none; } .dock, .frame i { pointer-events: auto; } .meter[hidden], textarea[hidden] { display: none; }
 /* Over the page while something is chosen or acted out, so the page doesn't notice. */
 .glass { position: fixed; inset: 0; display: none; pointer-events: auto; touch-action: none; cursor: default; } .glass[data-mode]:not([data-mode=idle]) { display: block; } .glass[data-mode=choosing] { cursor: crosshair; } .glass:is([data-mode=setting], [data-mode=ready], [data-mode=playing]) { cursor: grab; } .glass[data-grip=move] { cursor: grabbing; }
+/* While you choose, what is behind the panel can be chosen too. */
+.dock.choosing { pointer-events: none; } .dock.choosing button { pointer-events: auto; } .through .dock.choosing { opacity: 0.2; }
 .dock.corner { left: auto; right: 16px; bottom: 16px; translate: none; width: auto; max-width: calc(100vw - 32px); padding: 0; display: flex; align-items: center; gap: 8px; background: none; box-shadow: none; }
 .dock.corner .main { display: inline-flex; flex: none; align-items: center; gap: 7px; padding: 8px 14px 8px 11px; border-radius: 999px; background: #08090c; color: #f1f3f7; font-size: 14px; box-shadow: 0 0 0 1px #ffffff2e, 0 6px 18px -6px rgb(10 16 30 / 0.5); } .dock.corner .main:hover:enabled { background: #1b2540; } .corner .main svg { color: var(--blue); }
 .said { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 5px 5px 5px 14px; border-radius: 14px; background: var(--panel); box-shadow: 0 6px 18px -6px rgb(10 16 30 / 0.5); } .said span { min-width: 0; margin-right: 8px; overflow-wrap: anywhere; font-weight: 550; } .said.bad span { color: #ffcf8a; }

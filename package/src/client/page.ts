@@ -78,13 +78,15 @@ export class Page extends Session {
     const t = e.composedPath()[0] as Element, p = e as PointerEvent;
     switch (e.type) {
       case 'pointerdown': return this.down(p); case 'pointerup': return this.up(p); case 'pointercancel': this.held = false; this.cancelDrag(); return;
-      case 'pointerrawupdate': return this.sample(p); case 'pointermove': if (!('onpointerrawupdate' in window)) this.sample(p); return this.move(p);
+      case 'pointerrawupdate': return this.sample(p); case 'pointermove': if (!('onpointerrawupdate' in window)) this.sample(p); this.through(p, t); return this.move(p);
       case 'dblclick': if (t.classList?.contains('glass')) this.deeper(p); return;
       case 'keydown': { const k = e as KeyboardEvent, typing = !!t.closest?.('[data-typing]') && t.getRootNode() !== document; if (!t.closest?.('.dock') && (k.key === 'ArrowUp' || k.key === 'ArrowDown') && this.state.name && (this.state.mode === 'setting' || this.state.mode === 'ready')) { this.step5(k.key === 'ArrowUp'); e.preventDefault(); return } this.key(k); if (!typing && !k.metaKey && !k.ctrlKey && t.getRootNode() === document && (k.key.length === 1 || /^(Enter|Backspace|Delete|Escape|Arrow|Page|Home|End)/.test(k.key))) e.preventDefault(); return }
       case 'keyup': this.keyed = false; if ((e as KeyboardEvent).key === 'Alt') { this.root.classList.remove('picking'); if (this.state.hover) this.set({ hover: null }) } return;
       case 'contextmenu': case 'dragstart': case 'mousedown': case 'touchstart': if (t.classList?.contains('glass')) e.preventDefault();
     }
   };
+  /** The mouse is behind the panel. */
+  private through(e: PointerEvent, t: Element) { const r = this.state.mode === 'choosing' && t.classList?.contains('glass') ? this.root.querySelector('.dock')?.getBoundingClientRect() : null; this.root.classList.toggle('through', !!r && e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) }
   /** The deepest one that was chosen, to find the way back down. */
   deep: HTMLElement | null = null;
   get around(): HTMLElement[] { const e = this.chosen; if (!e) return []; if (!this.deep?.isConnected || !e.contains(this.deep)) this.deep = e; return this.path(this.deep) }
