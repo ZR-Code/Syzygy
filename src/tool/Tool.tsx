@@ -121,11 +121,13 @@ const Tiny = ({ i, s }: { i: Row; s: State }) => <i className={`tiny ${mine(i.id
 /** Whatever covers the animation while it moves lets it show through, and comes back when it rests. While it is being used it stays: the mouse moves on it, or rests on it without trying an effect. */
 function useClear(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
-    const e = ref.current; if (!e) return; let used = performance.now() + 700, under = -1e9, over = false, raf = 0, was = new Map<HTMLElement, string>(); const use = (q: Event) => { if (q.type === 'pointermove') over = true; used = Math.max(used, performance.now()) }, out = () => { over = false }, kinds = ['pointermove', 'pointerdown', 'keydown', 'wheel'];
+    const e = ref.current; if (!e) return; let used = performance.now() + 700, under = -1e9, over = false, raf = 0, clock = 0, was = new Map<HTMLElement, string>(); const use = (q: Event) => { if (q.type === 'pointermove') over = true; used = Math.max(used, performance.now()) }, out = () => { over = false }, kinds = ['pointermove', 'pointerdown', 'keydown', 'wheel'];
     const go = () => {
-      raf = requestAnimationFrame(go); const now = performance.now(), all = session.get().mode === 'playing' && session.get().at === null ? session.moves : [], box = e.getBoundingClientRect(), next = new Map<HTMLElement, string>();
-      for (const m of all) { const look = m.style.cssText; next.set(m, look); if (was.has(m) && was.get(m) !== look) { const r = m.getBoundingClientRect(); if (r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) under = now } } was = next;
-      e.classList.toggle('see', now - under < 250 && now - used > 500 && (session.tasting || !(over || e.querySelector('button:focus-visible'))));
+      raf = requestAnimationFrame(go); const now = performance.now(), s = session.get(), held = session.dragging, plays = s.mode === 'playing' && s.at === null, all = plays || held ? session.moves : [], box = e.getBoundingClientRect(), next = new Map<HTMLElement, string>();
+      for (const m of all) { const look = m.style.cssText; next.set(m, look); if (held || (was.has(m) && was.get(m) !== look)) { const r = m.getBoundingClientRect(); if (r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) under = now } } was = next;
+      // Once it is clear it stays so while an effect is tried, and while it waits at its start to go again. Else it would blink there.
+      if (now - under < 250 && (held || session.tasting || (plays && session.now5 !== clock && session.now5 <= session.bar.start))) under = now; clock = session.now5;
+      e.classList.toggle('see', now - under < 250 && (held || now - used > 500) && (held || session.tasting || !(over || e.querySelector('button:focus-visible'))));
     }; for (const k of kinds) e.addEventListener(k, use, { passive: true }); e.addEventListener('pointerleave', out); raf = requestAnimationFrame(go); return () => { cancelAnimationFrame(raf); for (const k of kinds) e.removeEventListener(k, use); e.removeEventListener('pointerleave', out); e.classList.remove('see') };
   }, []);
 }

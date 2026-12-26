@@ -148,6 +148,8 @@ export class Session {
   get dragging() { return !!this.drag && (this.drag.moved || !!this.state.grip) }
   /** What moves on the page, also when it is only being tried. */
   get moves() { return this.pieces.length ? this.pieces : this.members }
+  /** Where the play bar is, in seconds. */
+  get now5() { return this.time }
   /** An effect is only being tried. */
   get tasting() { return !!this.trial }
   get members(): HTMLElement[] { return this.main ? [this.main, ...this.state.others] : [] }
