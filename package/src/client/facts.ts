@@ -8,12 +8,13 @@ export const movable = (e: Element) => WHOLE.has(e.tagName.toLowerCase()) || !/^
 
 const PSEUDO = /(?<!\\):(hover|focus-visible|focus-within|focus|active|target|checked|open|disabled|enabled|popover-open|starting-style)\b/g, STATE = /(?<!\\)\[(data|aria)-[^\]]*(?<!\\)\]/g;
 type Rule = { needs: string; style: CSSStyleDeclaration };
+/* An attribute that neither it nor anything around it has belongs to something else, unless the rule also names a class or an id. */
 /** Every rule that could reach this element at some other moment: hovered, pressed, opened or closed. */
 function others(e: Element): Rule[] {
   const out: Rule[] = []; const go = (rules: CSSRuleList, up: string | null) => {
     for (const r of rules) {
       const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : at }
-      if (at && own.style && (own.style.animationName || own.style.transform || own.style.animation)) { let bare = at.replace(PSEUDO, '').replace(STATE, ''); bare = bare.replace(/:(is|where)\(\s*\)/g, '').replace(/:not\([^()]*\)/g, ''); if (bare !== at) try { const now = e.matches(at); if (!now && e.matches(bare.trim() || '*')) out.push({ needs: at, style: own.style }) } catch { /* not a selector any more */ } }
+      if (at && own.style && (own.style.animationName || own.style.transform || own.style.animation)) { let bare = at.replace(PSEUDO, ''); const named = /[.#]/.test(bare.replace(STATE, '')); bare = bare.replace(STATE, q => (named || e.closest(`[${/^\[([\w-]+)/.exec(q)![1]}]`) ? '' : q)); bare = bare.replace(/:(is|where)\(\s*\)/g, '').replace(/:not\([^()]*\)/g, ''); if (bare !== at) try { const now = e.matches(at); if (!now && e.matches(bare.trim() || '*')) out.push({ needs: at, style: own.style }) } catch { /* not a selector any more */ } }
       const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at);
     } };
   for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website, such as a font */ } return out;

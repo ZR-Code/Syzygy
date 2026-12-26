@@ -9,7 +9,8 @@ import { isCode } from './ast.ts';
 import { plan } from './plan.ts';
 import { inspect, type Project } from './project.ts';
 import { Store } from './store.ts';
-import { tag } from './tag.ts';
+import { nearby, tag, type Follow } from './tag.ts';
+import { read } from './ast.ts';
 
 const HERE = import.meta.dirname, AT = '/__syzygy/';
 /** Names that always mean this computer. */
@@ -21,6 +22,8 @@ export default function syzygy(): Plugin {
   const near = (q: IncomingMessage) => { let host = ''; try { host = new URL(`http://${q.headers.host}`).hostname } catch { return false } const more = config.server.allowedHosts; return LOOP.test(q.socket.remoteAddress ?? '') && (LOCAL.test(host) || (Array.isArray(more) && more.includes(host))) };
   /** Only the page that this server made. */
   const ours = (q: IncomingMessage) => { const site = q.headers['sec-fetch-site'], given = Buffer.from(String(q.headers['x-syzygy'] ?? '')), want = Buffer.from(token); let from = ''; try { from = new URL(q.headers.origin ?? '').host } catch { return false } return from === q.headers.host && (site === undefined || site === 'same-origin') && String(q.headers['content-type']).startsWith('application/json') && given.length === want.length && timingSafeEqual(given, want) };
+  /** A file of this project that an import leads to. */
+  const within = (id: string | undefined) => { const at = id?.split('?')[0]; return at && path.isAbsolute(at) && !at.includes('/node_modules/') ? at : null };
   const body = (q: IncomingMessage) => new Promise<any>((done, fail) => { const all: Buffer[] = []; let n = 0; q.on('data', (d: Buffer) => { n += d.length; if (n > 1e6) { fail(new Error('too long')); q.destroy() } else all.push(d) }).on('end', () => { try { done(JSON.parse(Buffer.concat(all).toString('utf8') || '{}')) } catch (e) { fail(e) } }).on('error', fail) });
 
   const serve = (server: ViteDevServer) => async (q: IncomingMessage, r: ServerResponse, next: () => void) => {
@@ -46,10 +49,11 @@ export default function syzygy(): Plugin {
     configureServer(server) { if (project) server.middlewares.use(serve(server) as never) },
     /** A style file that an undo took away has nothing left to load. The page stops using it with the file that named it. */
     hotUpdate({ type, file }) { if (project && type === 'delete' && store.gone.has(path.normalize(file))) return [] },
-    transform(code, id, o) {
+    async transform(code, id, o) {
       const file = id.split('?')[0]; if (!project || o?.ssr || id.startsWith('\0') || !isCode(file) || file.includes('/node_modules/') || !path.isAbsolute(file)) return;
       let disk: string; try { disk = readFileSync(file, 'utf8') } catch { return } if (disk !== code) return; // something changed it on the way, so places in it wouldn't be right
-      return tag(code, path.relative(project.root, file).split(path.sep).join('/'), project.isPackage) ?? undefined;
+if (!code.includes('<')) return; const follow: Follow = async (from, by) => within((await this.resolve(from, by, { skipSelf: true }))?.id); let near; try { near = await nearby(read(code, file), file, project.isPackage, follow) } catch { return } // Vite shows a mistake in the code itself
+      return tag(code, path.relative(project.root, file).split(path.sep).join('/'), project.isPackage, near) ?? undefined;
     },
     transformIndexHtml: { order: 'post', handler: () => (project ? [{ tag: 'script', attrs: { type: 'module', src: `${config.base.replace(/\/$/, '').replace(/^\.$/, '')}${AT}client.js` }, injectTo: 'head-prepend' as const }] : []) },
   };

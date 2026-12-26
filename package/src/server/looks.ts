@@ -55,8 +55,8 @@ export async function addClass(code: string, ast: File, { open, parents }: Found
   let e = v.expression as Expression; if (e.type === 'StringLiteral') return into(e.end!, !e.value.trim() || /\s$/.test(e.value)); if (e.type === 'TemplateLiteral') return into(e.end!, /\s$/.test(e.quasis.at(-1)!.value.raw));
   if (e.type === 'CallExpression' && e.arguments.length && await joins(ast, e.callee as Node, o.resolve)) { const a = e.arguments.at(-1)!, line = code.slice(code.lastIndexOf('\n', a.start! - 1) + 1, a.start!); return { edits: [{ at: a.end!, end: a.end!, text: `,${/^[ \t]+$/.test(line) ? o.eol + line : ' '}${q}${cls}${q}` }] } }
   if (['ArrowFunctionExpression', 'FunctionExpression', 'ObjectExpression', 'ArrayExpression', 'SequenceExpression', 'JSXEmptyExpression'].includes(e.type)) return { why: 'Its class names come from a function, so a new one can’t simply be added.' };
-  if (o.foreign === 'import') return { why: 'Its class names are worked out while the page runs, and the package that draws it may expect more than text there.' };
   const module = e.type === 'MemberExpression' && e.object.type === 'Identifier' && /\.module\.\w+$/.test(importsOf(ast).get(e.object.name)?.from ?? '');
+  if (o.foreign === 'import' && !module) return { why: 'Its class names are worked out while the page runs, and the package that draws it may expect more than text there.' };
   return { edits: module ? [{ at: e.start!, end: e.start!, text: '`${' }, { at: e.end!, end: e.end!, text: `} ${cls}\`` }] : [{ at: e.start!, end: e.start!, text: '[' }, { at: e.end!, end: e.end!, text: `, ${q}${cls}${q}].filter(Boolean).join(${q} ${q})` }] };
 }
 /** What React would do with `className={false}` or an empty text is the same as before. */

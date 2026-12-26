@@ -8,7 +8,7 @@ import { elementAt, importsOf, isCode, nameOf, read, rootOf, walk, type Found, t
 import { apply, diff, type Edit, type Line } from './edit.ts';
 import { addClass, styleOf, written, type Resolve } from './looks.ts';
 import { allowed, sources, type Project } from './project.ts';
-import { fingerprint, foreignOf } from './tag.ts';
+import { fingerprint, foreignOf, nearby, passesOn } from './tag.ts';
 import { cssFor, kebab, lands, motionFor } from './write.ts';
 
 export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
@@ -42,7 +42,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (!Buffer.from(code, 'utf8').equals(bytes)) return no('This file isn’t plain UTF-8 text, so changing it could damage it.');
     let ast: File; try { ast = read(code, file) } catch { return no('This file can’t be read as React code right now.') }
     const found = elementAt(ast, place.line, place.col); if (!found) return no('The element isn’t where the page says it is.');
-    const isPackage = ctx.project.isPackage, tagName = nameOf(found.open.name), foreign = /^[a-z][^.]*$/.test(tagName) ? null : foreignOf(ast, isPackage)(tagName), motion = ctx.project.motion, comp = componentOf(found.parents);
+    const isPackage = ctx.project.isPackage, tagName = nameOf(found.open.name), foreign = /^[a-z][^.]*$/.test(tagName) ? null : foreignOf(ast, isPackage, await nearby(ast, file, isPackage, async (from, by) => { const at = await ctx.resolve(from, by); return at && path.isAbsolute(at) && !at.includes('/node_modules/') ? at : null }))(tagName), motion = ctx.project.motion, comp = componentOf(found.parents);
     if (!foreign && tagName !== facts.tag) return no('The element on the page isn’t the one in the code.');
     name = !comp ? words(path.basename(file).replace(/\..*$/, '')) + (outermost(found.parents) ? '' : ` ${WORD[facts.tag] ?? facts.tag}`) : words(comp.name) + (outermost(found.parents) ? '' : ` ${/^[A-Z]\w*$/.test(tagName) ? words(tagName) : WORD[facts.tag] ?? facts.tag}`); name = [...new Set(name.split(' '))].join(' ') || 'element';
     where = `${place.file}, line ${place.line}`;
@@ -77,7 +77,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     } else {
       if (facts.translate && !lands(spec)) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
       const base = `${kebab(name)}-enter`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
-      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!written(own as Node).some(c => facts.classes.includes(c))) return no(`<${tagName}> is made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
+      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!(own ? arrives(ast, own as Node, facts.classes) : passesOn(ast, tagName))) return no(`<${tagName}> is made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
       const resolve: Resolve = async from => { const at = await ctx.resolve(from, file); try { return at ? { file: at, code: readFileSync(at, 'utf8') } : null } catch { return null } };
       const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign, resolve }); if (!got.edits) return no(got.why!);
       const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
@@ -96,6 +96,11 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
     return { ok: false, why: e.message, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
   }
+}
+/** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */
+function arrives(ast: File, own: Node, classes: string[]) {
+  if (written(own).some(c => classes.includes(c))) return true; const names = new Set<string>(), imports = importsOf(ast); let ok = false; walk(own, n => { if (n.type === 'Identifier') names.add(n.name); if (n.type === 'MemberExpression' && n.object.type === 'Identifier' && /\.module\.\w+$/.test(imports.get(n.object.name)?.from ?? '')) { const k = nameOf(n.property as Node); ok ||= k.length > 2 && classes.some(c => c.includes(k)) } });
+  walk(ast.program, n => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && names.has(n.id.name) && n.init && !/Function/.test(n.init.type)) ok ||= written(n.init as Node).some(c => classes.includes(c)) }); return ok;
 }
 const styled = ({ open }: Found) => { const s = styleOf(open); let has = false; if (s) walk(s, n => { if (n.type === 'ObjectProperty' && /^(transform|translate|rotate|scale)$/.test(nameOf(n.key as Node))) has = true }); return has };
 const motionPart = (ast: File, name: string) => /^(motion|framer-motion)(\/|$)/.test(importsOf(ast).get(rootOf(name))?.from ?? '');
