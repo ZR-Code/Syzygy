@@ -248,6 +248,19 @@ function frames(id: string, k: Track, put: (v: number) => string): string {
   return `@keyframes ${id} {\n${k.values.map((v, i) => `  ${n(k.times[i] * 100, 1)}% { ${put(v)}${i < k.eases.length ? ` animation-timing-function: ${cssEase(k.eases[i])};` : ''} }`).join('\n')}\n}`;
 }
 
+/** Opacity that goes past 0 or 1 on the way, cut exactly where it gets there. Browsers disagree about what is outside: some cut each keyframe off, which bends the way to it. */
+function capped(k: Track): Track {
+  if (k.kind !== 'keys' || k.values.every(v => v >= 0 && v <= 1)) return k; const cap = (v: number) => Math.min(1, Math.max(0, v)), mix = (a: number[], b: number[], u: number) => a.map((v, i) => v + (b[i] - v) * u), values = [cap(k.values[0])], times = [k.times[0]], eases: Bezier[] = [];
+  k.eases.forEach((e, i) => {
+    const a = k.values[i], b = k.values[i + 1], t = k.times[i], T = k.times[i + 1] - t; let p = [[0, 0], [e[0], e[1]], [e[2], e[3]], [1, 1]]; // the curve of this piece, cut shorter with every edge it crosses
+    const add = (v: number, time: number, q: number[][]) => { const [x0, y0] = q[0], w = q[3][0] - x0, h = q[3][1] - y0; if (time <= times[times.length - 1] + 1e-6) return; values.push(v); times.push(time); eases.push(Math.abs(h) < 1e-9 || w < 1e-9 ? [0, 0, 1, 1] : [(q[1][0] - x0) / w, (q[1][1] - y0) / h, (q[2][0] - x0) / w, (q[2][1] - y0) / h]) };
+    for (const edge of (a < b ? [0, 1] : [1, 0]).filter(q => (a - q) * (b - q) < 0)) {
+      const y = (edge - a) / (b - a), at = (u: number) => { const [A, B, C, D] = p, ab = mix(A, B, u), bc = mix(B, C, u), cd = mix(C, D, u), l = mix(ab, bc, u), m = mix(bc, cd, u), o = mix(l, m, u); return [[A, ab, l, o], [o, m, cd, D]] }; let lo = 0, hi = 1; for (let n = 0; n < 50; n++) { const u = (lo + hi) / 2; if (at(u)[0][3][1] < y) lo = u; else hi = u }
+      const [left, right] = at(lo); add(edge, t + left[3][0] * T, left); p = right;
+    }
+    add(cap(b), t + T, p);
+  }); return { kind: 'keys', values, times, eases };
+}
 /** A gradient in CSS. A picture can't be animated there, but registered variables can: whatever changes gets one. */
 function gradient(id: string, palette: string[]) {
   const all = palette.map(read), one = all[0], decls: string[] = [], put: ((v: number) => string)[] = [], part = (name: string, syntax: string, get: (f: (typeof all)[number]) => string) => { if (all.every(f => get(f) === get(one))) return get(one); const v = `--${id}-${name}`; decls.push(`@property ${v} { syntax: "<${syntax}>"; inherits: false; initial-value: ${get(one)}; }`); put.push(i => `${v}: ${get(all[Math.round(i)])};`); return `var(${v})` };
@@ -257,7 +270,7 @@ function gradient(id: string, palette: string[]) {
 
 /** The rules of one animation. `id` is what its keyframes are called. */
 export function rules(spec: Spec, id: string, group?: Group) {
-  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0; const fill = filled(s) ? gradient(id, s.palette!) : null;
+  const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s).map(l => (l.key === 'opacity' ? { ...l, track: capped(l.track) } : l)), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0; const fill = filled(s) ? gradient(id, s.palette!) : null;
   const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} both` };
   const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
   if (!live.length && still(s.x) && still(s.y) && !first(s.x) && !first(s.y)) {
@@ -319,7 +332,7 @@ ${all}.forEach(el => seen.observe(${area}));`;
   if (!two && when !== 'open') return `for (const el of ${all}) {
   const play = () => {
     el.classList.add("on");
-    el.getAnimations().forEach(a => { a.cancel(); a.play(); });
+    el.getAnimations().forEach(a => { a.currentTime = 0; a.play(); });
   };
 ${starts('play()')}
 }`;
@@ -339,7 +352,7 @@ button.addEventListener("click", () => ${all}.forEach(el => { el.hidden = !el.hi
     while (on !== want) {
       on = want;${when === 'open' ? '\n      if (on) el.hidden = false;' : `\n      el.classList.toggle("on", on);`}
       el.classList.toggle("leaving", !on);
-      await Promise.all(el.getAnimations().map(a => a.finished));${when === 'open' ? '\n      if (!on) el.hidden = true;' : ''}
+${when === 'open' ? '      el.offsetWidth; // Firefox finds no animations before this\n' : ''}      await Promise.all(el.getAnimations().map(a => a.finished));${when === 'open' ? '\n      if (!on) el.hidden = true;' : ''}
     }
     busy = false;
   };

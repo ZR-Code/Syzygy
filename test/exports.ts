@@ -1,7 +1,7 @@
 // Runs the exported Motion and CSS code in a real browser and compares position, size, rotation and opacity over time with the preview.
 // node test/exports.ts moves | layers | parts | more | exits     one part, so all can run at the same time
 // node test/exports.ts specs.json         animations made on the page, saved by flow-takes.ts
-import { build } from 'esbuild'; import { chromium } from 'playwright'; import { execFileSync } from 'node:child_process'; import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'; import path from 'node:path';
+import { build } from 'esbuild'; import { browser } from './browser.ts'; import { execFileSync } from 'node:child_process'; import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'; import path from 'node:path';
 import { make, KINDS } from './hands.ts'; import { PROPS, type Spec, type Take } from '../src/engine/types.ts'; import { pose, round, still, stop, total } from '../src/engine/play.ts'; import { adjust, understand } from '../src/engine/understand.ts'; import { matched, toAll, toCss, toMotion, type Group } from '../src/engine/export.ts'; import { compose, layer, perform as whole, span, open as openTake, type Play, type Step, type Dot, type LayerTake } from '../src/engine/layers.ts'; import { carry, flip, type Way } from '../src/engine/exit.ts'; import { clamp, io, perform, ramp, slide } from './perform.ts'; import { off, seen, tint, where, type Seen } from './see.ts';
 const root = path.join(import.meta.dirname, '..'), rng = (s: number) => () => { s = (s * 48271) % 2147483647; return s / 2147483647 }, r = rng(4242), cases: { id: string; spec: Spec; exit?: Spec; group?: Group; order?: number }[] = [], file = process.argv.slice(2).find(a => a.endsWith('.json')), only = file ? 'file' : process.argv.slice(2).find(a => a === 'moves' || a === 'layers' || a === 'parts' || a === 'more' || a === 'exits');
 if (file) cases.push(...JSON.parse(readFileSync(file, 'utf8')));
@@ -75,7 +75,7 @@ try {
   execFileSync(path.join(root, 'node_modules/.bin/tsc'), ['-p', dir], { stdio: 'inherit' }); // the exported code has to be valid TypeScript
   const js = (await build({ entryPoints: [path.join(dir, 'main.tsx')], bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })).outputFiles[0].text;
   const html = `<style>.b{position:absolute;left:600px;top:500px;width:200px;height:200px;background:#336699;color:#000}.b i{position:absolute;width:0;height:0}.b i+i{left:200px;top:200px}</style><style id="c">${cases.map((c, i) => toCss(c.spec, `Box ${i}`, c.group, c.exit)).join('\n')}</style><div id="m"></div><div id="s"></div>`;
-  const b = await chromium.launch(), worst = { css: { px: 0, id: '' }, motion: { px: 0, id: '' } }, note = (k: 'css' | 'motion', px: number, id: string) => { if (px > worst[k].px) worst[k] = { px, id } };
+  const b = await browser.launch(), worst = { css: { px: 0, id: '' }, motion: { px: 0, id: '' } }, note = (k: 'css' | 'motion', px: number, id: string) => { if (px > worst[k].px) worst[k] = { px, id } };
   const open = async (reducedMotion: 'reduce' | 'no-preference') => { const p = await (await b.newContext({ reducedMotion, viewport: { width: 1300, height: 1000 } })).newPage(); await p.setContent(html); await p.addScriptTag({ content: js }); return p };
   const p = await open('no-preference');
 

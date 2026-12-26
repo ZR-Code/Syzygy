@@ -153,7 +153,7 @@ for (const el of document.querySelectorAll(".${id}")) {
   const go = async () => {
     if (busy) return;
     busy = true;
-    for (;;) {
+    for (;;) {${open ? '\n      el.offsetWidth; // Firefox finds no animations before this' : ''}
       await Promise.allSettled(el.getAnimations().map(a => a.finished));${open ? '\n      if (now === "leaving") el.hidden = true;' : ''}
       const next = !want ? "leaving" : now === "leaving" ? "enter" : over ? "on" : now === "on" ? "back" : now;
       if (next === now) break;
