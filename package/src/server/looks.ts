@@ -5,13 +5,14 @@ import type { Edit } from './edit.ts';
 
 export type Resolve = (from: string) => Promise<{ file: string; code: string } | null>;
 type Answer = { edits: Edit[]; why?: undefined } | { edits?: undefined; why: string };
-const JOINERS: Record<string, string[]> = { clsx: ['default', 'clsx'], 'clsx/lite': ['default', 'clsx'], classnames: ['default'], 'tailwind-merge': ['twMerge', 'twJoin'], 'class-variance-authority': ['cx'], 'cva': ['cx'] };
+const JOINERS: Record<string, string[]> = { clsx: ['default', 'clsx'], 'clsx/lite': ['default', 'clsx'], classnames: ['default'], 'tailwind-merge': ['twMerge', 'twJoin'], 'class-variance-authority': ['cx'], 'cva': ['cx'], cn: ['cn', 'clsx', 'twMerge', 'twJoin'] };
 const isJoiner = (ast: File, name: string) => { const i = importsOf(ast).get(name); return !!i && !!JOINERS[i.from]?.includes(i.name) };
 
 /** Does this call put class names together, however many it gets? A helper of the project, such as `cn`, is looked up. */
 async function joins(ast: File, callee: Node, resolve: Resolve): Promise<boolean> {
   if (callee.type !== 'Identifier') return false; if (isJoiner(ast, callee.name)) return true; const i = importsOf(ast).get(callee.name); if (!i || i.name === '*') return false;
   const there = await resolve(i.from); if (!there || there.file.includes('node_modules')) return false; let other: File; try { other = read(there.code, there.file) } catch { return false } let ok = false;
+  for (const n of other.program.body) if (n.type === 'ExportNamedDeclaration' && n.source && n.specifiers.some(s => s.type === 'ExportSpecifier' && nameOf(s.exported) === i.name && JOINERS[n.source!.value]?.includes(nameOf(s.local)))) return true; // export { cn } from 'cn'
   walk(other.program, (n, parents) => {
     const f = n.type === 'FunctionDeclaration' ? n : n.type === 'VariableDeclarator' && (n.init?.type === 'ArrowFunctionExpression' || n.init?.type === 'FunctionExpression') ? n.init : null; if (!f) return; const own = n.type === 'FunctionDeclaration' ? n.id?.name : n.type === 'VariableDeclarator' && n.id.type === 'Identifier' ? n.id.name : null, main = parents.at(-1)?.type === 'ExportDefaultDeclaration';
     if (i.name === 'default' ? !main : own !== i.name) return; const p = f.params[0], rest = f.params.length === 1 && p.type === 'RestElement' && p.argument.type === 'Identifier' ? p.argument.name : null; if (!rest) return;

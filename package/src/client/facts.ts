@@ -57,7 +57,7 @@ function framesOf(name: string): CSSKeyframesRule | null {
 function gateOf(e: Element): string | null {
   const all = new Set<string>(); const go = (rules: CSSRuleList, up: string | null) => { for (const r of rules) {
     if (!active(r)) continue; const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : `:is(${up}) :is(${at})` } const s = own.style ?? (r as unknown as { style?: CSSStyleDeclaration }).style;
-    if (at && s && (s.animationName || s.animation) && !/^(none|initial)$/.test(s.animationName)) try { if (e.matches(at)) all.add(/(?<!\\):(hover|focus|active|target)/.test(at) ? '?' : (last(at, e).match(/(?<!\\)\[(data|aria|open|hidden)[^\]]*\]/g) ?? []).join('')) } catch { /* not a selector any more */ }
+    if (at && s && (s.animationName || s.animation) && !/^(none|initial)$/.test(s.animationName)) try { if (e.matches(at)) all.add(/(?<!\\):(hover|focus|active|target)/.test(at) ? '?' : (last(at, e).replace(/:not\([^()]*\)/g, '').match(/(?<!\\)\[(data|aria|open|hidden)[^\]]*\]/g) ?? []).join('')) } catch { /* not a selector any more */ }
     const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at);
   } };
   for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website */ }

@@ -20,6 +20,6 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 @starting-style { .gentle[open] { opacity: 0; transform: translateY(40px) scale(.9); } }
 .toast { position: fixed; right: 10px; bottom: 10px; width: 260px; padding: 16px; background: #cfc; text-align: right; }
 .sheet { position: fixed; left: 40px; bottom: 90px; width: 260px; padding: 20px; background: #fde; }
-.sheet[data-state='open'] { animation: sheet-in .25s ease-out; }
-.sheet[data-state='closed'] { animation: sheet-in .3s ease-in reverse forwards; }
+.sheet:where([data-state='open']), .sheet:where([data-open]:not([data-open='false'])) { animation: sheet-in .25s ease-out; }
+.sheet:where([data-state='closed']), .sheet:where([data-closed]:not([data-closed='false'])) { animation: sheet-in .3s ease-in reverse forwards; }
 @keyframes sheet-in { from { opacity: 0; translate: 0 30px; scale: .9; filter: blur(var(--none-of-it, 0)); } }
