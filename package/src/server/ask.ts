@@ -3,7 +3,7 @@ import type { Bezier, Spec, Track } from '../../../src/engine/types.ts';
 import { hear, type Place } from './tag.ts';
 
 /** An animation of the project's own that it comes in with, once. */
-export type Enters = { name: string; /** The attribute that is on it while it is there, such as `[data-state=open]`, or empty. */ gate: string; /** The opacity in it, by moment. */ fades: [string, string][]; /** How long, in what way, after how long, and what it leaves. */ time: string; /** What else it changes, besides moving. */ also: string[] };
+export type Enters = { name: string; /** The attribute that is on it while it is there, such as `[data-state=open]`, or empty. */ gate: string; /** The opacity in it, by moment. */ fades: [string, string][]; /** How long, in what way, after how long, and what it leaves. */ time: string; /** What else it changes, besides moving. */ also: string[]; /** It goes away with the same one, the other way round. Some packages don't wait for that. */ same: boolean };
 /** What the browser sees of the element, on every copy of it that is on the page. */
 export type Facts = {
   /** How many the same code draws right now. */ count: number; tag: string; display: string; classes: string[];
@@ -38,7 +38,7 @@ function entersOf(v: any): Enters | null {
   if (!v || typeof v !== 'object' || typeof v.name !== 'string' || typeof v.time !== 'string' || !list(v.fades, 100) || !list(v.also, 100)) return null; const gate = v.gate === '' ? '' : state(v.gate); if (gate === null || (v.gate !== '' && (!gate || gate[0] !== '['))) return null;
   if (!/^[\d.]+s [a-z-]+(\([\d.,% a-z-]*\))? -?[\d.]+s (none|forwards|backwards|both)$/i.test(v.time)) return null;
   if (!v.fades.every((f: unknown) => list(f, 2) && f.length === 2 && /^((from|to|[\d.]+%)(, ?)?)+$/.test(String(f[0])) && /^([\d.]+%?|var\(--[\w-]+(, ?(initial|[\d.]+%?))?\))$/.test(String(f[1])))) return null;
-  return { name: v.name.slice(0, 200), gate, fades: v.fades.map((f: any) => [String(f[0]), String(f[1])]), time: v.time, also: v.also.filter((q: unknown): q is string => typeof q === 'string' && /^[a-z-]{1,60}$/.test(q)) };
+  return { name: v.name.slice(0, 200), gate, fades: v.fades.map((f: any) => [String(f[0]), String(f[1])]), time: v.time, same: v.same === true, also: v.also.filter((q: unknown): q is string => typeof q === 'string' && /^[a-z-]{1,60}$/.test(q)) };
 }
 const words = (v: unknown) => (list(v) ? v.filter((q): q is string => typeof q === 'string').map(q => q.slice(0, 200)) : []);
 export function askOf(v: any): Ask | null {

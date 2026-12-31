@@ -18,10 +18,16 @@ page.subscribe(() => { root.dataset.mode = glass.dataset.mode = page.state.mode;
 const useSaver = () => useSyncExternalStore(saver.subscribe, saver.get);
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 
-/** How much of the page that can be pressed is under the button, and can't be scrolled away from there: a message, a bar, or the end of the page. */
+/** How much of the page that can be pressed is under the button, and can't be scrolled out from under it: a message, a bar, or the beginning or end of what scrolls. */
 function covers(dock: HTMLElement) {
-  const r = dock.getBoundingClientRect(), end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2; let n = 0;
-  for (let x = r.left + 2; x < r.right; x += 12) for (let y = r.top + 2; y < r.bottom; y += 10) { const press = page.under(x, y)?.closest('a, button, input, select, textarea, label, summary, [role=button], [role=link], [onclick], [tabindex]'); if (!press) continue; if (end) { n++; continue } for (let p: Element | null = press; p; p = p.parentElement) if (/fixed|sticky/.test(getComputedStyle(p).position) || p.matches('dialog, [popover]')) { n++; break } }
+  const r = dock.getBoundingClientRect(), mid = (r.top + r.bottom) / 2 / innerHeight, where = mid < 0.3 ? 'top' : mid > 0.7 ? 'bottom' : 'side'; let n = 0;
+  const stuck = (e: Element) => {
+    for (let p: Element | null = e; p; p = p.parentElement) {
+      const c = getComputedStyle(p); if (/fixed|sticky/.test(c.position) || p.matches('dialog, [popover]')) return true; const root = p === document.documentElement; if (!root && !/auto|scroll/.test(c.overflowY)) continue; const room = p.scrollHeight - (root ? innerHeight : p.clientHeight), at = root ? scrollY : p.scrollTop;
+      if (room > 40) return where === 'top' ? at <= 2 : where === 'bottom' && at >= room - 2;
+    } return true;
+  };
+  for (let x = r.left + 2; x < r.right; x += 12) for (let y = r.top + 2; y < r.bottom; y += 10) { const press = page.under(x, y)?.closest('a, button, input, select, textarea, label, summary, [role=button], [role=link], [onclick], [tabindex]'); if (press && stuck(press)) n++ }
   return n;
 }
 /** The corners, then the middles of the edges. The first one where nothing is covered, or else where the least is. */
