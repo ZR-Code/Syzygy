@@ -41,3 +41,22 @@ export function setup(root: string): Setup {
   const lead = first ? before.slice(before.lastIndexOf('\n', first.start! - 1) + 1, first.start!) : ''; edits.push(first ? { at: first.start!, end: first.start!, text: /^[ \t]*$/.test(lead) ? `syzygy(),${eol}${lead}` : 'syzygy(), ' } : { at: list.start! + 1, end: list.start! + 1, text: 'syzygy()' });
   const after = apply(before, edits); try { read(after, file.replace(/\.[mc](?=[jt]s$)/, '.')) } catch { return { why: `The changed ${name} wouldn’t be valid code.` } } return { file, before, after };
 }
+
+/** Takes out what `init` added: the import, and the call in the list of plugins. Whatever else is around them stays. */
+export function without(root: string): Setup {
+  const name = NAMES.find(n => existsSync(path.join(root, n))); if (!name) return { why: 'There is no vite.config file here.' }; const file = path.join(root, name), as = file.replace(/\.[mc](?=[jt]s$)/, '.'), before = readFileSync(file, 'utf8');
+  let ast: File; try { ast = read(before, as) } catch { return { why: `${name} can’t be read as code right now.` } }
+  const got = ast.program.body.filter(n => n.type === 'ImportDeclaration' && n.source.value === 'syzygy-motion'); if (!got.length) return /syzygy-motion/.test(before) ? { why: `${name} uses syzygy-motion in a way Syzygy doesn’t know.` } : { why: `There is nothing from Syzygy in ${name}.`, done: true };
+  const line = got[0], own = got.length === 1 && line.type === 'ImportDeclaration' && line.specifiers.length === 1 && line.specifiers[0].type === 'ImportDefaultSpecifier' ? line.specifiers[0].local.name : null, odd = (n: Node) => ({ why: `${name} uses Syzygy in a way it doesn’t know, on line ${n.loc!.start.line}.` }); if (!own) return odd(line as Node);
+  const edits: Edit[] = []; let other: Node | null = null, found = 0;
+  walk(ast.program, (n, up) => {
+    if (n.type !== 'Identifier' || n.name !== own || up.includes(line as Node)) return; const call = up.at(-1)!, list = up.at(-2); if (call.type !== 'CallExpression' || call.callee !== n || list?.type !== 'ArrayExpression') { other ??= n; return }
+    found++; const i = list.elements.indexOf(call as never), next = list.elements[i + 1] as Node | null | undefined, last = i ? list.elements[i - 1] as Node | null : null, plain = (t: string) => /^\s*,?\s*$/.test(t), comma = /^\s*,/.exec(before.slice(call.end!))?.[0].length ?? 0;
+    if (next && plain(before.slice(call.end!, next.start!))) edits.push({ at: call.start!, end: next.start!, text: '' });
+    else if (!next && last && plain(before.slice(last.end!, call.start!))) edits.push({ at: last.end!, end: call.end!, text: '' });
+    else { let end = call.end! + (next === null ? 0 : comma), at = call.start!; const lead = /[ \t]*$/.exec(before.slice(0, at))![0].length, rest = /^[ \t]*(\r?\n)?/.exec(before.slice(end))![0]; if (/[\r\n]$/.test(before.slice(0, at - lead)) && /\n$/.test(rest)) { at -= lead; end += rest.length } else if (lead) end += rest.length; edits.push({ at, end, text: '' }) } // a comment beside it stays
+  });
+  if (other) return odd(other); if (!found) return odd(line as Node);
+  const alone = !ast.program.body.some(n => n !== line && n.type === 'ImportDeclaration'), rest = before.slice(line.end!), after1 = /^[ \t]*(\r?\n|$)/.exec(rest)?.[0].length ?? 0, blank = alone && after1 && /^\r?\n/.exec(rest.slice(after1))?.[0].length || 0; edits.push({ at: line.start!, end: line.end! + (after1 || /^[ \t]*/.exec(rest)![0].length) + blank, text: '' });
+  const after = apply(before, edits); try { if ([...importsOf(read(after, as)).values()].some(i => i.from === 'syzygy-motion')) throw 0 } catch { return { why: `The changed ${name} wouldn’t be valid code.` } } return { file, before, after };
+}

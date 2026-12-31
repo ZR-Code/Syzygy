@@ -95,7 +95,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     const imports = ast.program.body.filter(n => n.type === 'ImportDeclaration'), under = imports.length ? imports.at(-1)!.end! + (/^[ \t]*(\/\/.*|\/\*.*\*\/[ \t]*)?(?=\r?\n|$)/.exec(code.slice(imports.at(-1)!.end!))?.[0].length ?? 0) : null, start = ast.program.body[0]?.start ?? 0, /** On a line of its own under the imports, or above everything. */ add = (t: string): Edit => (under === null ? { at: start, end: start, text: text(`${t}\n${t.includes('\n') ? '\n' : ''}`) } : { at: under, end: under, text: text(`\n${t}`) });
     let after: string;
     if (motion) {
-      if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes needs version 12 or later.`);
+      if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes was tested with versions 12 to 15.`);
       if (foreign) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
       if (tagged) return no(`<${tagName}> can be one HTML element or another while the page runs, and Motion has to know which.`);
       if (uses2.some(g => g === 'background' || g === 'text')) return no('It changes a color. Motion would leave that color on the element for good, also in another theme or when it is hovered.');

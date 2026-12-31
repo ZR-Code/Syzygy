@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-export const VITE = [7, 8], REACT = [18, 19];
+export const VITE = [7, 8], REACT = [18, 19], MOTION = [12, 13, 14, 15];
 type Pkg = { name?: string; version?: string; type?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string>; peerDependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
-export type Motion = { from: 'motion/react' | 'framer-motion'; version: string; /** Knows everything the code uses. */ able: boolean };
+export type Motion = { from: 'motion/react' | 'framer-motion'; version: string; /** One that was tested, and knows everything the code uses. */ able: boolean };
 export type Project = { root: string; react: number; vite: number; motion: Motion | null; isPackage: (name: string) => boolean };
 
 const json = (file: string): Pkg | null => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } };
@@ -14,7 +14,7 @@ const up = (from: string): string[] => { const all = [from]; for (let d = from; 
 export const homeOf = (dir: string) => up(realpathSync(dir)).find(d => existsSync(path.join(d, 'package.json'))) ?? null;
 /** The version that is really installed. */
 export const installed = (root: string, name: string) => { for (const d of up(root)) { const p = json(path.join(d, 'node_modules', name, 'package.json')); if (p?.version) return p.version } return null };
-const major = (v: string | null) => (v ? parseInt(v, 10) : 0), past = (v: string, min: [number, number]) => { const [a, b] = v.split('.').map(Number); return a > min[0] || (a === min[0] && b >= min[1]) };
+const major = (v: string | null) => (v ? parseInt(v, 10) : 0);
 
 /** Frameworks on top of Vite, or instead of it. They draw pages on a server, or serve them in their own way. */
 const FRAMEWORKS: [string, string][] = [['next', 'Next.js'], ['@react-router/dev', 'React Router in framework mode'], ['@remix-run/dev', 'Remix'], ['@tanstack/react-start', 'TanStack Start'], ['astro', 'Astro'], ['gatsby', 'Gatsby'], ['vike', 'Vike'], ['vike-react', 'Vike'], ['waku', 'Waku'], ['@preact/preset-vite', 'Preact'], ['react-native', 'React Native'], ['react-scripts', 'Create React App']];
@@ -30,7 +30,7 @@ export function inspect(dir: string): { project: Project; why?: undefined } | { 
   if (!REACT.includes(major(react))) return { why: `This project has React ${react}. Syzygy works with React ${list(REACT)}.` };
   if (!VITE.includes(major(vite))) return { why: `This project has Vite ${vite}. Syzygy works with Vite ${list(VITE)}.` };
   const own = deps.motion ? 'motion' : deps['framer-motion'] ? 'framer-motion' : null, has = own && installed(root, own), known = new Map<string, boolean>();
-  return { project: { root, react: major(react), vite: major(vite), motion: own && has ? { from: own === 'motion' ? 'motion/react' : 'framer-motion', version: has, able: past(has, [12, 0]) } : null,
+  return { project: { root, react: major(react), vite: major(vite), motion: own && has ? { from: own === 'motion' ? 'motion/react' : 'framer-motion', version: has, able: MOTION.includes(major(has)) } : null,
     isPackage: name => { let k = known.get(name); if (k === undefined) known.set(name, (k = !!deps[name] || !!installed(root, name))); return k } } };
 }
 

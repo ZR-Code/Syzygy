@@ -18,14 +18,16 @@ Other setups aren't supported. Syzygy says so and changes nothing.
    npm install -D ./syzygy-motion-0.1.0.tgz
    npx --no-install syzygy-motion init
    ```
-   Use the real path of the package file. With pnpm or Yarn, add it with their own command. The second line stays the same. `init` shows the change to your Vite config and asks before making it.
+   Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm or Yarn, add it with their own command. The second line stays the same. `init` shows the change to your Vite config and asks before making it.
 3. Start your project as usual, such as with `npm run dev`. If it was running already, start it again. A small **Animate** button appears at the edge of the page, usually in a corner.
 
 ## Use
 1. Press **Animate** and click something on the page. The row of names lets you choose what is around it instead. For a menu or a popup, open it first and then press Animate: it stays open.
 2. **Set the start:** drag it to where the movement begins, and press **Next**.
 3. **Perform:** drag it the way it should move, at the speed you want, and let go.
-4. **Adjust** it if you like. **Play** shows it again.
+4. **Adjust** it if you like, or add effects, such as a fade, a bounce, or an answer to the mouse (**Hover or press**). **Play** shows it again.
+
+   No movement at all, only a fade or a hover? Press **Pick an effect instead** in step 2.
 5. Press **Save to my code**. You see each file and line that changes. Press **Save**, or **Back** to change nothing.
 6. The page updates, and the animation plays for real. **Undo save** next to that button puts the files back exactly. After that you can undo the save before it, and so on.
 
@@ -33,9 +35,25 @@ To stop, press the close button or Esc. While Animate is off, your page works as
 
 When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and offers **Copy code** and **Copy note for my agent**, with the file and line.
 
+## What it can save
+| | As CSS | With Motion |
+|---|---|---|
+| When the page loads or the element appears | yes | yes |
+| Place, size, angle, stretch, skew, tilt, fade, blur, shadow, corners, reveal, and the ready-made styles | yes | yes |
+| Delay and repeat | yes | yes |
+| On hover, on press | yes | yes |
+| A color | yes | as CSS |
+| When it scrolls into view | note | yes |
+| A way out, or opening and closing | note | note |
+| Word by word, letter by letter | note | note |
+| Several elements, one after another | note | note |
+| A gradient | note | note |
+
+**Note** means that Syzygy shows the code and a note for your coding agent, and doesn't change your files.
+
 ## Good to know
 - A build never contains Syzygy, only the animations you saved.
-- If your project has Motion or Framer Motion 12 or newer, animations are saved with it. Otherwise they are saved as CSS, in a new `.animations.css` file next to the component.
+- If your project has Motion or Framer Motion, version 12 to 15, animations are saved with it. Otherwise they are saved as CSS, in a new `.animations.css` file next to the component.
 - A save changes the code that draws the element. If that is a list or a component you use in several places, all of them move. Syzygy says so before you save.
 - If something comes in with a movement of its own, such as a popup, yours takes the place of it. Syzygy says so before you save.
 - To run your project without Syzygy for a while, such as for browser tests, start it with `SYZYGY=off` in front: `SYZYGY=off npm run dev`.
@@ -43,8 +61,27 @@ When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and of
 - Nothing leaves your computer. There is no account, no AI and no tracking.
 - People who ask their system for less motion don't see the animations.
 
-## Remove
-1. Take the two parts that `init` added out of your Vite config: the line `import syzygy from 'syzygy-motion';` and `syzygy()` in `plugins`.
-2. `npm uninstall syzygy-motion`
+## Limits
+Syzygy doesn't save, and says why, when:
+- **An installed package draws the element**, such as a dialog from a component library. Only simple components of Ant Design, Material UI, Mantine, Chakra UI, Radix Themes, React Bootstrap and reactstrap are known to be safe.
+- **The element has an animation that would get in the way**, or a transform or transition that Motion would switch off. In a project with Motion you can then often choose **Save it as CSS instead**.
+- **The class names come from somewhere it can't follow**, such as `{...props}` that may bring their own.
+- **It is part of a line of text**, or something around it is scaled or turned.
+- **The file is generated**, ignored by Git, or outside of the project.
 
-The animations you saved stay, and keep working.
+Also good to know:
+- A component that is used in several places can't be animated in only one of them. Syzygy says how many places a save changes.
+- The page may play the animation again whenever your code puts the element on the page again. That is how entrances work.
+- With Motion, the code for hover and press reads a ref while it draws, which strict React lint rules may point out.
+- A hover in CSS that comes back by itself, such as a wobble, stops at once when the mouse leaves.
+- Tested on macOS, with Chromium, Firefox and WebKit, React 18 and 19, Vite 7 and 8, and Motion 12 to 15. Not tested: Windows, Linux, phones and tablets, and monorepos.
+
+## Remove
+1. In your project's folder:
+   ```
+   npx --no-install syzygy-motion uninstall
+   ```
+   It shows the change to your Vite config and asks first. It takes out only the two parts that `init` added: the line that imports `syzygy-motion`, and `syzygy()` in `plugins`.
+2. `npm uninstall syzygy-motion`, or the same with your package manager. The first step tells you which.
+
+The animations you saved stay in your code, and keep working.

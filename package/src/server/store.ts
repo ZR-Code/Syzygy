@@ -9,11 +9,15 @@ import { allowed } from './project.ts';
 type Saved = { id: string; at: number; files: { file: string; before: string | null; after: string }[] };
 const now = (file: string) => (existsSync(file) ? readFileSync(file) : null), same = (a: Buffer | null, b: Buffer | null) => (a && b ? a.equals(b) : a === b);
 
+const logOf = (root: string) => path.join(tmpdir(), `syzygy-motion-${userInfo().username.replace(/\W/g, '')}`, `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`);
+/** Nothing can be undone after this. */
+export const forget = (root: string) => rmSync(logOf(root), { force: true });
+
 export class Store {
   /** New files that an undo took away again. */
   readonly gone = new Set<string>();
   private open = new Map<string, Change[]>(); private log: string; private root: string; private outDir?: string;
-  constructor(root: string, outDir?: string) { this.root = root; this.outDir = outDir; this.log = path.join(tmpdir(), `syzygy-motion-${userInfo().username.replace(/\W/g, '')}`, `${createHash('sha256').update(root).digest('hex').slice(0, 16)}.json`) }
+  constructor(root: string, outDir?: string) { this.root = root; this.outDir = outDir; this.log = logOf(root) }
   /** Keeps a change that is being looked at. Only the last few. */
   hold(changes: Change[]) { const id = randomUUID(); this.open.set(id, changes); if (this.open.size > 5) this.open.delete(this.open.keys().next().value!); return id }
   private get saves(): Saved[] { try { return JSON.parse(readFileSync(this.log, 'utf8')) } catch { return [] } }
