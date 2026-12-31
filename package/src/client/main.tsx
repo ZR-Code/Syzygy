@@ -18,15 +18,23 @@ page.subscribe(() => { root.dataset.mode = glass.dataset.mode = page.state.mode;
 const useSaver = () => useSyncExternalStore(saver.subscribe, saver.get);
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 
-/** Is something of the page under the button that can't be scrolled away from there, such as a message or a bar? Then another corner is better. */
-const CORNERS = ['', 'left', 'top', 'top left'];
+/** How much of the page that can be pressed is under the button, and can't be scrolled away from there: a message, a bar, or the end of the page. */
+function covers(dock: HTMLElement) {
+  const r = dock.getBoundingClientRect(), end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2; let n = 0;
+  for (let x = r.left + 2; x < r.right; x += 12) for (let y = r.top + 2; y < r.bottom; y += 10) { const press = page.under(x, y)?.closest('a, button, input, select, textarea, label, summary, [role=button], [role=link], [onclick], [tabindex]'); if (!press) continue; if (end) { n++; continue } for (let p: Element | null = press; p; p = p.parentElement) if (/fixed|sticky/.test(getComputedStyle(p).position) || p.matches('dialog, [popover]')) { n++; break } }
+  return n;
+}
+/** The corners, then the middles of the edges. The first one where nothing is covered, or else where the least is. */
+const PLACES = ['', 'left', 'top', 'top left', 'top mid', 'mid', 'side', 'side left'];
 function aside() {
-  const dock = root.querySelector<HTMLElement>('.dock.corner'); if (!dock) return; const taken = () => { const r = dock.getBoundingClientRect(), end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2; for (let x = r.left + 2; x < r.right; x += 12) for (let y = r.top + 2; y < r.bottom; y += 10) { const e = page.under(x, y), press = e?.closest('a, button, input, select, textarea, label, summary, [role=button], [role=link], [onclick], [tabindex]'); if (!press) continue; if (end) return true; for (let p: Element | null = press; p; p = p.parentElement) if (/fixed|sticky/.test(getComputedStyle(p).position) || p.matches('dialog, [popover]')) return true } return false };
-  if (!taken()) return; const was = dock.dataset.at ?? ''; for (const c of CORNERS) { if (c === was) continue; dock.dataset.at = c; if (!taken()) return } dock.dataset.at = was;
+  const dock = root.querySelector<HTMLElement>('.dock.corner'); if (!dock) return; const was = dock.dataset.at ?? ''; let best = was, least = covers(dock); if (!least) return;
+  for (const at of PLACES) { if (at === was) continue; dock.dataset.at = at; const n = covers(dock); if (n < least) { best = at; least = n } if (!n) break } dock.dataset.at = best;
 }
 /** Before anything is chosen: one small button. After a save it also says what happened. */
 function Idle() {
-  const { said } = useSaver(); return <div data-tool-root><section className="dock corner" data-tool aria-label="Syzygy">{said && <div className={`said ${said.bad ? 'bad' : ''}`}><span role="status">{said.text}</span>{said.undo && <button className="soft" title={said.next ? `The save before it, in ${said.next}` : undefined} onClick={() => void saver.undo()}>{said.next ? 'Undo the save before' : 'Undo save'}</button>}<button className="plain" aria-label="Hide this message" onClick={saver.hush}><Icon d="M5 5l10 10M15 5 5 15" /></button></div>}
+  const { said } = useSaver(), box = useRef<HTMLDivElement>(null); // what was said has been read after a while: only what can be done about it stays
+  useEffect(() => { if (!said || said.small || said.bad || !said.undo) return; const t = setInterval(() => { if (!box.current?.matches(':hover, :focus-within')) saver.shrink() }, 10_000); return () => clearInterval(t) }, [said]);
+  return <div data-tool-root><section className="dock corner" data-tool aria-label="Syzygy">{said && <div ref={box} title={said.small ? said.text : undefined} className={`said ${said.bad ? 'bad' : ''} ${said.small ? 'small' : ''}`}><span role="status">{said.text}</span>{said.undo && <button className="soft" title={said.next ? `The save before it, in ${said.next}` : undefined} onClick={() => void saver.undo()}>{said.next ? 'Undo the save before' : 'Undo save'}</button>}<button className="plain" aria-label="Hide this message" onClick={saver.hush}><Icon d="M5 5l10 10M15 5 5 15" /></button></div>}
     <button className="main" title="Syzygy: pick something on this page and act out how it moves" onClick={() => { saver.hush(); void font(); page.fresh5(); page.animate() }}><Icon d="M3 14c3-9 7-9 7-4s4 5 7-4" />Animate</button></section></div>;
 }
 /** The chosen element and everything around it. */

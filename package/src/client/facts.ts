@@ -1,5 +1,5 @@
 // What the browser knows about an element that its code doesn't say.
-import type { Facts } from '../server/ask.ts';
+import type { Enters, Facts } from '../server/ask.ts';
 import { MARK } from './page.ts';
 
 const WHOLE = new Set(['img', 'svg', 'video', 'canvas', 'iframe', 'input', 'textarea', 'select', 'button', 'embed', 'meter', 'progress']);
@@ -48,6 +48,35 @@ function overruled(e: Element): Now {
   if (hides.length) { const plain = new Set(hides.flatMap(h => marks(last(h, e)))); out.shown = shows.flatMap(q => marks(last(q, e))).find(m => !plain.has(m)) ?? ''; if (out.shown) out.moves = false }
   return out;
 }
+/** Every rule with this name, where the last one counts. */
+function framesOf(name: string): CSSKeyframesRule | null {
+  let found: CSSKeyframesRule | null = null; const go = (rules: CSSRuleList) => { for (const r of rules) { if (!active(r)) continue; if (r instanceof CSSKeyframesRule) { if (r.name === name) found = r } else if ((r as CSSGroupingRule).cssRules?.length) go((r as CSSGroupingRule).cssRules) } };
+  for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules) } catch { /* from another website */ } return found;
+}
+/** The attribute that has to be on it for its animation, by the rules that give it one. Null when they don't agree. */
+function gateOf(e: Element): string | null {
+  const all = new Set<string>(); const go = (rules: CSSRuleList, up: string | null) => { for (const r of rules) {
+    if (!active(r)) continue; const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : `:is(${up}) :is(${at})` } const s = own.style ?? (r as unknown as { style?: CSSStyleDeclaration }).style;
+    if (at && s && (s.animationName || s.animation) && !/^(none|initial)$/.test(s.animationName)) try { if (e.matches(at)) all.add(/(?<!\\):(hover|focus|active|target)/.test(at) ? '?' : (last(at, e).match(/(?<!\\)\[(data|aria|open|hidden)[^\]]*\]/g) ?? []).join('')) } catch { /* not a selector any more */ }
+    const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at);
+  } };
+  for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website */ }
+  return all.size === 1 && ![...all][0].includes('?') && ([...all][0].match(/\[/g) ?? []).length < 2 ? [...all][0] : null;
+}
+/** `[data-state=open]` and `[data-state=closed]`, or `[data-open]` and `[data-closed]`: never both at once. */
+function never(gate: string, other: string) {
+  const name = (q: string) => /^\[([\w-]+)/.exec(q)?.[1] ?? '', value = (q: string) => /=\s*["']?([^"'\]]*)/.exec(q)?.[1] ?? null, turns = /^data-(open|closed|ending-style|starting-style|enter|leave|entering|exiting)$/;
+  return (other.match(/(?<!\\)\[[^\]]+\]/g) ?? []).some(q => (name(q) === name(gate) ? value(q) !== null && value(gate) !== null && value(q) !== value(gate) : turns.test(name(q)) && turns.test(name(gate))));
+}
+/** Comes in with an animation of the project's own, once, and what that does is known: then a saved movement can take its place. */
+function entersOf(e: Element, later: Rule[]): Enters | null {
+  const c = getComputedStyle(e), name = c.animationName; if (name === 'none' || name.includes(',') || !/^[\d.]+$/.test(c.animationIterationCount) || +c.animationIterationCount !== 1 || /reverse/.test(c.animationDirection) || !(parseFloat(c.animationDuration) > 0)) return null;
+  const gate = gateOf(e), k = framesOf(name); if (gate === null || !k || !later.every(r => gate && never(gate, r.needs))) return null;
+  const fades: [string, string][] = [], also = new Set<string>(), stays = /forwards|both/.test(c.animationFillMode); /** Shared keyframes name effects that this element doesn't use: `blur(var(--enter-blur, 0))`. */ const idle = (v: string) => { const vars = v.match(/--[\w-]+/g); return !!vars && vars.every(q => /^(0[a-z%]*)?$/.test(c.getPropertyValue(q).trim())) };
+  for (const f of k.cssRules as unknown as Iterable<CSSKeyframeRule>) for (const p of f.style) { if (p === 'opacity') fades.push([f.keyText, f.style.opacity]); else if (!(TURNS as readonly string[]).includes(p) && !/^(animation|--)/.test(p) && !idle(f.style.getPropertyValue(p))) also.add(p) }
+  if (stays && also.size) return null; // it would lose what the animation leaves behind
+  return { name, gate, fades, time: `${c.animationDuration} ${c.animationTimingFunction} ${c.animationDelay} ${c.animationFillMode}`, also: [...also] };
+}
 /** Its transitions, as they are written. */
 const slides = (c: CSSStyleDeclaration) => { const cut = (v: string) => v.split(/,(?![^(]*\))/).map(q => q.trim()), [p, d, w, f, b] = [c.transitionProperty, c.transitionDuration, c.transitionDelay, c.transitionTimingFunction, c.transitionBehavior ?? 'normal'].map(cut), at = (l: string[], i: number) => l[i % l.length]; return p.map((q, i) => `${q} ${at(d, i)}${parseFloat(at(w, i)) ? ` ${at(w, i)}` : ''}${at(f, i) === 'ease' ? '' : ` ${at(f, i)}`}${at(b, i) === 'normal' ? '' : ` ${at(b, i)}`}`).join(', ') };
 const flat = (m: DOMMatrix) => Math.abs(m.a - 1) + Math.abs(m.b) + Math.abs(m.c) + Math.abs(m.d - 1) < 0.005 && m.is2D;
@@ -57,13 +86,15 @@ const secs = (t: string) => t.split(',').map(q => parseFloat(q));
 
 /** About every copy of it that the same code draws. */
 export function facts(el: Element): Facts {
-  const mark = el.getAttribute(MARK), all = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: all.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, starts: [], shown: null, within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el) };
+  const mark = el.getAttribute(MARK), all = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: all.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, enters: null, starts: [], shown: null, within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el) };
   for (const e of all.slice(0, 60)) {
     const c = getComputedStyle(e); if (c.animationName !== 'none') c.animationName.split(', ').forEach(n => n !== 'none' && animations.add(n));
     for (const a of e.getAnimations()) if (a.id !== 'syzygy' && !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)) animations.add('one made by a script');
     f.transform ||= c.transform !== 'none'; f.translate ||= c.translate !== 'none'; f.turned ||= c.scale !== 'none' || c.rotate !== 'none'; f.eases ||= slow(c.transitionProperty, c.transitionDuration);
   }
   for (const e of all.slice(0, 3)) { const o = overruled(e); f.appears ||= o.moves; f.eases ||= o.eases; f.starts = [...new Set([...f.starts, ...o.starts])]; if (o.shown !== null) f.shown = f.shown === null || f.shown === o.shown ? o.shown : '' }
+  const come = animations.size === 1 ? all.slice(0, 3).map(e => JSON.stringify(entersOf(e, others(e).filter(r => { const n = r.style.animationName || r.style.animation; return !!n && !/^(none|initial)/.test(n) })))) : [];
+  if (come.length && come.every(q => q === come[0])) f.enters = JSON.parse(come[0]); // closing it, and the like, stays as it is
   for (const e of all.slice(0, 3)) for (const { style } of others(e)) { const n = style.animationName || style.animation; if (n && n !== 'none' && n !== 'initial') later.add(n.split(/[ ,]/)[0]); f.shifts ||= !!style.transform && style.transform !== 'none' }
-  f.animations = [...animations]; f.later = [...later]; return f;
+  f.animations = [...animations]; f.later = f.enters ? [] : [...later]; return f;
 }

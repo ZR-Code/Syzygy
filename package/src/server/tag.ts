@@ -5,6 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import type { File } from '@babel/types';
 import MagicString from 'magic-string';
 import { HTML, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, type Node } from './ast.ts';
+import { countsProps, passesOn } from './known.ts';
 
 export const MARK = 'data-syzygy';
 export const fingerprint = (code: string | Buffer) => createHash('sha256').update(code).digest('hex').slice(0, 12);
@@ -16,9 +17,6 @@ export function hear(text: unknown): Place | null { const m = typeof text === 's
 const OTHER = /^(react|react-dom|three|@react-three\/.*|react-konva|konva|@react-pdf\/.*|ink|react-native.*|recharts|@pixi\/.*|@remotion\/.*|remotion)$/;
 
 export type Kind = 'import' | 'styled';
-/** These hand everything they get on to one HTML element, also without a class name. */
-const KNOWN: Record<string, string[]> = { 'react-router-dom': ['Link', 'NavLink'], 'react-router': ['Link', 'NavLink'], '@tanstack/react-router': ['Link'], 'lucide-react': ['*'] };
-export const passesOn = (ast: File, name: string) => { const i = importsOf(ast).get(name), k = i && KNOWN[i.from]; return !!k && (k.includes(i.name) || (k[0] === '*' && i.name !== '*')) };
 
 /** Where an import leads: a file of this project, or null. */
 export type Follow = (from: string, by: string) => Promise<string | null>;
@@ -77,8 +75,8 @@ export function tagsOf(ast: File): Set<string> {
 export function tag(code: string, file: string, isPackage: (name: string) => boolean, near?: Map<string, Kind>): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
   if (!code.includes('<')) return null; let ast: File; try { ast = read(code, file) } catch { return null } // Vite shows the mistake itself
   const print = fingerprint(code), s = new MagicString(code), foreign = foreignOf(ast, isPackage, near), tags = tagsOf(ast); let any = false;
-  walk(ast.program, n => {
-    if (n.type !== 'JSXElement') return; const open = n.openingElement, name = nameOf(open.name); if (!name || !open.loc) return; let at: number;
+  walk(ast.program, (n, parents) => {
+    if (n.type !== 'JSXElement') return; const open = n.openingElement, name = nameOf(open.name); if (!name || !open.loc || parents.some(p => p.type === 'JSXElement' && countsProps(ast, nameOf(p.openingElement.name)))) return; let at: number;
     if (/^[a-z][^.]*$/.test(name)) { if (!HTML.has(name)) return; at = open.attributes.at(-1)?.end ?? open.typeArguments?.end ?? open.name.end! } // last, so nothing that is passed on replaces it
     else {
       const kind = foreign(name), looks = open.attributes.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'className' || a.name.name === 'style') || passesOn(ast, name); at = open.attributes.at(-1)?.end ?? open.typeArguments?.end ?? open.name.end!;

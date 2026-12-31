@@ -8,7 +8,8 @@ import { elementAt, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, ty
 import { apply, diff, type Edit, type Line } from './edit.ts';
 import { addClass, styleOf, written, type Resolve } from './looks.ts';
 import { allowed, sources, type Project } from './project.ts';
-import { fingerprint, foreignOf, nearby, passesOn, tagsOf } from './tag.ts';
+import { passesOn, takesText } from './known.ts';
+import { fingerprint, foreignOf, nearby, tagsOf } from './tag.ts';
 import { cssFor, kebab, lands, motionFor } from './write.ts';
 
 export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
@@ -51,7 +52,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (facts.display === 'inline') return no('It is part of a line of text, and browsers can’t move that on its own. Pick the element around it, or let it be an inline-block.');
     if (facts.display === 'contents' || facts.display === 'none') return no('It has no box of its own on the page, so there is nothing to move.');
     if (facts.warped) return no('Something around it is scaled or turned, so the distances you see aren’t the ones the code would need.');
-    if (facts.animations.length) return no(`It has an animation already (${facts.animations.join(', ')}). Saving this one would take its place.`);
+    if (facts.animations.length && !facts.enters) return no(`It has an animation already (${facts.animations.join(', ')}). Saving this one would take its place.`);
     if (facts.later.length) return no(`It already animates at other moments, such as when it is hovered, opened or closed (${facts.later.join(', ')}). Saving this one would switch that off.`);
     if (foreign && motionPart(ast, tagName)) return no('Motion animates this element already, and two animations on one element would get in each other’s way.');
 
@@ -66,7 +67,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (tagged) return no(`<${tagName}> can be one HTML element or another while the page runs, and Motion has to know which.`);
       if (facts.transform || facts.turned || styled(found)) return no('It has a transform of its own, and Motion would replace it.');
       if (facts.shifts) return no('It has a transform on hover or press, and Motion would switch that off.');
-      if (facts.appears || facts.starts.length) return no('This project moves it already when it appears or changes. Two movements at once would not look like the preview.');
+      if (facts.appears || facts.enters || facts.starts.length) return no('This project moves it already when it appears or changes. Two movements at once would not look like the preview.');
       if (facts.shown !== null) return no('It stays on the page while it is hidden, so Motion would play this when the page loads, and not when it shows.');
       if (facts.eases) return no('It has a CSS transition on its transform, at least for a while, which would slow every step of a Motion animation down.');
       if (all.some(q => /\bLazyMotion\b/.test(q.text))) return no('This project loads Motion in parts (LazyMotion), so it isn’t certain that this one would run.');
@@ -84,9 +85,9 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (facts.shown?.[0] === '.' && !new RegExp(`(?<![\\w-])${facts.shown.slice(1)}(?![\\w-])`).test(code)) return no('It stays on the page while it is hidden, and the class name that shows it isn’t written in this file.');
       if (facts.translate && !lands(spec)) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
       const base = `${kebab(name)}-enter`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
-      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!(own ? arrives(ast, own as Node, facts.classes) : passesOn(ast, tagName))) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
+      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!passesOn(ast, tagName) && !(own && arrives(ast, own as Node, facts.classes))) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
       const resolve: Resolve = async from => { const at = await ctx.resolve(from, file); try { return at ? { file: at, code: readFileSync(at, 'utf8') } : null } catch { return null } };
-      const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign, resolve }); if (!got.edits) return no(got.why!);
+      const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign: takesText(ast, tagName) ? null : foreign, resolve }); if (!got.edits) return no(got.why!);
       const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
       const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
       const rule = cssFor(spec, name, cls, facts.translate, facts), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
@@ -98,6 +99,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? await used(all, comp.name, file, ctx) : 0;
     if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
     if (!motion && facts.starts.length) tell.push('This project moves it already when it appears. Your movement takes the place of that one. Anything else that it does then, such as a fade, stays.');
+    if (!motion && facts.enters) tell.push(`This project moves it already when it appears (${facts.enters.name}). Your movement takes the place of that one${facts.enters.fades.length ? ', and it still fades like before' : ''}.${facts.enters.also.length ? ` What else that one does is lost: ${facts.enters.also.join(', ')}.` : ''}${facts.enters.gate ? ' The way it goes away stays.' : ''}`);
     if (!motion && facts.shown) tell.push(`It stays on the page while it is hidden, so this plays every time it shows (${facts.shown}).${/\b(all|transform|translate|scale|rotate)\b/.test(facts.slides) ? ' If the project moves it then too, your movement takes the place of that one.' : ''}`);
     if (facts.within) tell.push('Something around it has an animation as well. When both play at once, this one moves along with that.');
     if (ask.css && ctx.project.motion) tell.push('This is CSS, although the project has Motion.');

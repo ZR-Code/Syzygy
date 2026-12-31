@@ -2,11 +2,13 @@
 import type { Bezier, Spec, Track } from '../../../src/engine/types.ts';
 import { hear, type Place } from './tag.ts';
 
+/** An animation of the project's own that it comes in with, once. */
+export type Enters = { name: string; /** The attribute that is on it while it is there, such as `[data-state=open]`, or empty. */ gate: string; /** The opacity in it, by moment. */ fades: [string, string][]; /** How long, in what way, after how long, and what it leaves. */ time: string; /** What else it changes, besides moving. */ also: string[] };
 /** What the browser sees of the element, on every copy of it that is on the page. */
 export type Facts = {
   /** How many the same code draws right now. */ count: number; tag: string; display: string; classes: string[];
   /** CSS animations or scripts that move it already, and those that would once it is hovered, opened or closed. */ animations: string[]; later: string[];
-  transform: boolean; translate: boolean; turned: boolean; /** Its transform changes when it is hovered or pressed. */ shifts: boolean; /** A CSS transition runs on its transform, or did until another rule ended it. */ eases: boolean; /** A rule that is overruled now moved it, or will. */ appears: boolean;
+  transform: boolean; translate: boolean; turned: boolean; /** Its transform changes when it is hovered or pressed. */ shifts: boolean; /** A CSS transition runs on its transform, or did until another rule ended it. */ eases: boolean; /** A rule that is overruled now moved it, or will. */ appears: boolean; enters: Enters | null;
   /** Where its movement starts by `@starting-style`: the properties that say so. */ starts: string[]; /** It stays on the page while it is hidden, and this is on it when it shows: an attribute or a class. Empty when it is hidden in a way that can't be told. */ shown: string | null; /** Its CSS transitions, as text. */ slides: string; /** Something around it has an animation. */ within: boolean;
   /** Something around it is scaled or turned. */ warped: boolean;
 };
@@ -31,8 +33,15 @@ const TURNS = ['transform', 'translate', 'scale', 'rotate'];
 /** `[data-open="true"]` or `.open`, and nothing else. */
 const state = (v: unknown) => (typeof v !== 'string' ? null : /^(\[[a-z][\w-]*(=("[\w -]*"|'[\w -]*'|[\w-]+))?\]|\.[a-z_][\w-]*)$/i.test(v) ? v : '');
 const slides = (v: unknown) => (typeof v === 'string' && v.length < 2000 && v.split(/,(?![^(]*\))/).every(q => /^\s*[a-z-]+( [\d.]+s){1,2}( [a-z-]+(\([\d., a-z%-]*\))?)?( allow-discrete)?$/i.test(q)) ? v : '');
+/** Nothing gets through that isn't a plain attribute, a number or a time: it is written into a file. */
+function entersOf(v: any): Enters | null {
+  if (!v || typeof v !== 'object' || typeof v.name !== 'string' || typeof v.time !== 'string' || !list(v.fades, 100) || !list(v.also, 100)) return null; const gate = v.gate === '' ? '' : state(v.gate); if (gate === null || (v.gate !== '' && (!gate || gate[0] !== '['))) return null;
+  if (!/^[\d.]+s [a-z-]+(\([\d.,% a-z-]*\))? -?[\d.]+s (none|forwards|backwards|both)$/i.test(v.time)) return null;
+  if (!v.fades.every((f: unknown) => list(f, 2) && f.length === 2 && /^((from|to|[\d.]+%)(, ?)?)+$/.test(String(f[0])) && /^([\d.]+%?|var\(--[\w-]+(, ?(initial|[\d.]+%?))?\))$/.test(String(f[1])))) return null;
+  return { name: v.name.slice(0, 200), gate, fades: v.fades.map((f: any) => [String(f[0]), String(f[1])]), time: v.time, also: v.also.filter((q: unknown): q is string => typeof q === 'string' && /^[a-z-]{1,60}$/.test(q)) };
+}
 const words = (v: unknown) => (list(v) ? v.filter((q): q is string => typeof q === 'string').map(q => q.slice(0, 200)) : []);
 export function askOf(v: any): Ask | null {
   const spec = specOf(v?.spec), f = v?.facts; if (!spec || !f || !num(f.count) || typeof f.tag !== 'string') return null;
-  return { place: hear(v.place), near: hear(v.near), inner: hear(v.inner), name: String(v.name ?? 'Element').replace(/[^\p{L}\p{N} _-]/gu, ' ').trim().slice(0, 60) || 'Element', spec, css: v.css === true, facts: { count: f.count, tag: f.tag.toLowerCase().replace(/[^a-z0-9]/g, ''), display: String(f.display ?? ''), classes: words(f.classes), animations: words(f.animations), later: words(f.later), transform: !!f.transform, translate: !!f.translate, turned: !!f.turned, shifts: !!f.shifts, eases: !!f.eases, appears: !!f.appears, starts: TURNS.filter(t => words(f.starts).includes(t)), shown: state(f.shown), slides: slides(f.slides), within: !!f.within, warped: !!f.warped } };
+  return { place: hear(v.place), near: hear(v.near), inner: hear(v.inner), name: String(v.name ?? 'Element').replace(/[^\p{L}\p{N} _-]/gu, ' ').trim().slice(0, 60) || 'Element', spec, css: v.css === true, facts: { count: f.count, tag: f.tag.toLowerCase().replace(/[^a-z0-9]/g, ''), display: String(f.display ?? ''), classes: words(f.classes), animations: words(f.animations), later: words(f.later), transform: !!f.transform, translate: !!f.translate, turned: !!f.turned, shifts: !!f.shifts, eases: !!f.eases, appears: !!f.appears, enters: entersOf(f.enters), starts: TURNS.filter(t => words(f.starts).includes(t)), shown: state(f.shown), slides: slides(f.slides), within: !!f.within, warped: !!f.warped } };
 }
