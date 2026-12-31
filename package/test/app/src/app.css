@@ -23,3 +23,4 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 .sheet:where([data-state='open']), .sheet:where([data-open]:not([data-open='false'])) { animation: sheet-in .25s ease-out; }
 .sheet:where([data-state='closed']), .sheet:where([data-closed]:not([data-closed='false'])) { animation: sheet-in .3s ease-in reverse forwards; }
 @keyframes sheet-in { from { opacity: 0; translate: 0 30px; scale: .9; filter: blur(var(--none-of-it, 0)); } }
+.count { min-width: 120px; background: #e4e8f4; }

@@ -80,6 +80,8 @@ export class Session {
   protected tagOf(e: HTMLElement) { return this.nameOf(e) }
   /** The one with the handles. */
   protected mark5(e: HTMLElement, on: boolean) { e.classList.toggle('syz-live', on) }
+  /** What an element looks like right now, to notice that it changes. */
+  seen5(e: HTMLElement) { return e.style.cssText }
   /** Nobody has added or copied anything here yet. */
   fresh1 = (() => { try { return !shelf.OWN && !localStorage.getItem(MET) } catch { return false } })();
   /** From now on the hint is about the next things to do. */

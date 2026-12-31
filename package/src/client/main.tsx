@@ -66,7 +66,7 @@ function Look() {
 }
 let asked: Promise<unknown> | null = null; const font = () => (asked ??= new FontFace('Syzygy Sans', `url(${SYZYGY.at}font.woff2)`, { weight: '400 900' }).load().then(f => document.fonts.add(f)).catch(() => { /* the system's own is fine */ }));
 
-place(page, { basic: true, Idle, Around, Save, Look, looking: () => saver.seen.is !== 'none' });
+place(page, { basic: false, Idle, Around, Save, Look, looking: () => saver.seen.is !== 'none' });
 /** Draws again when a change is looked at, too. */
 const All = () => { useSaver(); return <Tool /> };
 const start = () => { document.documentElement.append(host); page.top5(); setInterval(aside, 400); createRoot(root).render(<All />); void saver.begin() };

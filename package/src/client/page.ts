@@ -1,8 +1,12 @@
 // The demo's session, on a page that isn't ours. It never changes the element: the preview is an animation on top of it, and
 // taking that away leaves everything as the page made it, also when React draws it again in the meantime.
 import { Session, type Look, type State } from '../../../src/tool/session.ts';
+import type { FxId } from '../../../src/tool/effects.ts';
+import type { Own } from '../../../src/engine/layers.ts';
+import { toCss, toMotion, toNote } from '../../../src/engine/export.ts';
+import { returns } from '../../../src/engine/trigger.ts';
 import { guard } from './guard.ts';
-import { facts, movable, widens } from './facts.ts';
+import { facts, hex, movable, widens } from './facts.ts';
 import { pose, total } from '../../../src/engine/play.ts';
 
 export const MARK = 'data-syzygy';
@@ -16,7 +20,7 @@ export const placeFor = (e: Element) => { const m = /([^/]+):(\d+):\d+$/.exec(sp
 export class Page extends Session {
   glass: HTMLElement | null = null; layer: HTMLElement | null = null; override root: HTMLElement;
   /** Where it was picked, so it can be found again after the page was drawn anew. */
-  private origin5: { spot: string | null; i: number } = { spot: null, i: 0 }; private moves5 = new Map<Element, Animation>(); private away5 = new Map<string, State>(); private timer = 0;
+  private origin5: { spot: string | null; i: number } = { spot: null, i: 0 }; /** What is on top of an element: its place adds up with the one it has, everything else takes the place of its own. */ private moves5 = new Map<Element, { add: Animation; put: Animation | null; look: string }>(); private away5 = new Map<string, State>(); private timer = 0;
   constructor(root: HTMLElement) { super(); this.root = root }
 
   // What is under the mouse.
@@ -36,15 +40,27 @@ export class Page extends Session {
   protected override mark5() {}
   protected override grab(_: Element, id: number) { this.glass?.setPointerCapture(id) }
   protected override wear(e: HTMLElement, look: Look | null) {
-    const a = this.moves5.get(e); if (!look) { a?.cancel(); this.moves5.delete(e); return } const at = { translate: look.translate || '0px' };
-    if (a) { (a.effect as KeyframeEffect).setKeyframes([at, at]); return } const b = e.animate([at, at], { id: 'syzygy', duration: 1000, fill: 'both', composite: 'add' }); b.pause(); b.currentTime = 0; this.moves5.set(e, b);
+    const a = this.moves5.get(e); if (!look) { a?.add.cancel(); a?.put?.cancel(); this.moves5.delete(e); return }
+    const on = (frame: Keyframe, was: Animation | null | undefined, composite: CompositeOperation) => { if (was) { (was.effect as KeyframeEffect).setKeyframes([frame, frame]); return was } const b = e.animate([frame, frame], { id: 'syzygy', duration: 1000, fill: 'both', composite }); b.pause(); b.currentTime = 0; return b };
+    const { translate, ...rest } = look, more = Object.fromEntries(Object.entries(rest).filter(q => q[1])), any = Object.keys(more).length > 0; if (!any) a?.put?.cancel(); this.moves5.set(e, { add: on({ translate: translate || '0px' }, a?.add, 'add'), put: any ? on(more, a?.put, 'replace') : null, look: JSON.stringify(look) });
   }
-  protected override bare<T>(e: HTMLElement, f: () => T): T { const a = this.moves5.get(e); if (!a) return f(); a.cancel(); try { return f() } finally { a.pause(); a.currentTime = 0 } }
-  protected override looks(e: HTMLElement) { return this.styled(e, e) }
+  override seen5(e: HTMLElement) { return this.moves5.get(e)?.look ?? '' }
+  protected override bare<T>(e: HTMLElement, f: () => T): T { const a = this.moves5.get(e); if (!a) return f(); const all = [a.add, ...(a.put ? [a.put] : [])]; for (const q of all) q.cancel(); try { return f() } finally { for (const q of all) { q.pause(); q.currentTime = 0 } } }
+  protected override looks(e: HTMLElement): Own { const o = this.styled(e, e), c = getComputedStyle(e); return { ...o, color: hex(o.paint === 'color' ? c.color : c.backgroundColor) } } // in any way CSS can write a color
+  /** What this can’t do on a page that isn’t ours: nothing is kept in its browser, and the code comes with the save. */
+  override can(id: FxId) { return !['keep', 'code', 'saved', 'wrong'].includes(id) && super.can(id) }
   protected override measure() { if (!this.el || this.drag) return; const h = this.spotOf(this.el), was = this.state.home; if (!was || Math.abs(h.x - was.x) + Math.abs(h.y - was.y) + Math.abs(h.w - was.w) + Math.abs(h.h - was.h) > 0.5) this.set({ home: h }) }
   protected override save() {}
   /** What the server has to know. It is measured without the preview. */
-  get about() { const e = this.chosen!, s = this.spec!, T = total(s), far = Math.max(...Array.from({ length: 31 }, (_, i) => pose(s, (T * i) / 30).x)); return this.bare(e, () => ({ ...facts(e), widens: widens(e, far) })) }
+  get about() { const e = this.chosen!, s = this.enters, T = total(s), far = Math.max(...Array.from({ length: 31 }, (_, i) => pose(s, (T * i) / 30).x)); return this.bare(e, () => ({ ...facts(e), widens: widens(e, far), own: this.look2(e) })) }
+  private look2(e: HTMLElement) { const { radius, color } = this.looks(e); return { radius, color } }
+  /** How it comes in, whichever part is being changed. */
+  get enters() { return this.pair().enter }
+  /** Everything there is to save, and what can only be told. */
+  get all5() {
+    const s = this.state, { enter, exit } = this.pair(), when = s.trigger, back = returns(when), over = [...(s.text ? ['text'] : []), ...(s.others.length ? ['group'] : []), ...(when === 'open' ? ['open'] : exit && !back ? ['exit'] : [])];
+    return { spec: enter, over, acts: { when: when === 'open' ? 'load' : when, exit: back ? exit : null, also: this.also() }, words: { note: this.code(toNote), css: this.code(toCss), motion: this.code(toMotion) } };
+  }
 
   /** Only a press on the element itself brings its movement back: what is inside it can be chosen, too. */
   protected override kept4(t: Element | null) { const e = this.piece(t), q = e && e !== this.main ? this.shelf.get(e) : undefined; return e && q ? { main: e, ...q } : null }

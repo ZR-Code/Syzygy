@@ -1,5 +1,6 @@
 // What the browser knows about an element that its code doesn't say.
 import type { Enters, Facts } from '../server/ask.ts';
+import { PROPERTY, GROUPS, type GroupId } from '../server/groups.ts';
 import { MARK } from './page.ts';
 
 const WHOLE = new Set(['img', 'svg', 'video', 'canvas', 'iframe', 'input', 'textarea', 'select', 'button', 'embed', 'meter', 'progress']);
@@ -14,7 +15,7 @@ function others(e: Element): Rule[] {
   const out: Rule[] = []; const go = (rules: CSSRuleList, up: string | null) => {
     for (const r of rules) {
       const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : at }
-      if (at && own.style && (own.style.animationName || own.style.transform || own.style.animation)) { let bare = at.replace(PSEUDO, ''); const named = /[.#]/.test(bare.replace(STATE, '')); bare = bare.replace(STATE, q => (named || e.closest(`[${/^\[([\w-]+)/.exec(q)![1]}]`) ? '' : q)); bare = bare.replace(/:(is|where)\(\s*\)/g, '').replace(/:not\([^()]*\)/g, ''); if (bare !== at) try { const now = e.matches(at); if (!now && e.matches(bare.trim() || '*')) out.push({ needs: at, style: own.style }) } catch { /* not a selector any more */ } }
+      if (at && own.style && (own.style.animationName || own.style.transform || own.style.animation || GROUPS.some(g => own.style.getPropertyValue(PROPERTY[g])))) { let bare = at.replace(PSEUDO, ''); const named = /[.#]/.test(bare.replace(STATE, '')); bare = bare.replace(STATE, q => (named || e.closest(`[${/^\[([\w-]+)/.exec(q)![1]}]`) ? '' : q)); bare = bare.replace(/:(is|where)\(\s*\)/g, '').replace(/:not\([^()]*\)/g, ''); if (bare !== at) try { const now = e.matches(at); if (!now && e.matches(bare.trim() || '*')) out.push({ needs: at, style: own.style }) } catch { /* not a selector any more */ } }
       const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at);
     } };
   for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website, such as a font */ } return out;
@@ -89,17 +90,28 @@ export function widens(e: Element, by: number) {
   if (by <= 0 || e.getBoundingClientRect().right + by <= document.documentElement.clientWidth) return false; const cut = (q: Element) => /hidden|clip/.test(getComputedStyle(q).overflowX); if (cut(document.documentElement) || cut(document.body)) return false;
   for (let p: Element | null = e; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed' || p.matches('dialog, [popover]') || (p !== e && getComputedStyle(p).overflowX !== 'visible')) return false; return true;
 }
+const brush = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!; brush.canvas.width = brush.canvas.height = 1;
+/** Any color CSS knows, as red, green, blue and how solid it is, from 0 to 255. */
+export function rgba(color: string): number[] { brush.clearRect(0, 0, 1, 1); brush.fillStyle = '#000'; brush.fillStyle = color; brush.fillRect(0, 0, 1, 1); return [...brush.getImageData(0, 0, 1, 1).data] }
+export const hex = (color: string) => `#${rgba(color).slice(0, 3).map(q => q.toString(16).padStart(2, '0')).join('')}`;
+/** What it has of its own that an animation could take the place of. */
+function has(e: Element): GroupId[] {
+  const c = getComputedStyle(e), all: [GroupId, boolean][] = [['translate', c.translate !== 'none'], ['scale', c.scale !== 'none'], ['rotate', c.rotate !== 'none'], ['transform', c.transform !== 'none'], ['opacity', +c.opacity !== 1], ['filter', c.filter !== 'none'], ['clip', c.clipPath !== 'none'], ['textShadow', c.textShadow !== 'none'], ['corners', (q => !q.every(v => v === q[0] && /^[\d.]+px$/.test(v)))([c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius])], ['background', c.backgroundImage !== 'none' || rgba(c.backgroundColor)[3] !== 255], ['text', rgba(c.color)[3] !== 255 || /text/.test(c.backgroundClip) || rgba(c.webkitTextFillColor).join() !== rgba(c.color).join()]];
+  return all.filter(q => q[1]).map(q => q[0]);
+}
+/** What a CSS transition runs on. */
+const eased = (c: CSSStyleDeclaration): GroupId[] => { const d = secs(c.transitionDuration), all = c.transitionProperty.split(',').map((p, i) => ({ p: p.trim(), on: d[i % d.length] > 0 })).filter(q => q.on); return GROUPS.filter(g => all.some(q => q.p === 'all' || q.p === PROPERTY[g] || (g === 'corners' && /^border-.*radius$/.test(q.p)))) };
 /** About every copy of it that the same code draws. */
 export function facts(el: Element): Facts {
-  const mark = el.getAttribute(MARK), all = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: all.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, enters: null, starts: [], shown: null, within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el), widens: false };
+  const mark = el.getAttribute(MARK), all = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: all.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, enters: null, starts: [], shown: null, within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el), widens: false, own: { radius: 0, color: '' }, has: [], states: [], eased: [], wide: false, small: all.length === 1 && el.getBoundingClientRect().height < innerHeight / 2 }, add = (to: GroupId[], more: GroupId[]) => { for (const g of more) if (!to.includes(g)) to.push(g) };
   for (const e of all.slice(0, 60)) {
     const c = getComputedStyle(e); if (c.animationName !== 'none') c.animationName.split(', ').forEach(n => n !== 'none' && animations.add(n));
     for (const a of e.getAnimations()) if (a.id !== 'syzygy' && !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)) animations.add('one made by a script');
-    f.transform ||= c.transform !== 'none'; f.translate ||= c.translate !== 'none'; f.turned ||= c.scale !== 'none' || c.rotate !== 'none'; f.eases ||= slow(c.transitionProperty, c.transitionDuration);
+    f.transform ||= c.transform !== 'none'; f.translate ||= c.translate !== 'none'; f.turned ||= c.scale !== 'none' || c.rotate !== 'none'; f.eases ||= slow(c.transitionProperty, c.transitionDuration); add(f.has, has(e)); add(f.eased, eased(c)); f.wide ||= /okl|lab\(|lch\(|color\(/.test(c.boxShadow);
   }
   for (const e of all.slice(0, 3)) { const o = overruled(e); f.appears ||= o.moves; f.eases ||= o.eases; f.starts = [...new Set([...f.starts, ...o.starts])]; if (o.shown !== null) f.shown = f.shown === null || f.shown === o.shown ? o.shown : '' }
   const come = animations.size === 1 ? all.slice(0, 3).map(e => JSON.stringify(entersOf(e, others(e).filter(r => { const n = r.style.animationName || r.style.animation; return !!n && !/^(none|initial)/.test(n) })))) : [];
   if (come.length && come.every(q => q === come[0])) f.enters = JSON.parse(come[0]); // closing it, and the like, stays as it is
-  for (const e of all.slice(0, 3)) for (const { style } of others(e)) { const n = style.animationName || style.animation; if (n && n !== 'none' && n !== 'initial') later.add(n.split(/[ ,]/)[0]); f.shifts ||= !!style.transform && style.transform !== 'none' }
+  for (const e of all.slice(0, 3)) for (const { style } of others(e)) { const n = style.animationName || style.animation; if (n && n !== 'none' && n !== 'initial') later.add(n.split(/[ ,]/)[0]); f.shifts ||= !!style.transform && style.transform !== 'none'; add(f.states, GROUPS.filter(g => style.getPropertyValue(PROPERTY[g]) || (g === 'corners' && style.borderTopLeftRadius))) }
   f.animations = [...animations]; f.later = f.enters ? [] : [...later]; return f;
 }
