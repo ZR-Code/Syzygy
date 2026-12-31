@@ -334,7 +334,7 @@ export class Session {
   protected shelf = new Map<HTMLElement, { s: State; el: HTMLElement }>();
   private shelve() { if (!this.main || !this.el) return; const s = this.state, keep = s.back ?? s; if (keep.take) this.shelf.set(this.main, { s: { ...keep, mode: 'playing', at: null, open: null, hover: null, grip: null, note: '', landing: false }, el: keep.who ?? this.main }); else this.shelf.delete(this.main) }
   /** The one on the shelf that this belongs to. */
-  private kept4(t: Element | null) { for (const [main, q] of this.shelf) if (main !== this.main && t && [main, ...q.s.others].some(e => e.contains(t))) return { main, ...q }; return null }
+  protected kept4(t: Element | null): { main: HTMLElement; s: State; el: HTMLElement } | null { for (const [main, q] of this.shelf) if (main !== this.main && t && [main, ...q.s.others].some(e => e.contains(t))) return { main, ...q }; return null }
   /** What has an animation already, by name. */
   get shelved() { return [...this.shelf].map(([e, q]) => (q.s.others.length ? `${q.s.others.length + 1} × ${this.nameOf(e)}` : this.nameOf(e))) }
   /** Goes back to an element that has an animation. */

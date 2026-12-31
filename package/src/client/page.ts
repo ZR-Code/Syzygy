@@ -45,7 +45,12 @@ export class Page extends Session {
   /** What the server has to know. It is measured without the preview. */
   get about() { const e = this.chosen!; return this.bare(e, () => facts(e)) }
 
+  /** Only a press on the element itself brings its movement back: what is inside it can be chosen, too. */
+  protected override kept4(t: Element | null) { const e = this.piece(t), q = e && e !== this.main ? this.shelf.get(e) : undefined; return e && q ? { main: e, ...q } : null }
+  /** It is in the code now, so the next time starts from nothing. */
+  saved5 = () => { this.close(); this.shelf.clear() };
   protected override pick(e: HTMLElement) {
+    const kept = e === this.main ? undefined : this.shelf.get(e); if (kept) { this.resume({ main: e, ...kept }); const spot = spotOf(e); this.origin5 = { spot, i: this.same(spot).indexOf(e) }; return }
     super.pick(e); const spot = spotOf(e); this.origin5 = { spot, i: this.same(spot).indexOf(e) }; const had = this.away5.get(this.key5); if (had) { this.away5.delete(this.key5); this.resume({ main: e, s: { ...had, others: [], who: null, plans: [] }, el: e }); return }
     if (!movable(e)) this.set({ note: `This ${wordFor(e)} is part of a line of text, and browsers can’t move that on its own. Choose what is around it below.` });
   }

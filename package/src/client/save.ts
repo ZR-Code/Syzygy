@@ -29,7 +29,7 @@ export class Saver {
   };
   save = async () => {
     const s = this.seen; if (s.is !== 'plan' || s.busy) return; this.put({ ...s, busy: true }); const got = await ask('save', { id: s.id }); if (got.oops || !got.ok) return this.put({ ...s, busy: false, oops: got.oops ?? got.why });
-    this.put({ is: 'none' }, { text: `Saved in ${list(got.files)}`, undo: true }); keep(this.said!.text); this.page.close(); void this.check(s.how, s.files);
+    this.put({ is: 'none' }, { text: `Saved in ${list(got.files)}`, undo: true }); keep(this.said!.text); this.page.saved5(); void this.check(s.how, s.files);
   };
   /** Does the page show it? A save that nobody sees is worth a word. */
   private async check(how: 'css' | 'motion', files: Shown[]) {

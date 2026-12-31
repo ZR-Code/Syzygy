@@ -35,7 +35,7 @@ function Idle() {
   const { said } = useSaver(), box = useRef<HTMLDivElement>(null); // what was said has been read after a while: only what can be done about it stays
   useEffect(() => { if (!said || said.small || said.bad || !said.undo) return; const t = setInterval(() => { if (!box.current?.matches(':hover, :focus-within')) saver.shrink() }, 10_000); return () => clearInterval(t) }, [said]);
   return <div data-tool-root><section className="dock corner" data-tool aria-label="Syzygy">{said && <div ref={box} title={said.small ? said.text : undefined} className={`said ${said.bad ? 'bad' : ''} ${said.small ? 'small' : ''}`}><span role="status">{said.text}</span>{said.undo && <button className="soft" title={said.next ? `The save before it, in ${said.next}` : undefined} onClick={() => void saver.undo()}>{said.next ? 'Undo the save before' : 'Undo save'}</button>}<button className="plain" aria-label="Hide this message" onClick={saver.hush}><Icon d="M5 5l10 10M15 5 5 15" /></button></div>}
-    <button className="main" title="Syzygy: pick something on this page and act out how it moves" onClick={() => { saver.hush(); void font(); page.fresh5(); page.animate() }}><Icon d="M3 14c3-9 7-9 7-4s4 5 7-4" />Animate</button></section></div>;
+    <button className="main" title="Syzygy: pick something on this page and act out how it moves" onClick={() => { if (saver.said?.undo) saver.shrink(); else saver.hush(); void font(); page.fresh5(); page.animate() }}><Icon d="M3 14c3-9 7-9 7-4s4 5 7-4" />Animate</button></section></div>;
 }
 /** The chosen element and everything around it. */
 function Around({ s }: { s: State }) {
