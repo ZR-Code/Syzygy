@@ -25,6 +25,9 @@ function configs(ast: File): Node[] {
   const out = ast.program.body.find(n => n.type === 'ExportDefaultDeclaration'); return out ? open(out.declaration as Node) : [];
 }
 
+/** `[a, b && c].filter(Boolean)` is a list too. */
+const bareList = (n: Node): Node => (n.type === 'TSAsExpression' || n.type === 'TSSatisfiesExpression' ? bareList(n.expression as Node) : n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && /^(filter|flat)$/.test(nameOf(n.callee.property as Node)) ? bareList(n.callee.object as Node) : n);
+
 export function setup(root: string): Setup {
   const name = NAMES.find(n => existsSync(path.join(root, n))); if (!name) return { why: 'There is no vite.config file here.' }; const file = path.join(root, name), before = readFileSync(file, 'utf8');
   let ast: File; try { ast = read(before, file.replace(/\.[mc](?=[jt]s$)/, '.')) } catch { return { why: `${name} can’t be read as code right now.` } }
@@ -32,7 +35,7 @@ export function setup(root: string): Setup {
   if (/\.c[jt]s$/.test(name) || !ast.program.body.some(n => n.type === 'ImportDeclaration' || n.type === 'ExportDefaultDeclaration')) return { why: `${name} isn’t written as a module, so Syzygy doesn’t change it.` };
   if (importsOf(ast).has('syzygy')) return { why: `“syzygy” means something else in ${name} already.` };
   const all = configs(ast); if (all.length !== 1 || all[0].type !== 'ObjectExpression') return { why: all.length ? `${name} returns more than one configuration.` : `${name} is written in a way Syzygy doesn’t know.` };
-  const list = all[0].properties.flatMap(p => (p.type === 'ObjectProperty' && !p.computed && nameOf(p.key as Node) === 'plugins' ? [p.value as Node] : []))[0]; if (!list || list.type !== 'ArrayExpression') return { why: `The list of plugins in ${name} is put together in a way Syzygy doesn’t know.` };
+  const list = all[0].properties.flatMap(p => (p.type === 'ObjectProperty' && !p.computed && nameOf(p.key as Node) === 'plugins' ? [bareList(p.value as Node)] : []))[0]; if (!list || list.type !== 'ArrayExpression') return { why: `The list of plugins in ${name} is put together in a way Syzygy doesn’t know.` };
   const eol = before.includes('\r\n') ? '\r\n' : '\n', imports = ast.program.body.filter(n => n.type === 'ImportDeclaration'), last = imports.at(-1), q = last?.type === 'ImportDeclaration' ? before[last.source.start!] : "'", semi = !last || before[last.end! - 1] === ';', line = LINE.replace(/'/g, q).replace(/;$/, semi ? ';' : ''), first = list.elements[0] as Node | undefined, edits: Edit[] = [];
   if (last) { const at = last.end! + (/^[ \t]*(\/\/.*)?(?=\r?\n|$)/.exec(before.slice(last.end!))?.[0].length ?? 0); edits.push({ at, end: at, text: eol + line }) } else { const at = ast.program.body[0].start!; edits.push({ at, end: at, text: line + eol + eol }) }
   const lead = first ? before.slice(before.lastIndexOf('\n', first.start! - 1) + 1, first.start!) : ''; edits.push(first ? { at: first.start!, end: first.start!, text: /^[ \t]*$/.test(lead) ? `syzygy(),${eol}${lead}` : 'syzygy(), ' } : { at: list.start! + 1, end: list.start! + 1, text: 'syzygy()' });

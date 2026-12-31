@@ -93,7 +93,7 @@ export class Page extends Session {
   private step5(up: boolean) { const all = this.around, i = all.indexOf(this.chosen!) + (up ? -1 : 1); if (all[i]) this.take(all[i]) }
 
   /** Always in front, also of a dialog that the browser puts above everything else. */
-  private front: Element | null = null;
+  private front: Element | null = null; behind5 = () => { this.front = null; this.top5() };
   top5 = () => {
     const h = guard.host; if (!h) return; const modal = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal')).at(-1) ?? null, home: Element = modal ?? document.documentElement;
     if (h.parentElement !== home) { home.append(h); this.front = null } if (!h.showPopover) return; const last = [...document.querySelectorAll('[popover]')].filter(p => p !== h && p.matches(':popover-open')).at(-1) ?? modal; if (!h.matches(':popover-open')) h.showPopover(); else if (last !== this.front) { h.hidePopover(); h.showPopover() } this.front = last;

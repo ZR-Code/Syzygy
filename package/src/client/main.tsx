@@ -12,7 +12,7 @@ declare const SYZYGY: { token: string; at: string };
 const host = document.createElement('syzygy-tool'), shadow = host.attachShadow({ mode: 'open' }), root = document.createElement('div'), glass = document.createElement('div'), style = document.createElement('style');
 host.setAttribute('popover', 'manual'); host.setAttribute('style', 'all: initial !important; display: block !important; position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: none !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; color-scheme: light !important;');
 root.className = 'root'; glass.className = 'glass'; style.textContent = `${tool}\n${mine}`; shadow.append(style, glass, root); guard.host = host;
-const page = new Page(root), saver = new Saver(page); page.glass = glass;
+const page = new Page(root), saver = new Saver(page); page.glass = glass; guard.again = page.behind5;
 page.subscribe(() => { root.dataset.mode = glass.dataset.mode = page.state.mode; glass.dataset.grip = page.state.grip ?? '' });
 const useSaver = () => useSyncExternalStore(saver.subscribe, saver.get);
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;

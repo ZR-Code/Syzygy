@@ -28,6 +28,7 @@ export function App() {
         <div className="spin">Busy</div>
         <div className="scroller"><div className="tall"><p className="deep">Deep inside</p></div></div>
         <div ref={box}><button className="opens" onClick={() => open(true)}>Menu</button>{menu && <div className="menu" role="menu"><button role="menuitem">Cut</button></div>}</div>
+        <button className="tips" popoverTarget="tip">Tips</button><div popover="auto" id="tip" className="tip">Closes by itself</div>
         <button className="modal" onClick={() => dialog.current.showModal()}>Dialog</button>
         <dialog ref={dialog}><p className="asks">Sure?</p></dialog>
         <div className="far">Far down</div>
