@@ -8,13 +8,13 @@ import { elementAt, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, ty
 import { apply, diff, type Edit, type Line } from './edit.ts';
 import { addClass, styleOf, written, type Resolve } from './looks.ts';
 import { allowed, sources, type Project } from './project.ts';
-import { fingerprint, foreignOf, nearby, passesOn } from './tag.ts';
+import { fingerprint, foreignOf, nearby, passesOn, tagsOf } from './tag.ts';
 import { cssFor, kebab, lands, motionFor } from './write.ts';
 
 export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
 export type Plan = { ok: true; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; changes: Change[] };
-export type No = { ok: false; why: string; code: string; note: string; where: string | null };
+export type No = { ok: false; why: string; code: string; note: string; where: string | null; /** It could be saved as CSS, if the person wants that. */ css?: boolean };
 type Ctx = { project: Project; outDir?: string; resolve: (from: string, importer: string) => Promise<string | null> };
 class Unsure extends Error {}
 const no = (why: string): never => { throw new Unsure(why) };
@@ -34,7 +34,7 @@ const WORD: Record<string, string> = { a: 'link', p: 'text', span: 'label', ul: 
 const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z\d]+/g, ' ').trim().toLowerCase();
 
 export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
-  const { place, near, facts, spec } = ask, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
+  const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
   try {
     if (!place) return no(near || inner ? 'This element is drawn by an installed package or written in as finished HTML, so there is no place in your code to save it to.' : 'Nothing in this project’s code says where this element comes from.');
     const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
@@ -42,9 +42,9 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (!Buffer.from(code, 'utf8').equals(bytes)) return no('This file isn’t plain UTF-8 text, so changing it could damage it.');
     let ast: File; try { ast = read(code, file) } catch { return no('This file can’t be read as React code right now.') }
     const found = elementAt(ast, place.line, place.col); if (!found) return no('The element isn’t where the page says it is.');
-    const isPackage = ctx.project.isPackage, tagName = nameOf(found.open.name), foreign = /^[a-z][^.]*$/.test(tagName) ? null : foreignOf(ast, isPackage, await nearby(ast, file, isPackage, async (from, by) => { const at = await ctx.resolve(from, by); return at && path.isAbsolute(at) && !at.includes('/node_modules/') ? at : null }))(tagName), motion = ctx.project.motion, comp = componentOf(found.parents);
-    if (!foreign && tagName !== facts.tag) return no('The element on the page isn’t the one in the code.');
-    name = !comp ? words(path.basename(file).replace(/\..*$/, '')) + (outermost(found.parents) ? '' : ` ${WORD[facts.tag] ?? facts.tag}`) : words(comp.name) + (outermost(found.parents) ? '' : ` ${/^[A-Z]\w*$/.test(tagName) ? words(tagName) : WORD[facts.tag] ?? facts.tag}`); name = [...new Set(name.split(' '))].join(' ') || 'element';
+    const isPackage = ctx.project.isPackage, tagName = nameOf(found.open.name), foreign = /^[a-z][^.]*$/.test(tagName) ? null : foreignOf(ast, isPackage, await nearby(ast, file, isPackage, async (from, by) => { const at = await ctx.resolve(from, by); return at && path.isAbsolute(at) && !at.includes('/node_modules/') ? at : null }))(tagName), tagged = !foreign && /^[A-Z]\w*$/.test(tagName) && tagsOf(ast).has(tagName), comp = componentOf(found.parents);
+    if (!foreign && !tagged && tagName !== facts.tag) return no('The element on the page isn’t the one in the code.');
+    name = !comp ? words(path.basename(file).replace(/\..*$/, '')) + (outermost(found.parents) ? '' : ` ${WORD[facts.tag] ?? facts.tag}`) : words(comp.name) + (outermost(found.parents) ? '' : ` ${/^[A-Z]\w*$/.test(tagName) && !tagged ? words(tagName) : WORD[facts.tag] ?? facts.tag}`); name = [...new Set(name.split(' '))].join(' ') || 'element';
     where = `${place.file}, line ${place.line}`;
 
     // What the page says about it.
@@ -63,9 +63,11 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (motion) {
       if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes needs version 12 or later.`);
       if (foreign) return no(`<${tagName}> is made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
+      if (tagged) return no(`<${tagName}> can be one HTML element or another while the page runs, and Motion has to know which.`);
       if (facts.transform || facts.turned || styled(found)) return no('It has a transform of its own, and Motion would replace it.');
       if (facts.shifts) return no('It has a transform on hover or press, and Motion would switch that off.');
-      if (facts.appears) return no('This project moves it already when it appears or changes, with a class that is added to it and another that ends it. Two movements at once would not look like the preview.');
+      if (facts.appears || facts.starts.length) return no('This project moves it already when it appears or changes. Two movements at once would not look like the preview.');
+      if (facts.shown !== null) return no('It stays on the page while it is hidden, so Motion would play this when the page loads, and not when it shows.');
       if (facts.eases) return no('It has a CSS transition on its transform, at least for a while, which would slow every step of a Motion animation down.');
       if (all.some(q => /\bLazyMotion\b/.test(q.text))) return no('This project loads Motion in parts (LazyMotion), so it isn’t certain that this one would run.');
       const busy = found.open.attributes.find(a => a.type === 'JSXAttribute' && /^(onDrag|onDragStart|onDragEnd|onAnimationStart)$/.test(nameOf(a.name as Node))); if (busy?.type === 'JSXAttribute') return no(`It uses ${nameOf(busy.name as Node)}, which means something else to Motion.`);
@@ -76,6 +78,10 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       const gap = under !== null && !/^\r?\n[ \t]*(\r?\n|$)/.test(code.slice(under)) ? '\n' : ''; edits.push(add(`${fresh.join('\n')}${fresh.length ? '\n' : ''}\n${body}${gap}`), { at: found.open.name.start!, end: found.open.name.end!, text: m.tag }); const close = found.el.closingElement; if (close) edits.push({ at: close.name.start!, end: close.name.end!, text: m.tag });
       after = apply(code, edits);
     } else {
+      if (facts.appears) return no('This project moves it already when it appears or changes, and the two movements can’t be told apart. Two at once would not look like the preview.');
+      if (facts.shown === '') return no('It stays on the page while it is hidden, and it isn’t certain how the project shows it. This would play when the page loads, and not when it shows.');
+      if (facts.shown && facts.shifts) return no('It has a transform on hover or press as well as one when it shows, and the two can’t be told apart.');
+      if (facts.shown?.[0] === '.' && !new RegExp(`(?<![\\w-])${facts.shown.slice(1)}(?![\\w-])`).test(code)) return no('It stays on the page while it is hidden, and the class name that shows it isn’t written in this file.');
       if (facts.translate && !lands(spec)) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
       const base = `${kebab(name)}-enter`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
       if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!(own ? arrives(ast, own as Node, facts.classes) : passesOn(ast, tagName))) return no(`<${tagName}> is made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
@@ -83,7 +89,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign, resolve }); if (!got.edits) return no(got.why!);
       const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
       const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
-      const rule = cssFor(spec, name, cls, facts.translate), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
+      const rule = cssFor(spec, name, cls, facts.translate, facts), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
       after = apply(code, [...got.edits, ...(imports.some(n => n.type === 'ImportDeclaration' && n.source.value === rel) ? [] : [add(`import ${quote}${rel}${quote}${semi ? ';' : ''}`)])]);
     }
     try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
@@ -91,12 +97,15 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     // What it means for everything else that this code draws.
     const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? await used(all, comp.name, file, ctx) : 0;
     if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
-    if (!motion && facts.appears) tell.push('This project moves or changes it already when it appears, so both will play at once. Look at it after saving. You can undo it.');
+    if (!motion && facts.starts.length) tell.push('This project moves it already when it appears. Your movement takes the place of that one. Anything else that it does then, such as a fade, stays.');
+    if (!motion && facts.shown) tell.push(`It stays on the page while it is hidden, so this plays every time it shows (${facts.shown}).${/\b(all|transform|translate|scale|rotate)\b/.test(facts.slides) ? ' If the project moves it then too, your movement takes the place of that one.' : ''}`);
+    if (ask.css && ctx.project.motion) tell.push('This is CSS, although the project has Motion.');
     if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
     return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
   } catch (e) {
     if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : inner ? `I don’t know the exact place. What is inside it is written in ${inner.file}, line ${inner.line}, so look at what is around that. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
-    return { ok: false, why: e.message, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : inner ? `around ${inner.file}, line ${inner.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
+    const css = !!motion && !!place && (await plan({ ...ask, css: true }, ctx)).ok;
+    return { ok: false, why: e.message, css, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : inner ? `around ${inner.file}, line ${inner.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
   }
 }
 /** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */

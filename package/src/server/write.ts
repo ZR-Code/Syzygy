@@ -3,10 +3,19 @@ import { describe } from '../../../src/engine/understand.ts';
 import { kebab, list, pascal, rules, toMotion } from '../../../src/engine/export.ts';
 import type { Spec } from '../../../src/engine/types.ts';
 
+/** How it shows up in this project. */
+export type Entry = { /** What `@starting-style` moves. */ starts: string[]; /** What is on it while it shows. */ shown: string | null; slides: string };
+const TURNS = 'transform 0s, translate 0s, scale 0s, rotate 0s';
+/** Its own movement when it appears makes room for this one. Everything else about it stays, and nothing of the project's own styles is touched. */
+function room(cls: string, e: Entry): string {
+  if (e.starts.length) return `\n/* This takes the place of the movement it came in with. Its other changes, such as a fade, stay. */\n@starting-style {\n  .${cls} { ${e.starts.map(s => `${s}: none !important;`).join(' ')} }\n}\n`;
+  return '';
+}
 /** `add`: it was moved from its place already, and that has to stay. */
-export function cssFor(spec: Spec, name: string, cls: string, add: boolean): string {
+export function cssFor(spec: Spec, name: string, cls: string, add: boolean, entry: Entry): string {
+  const at = `.${cls}${entry.shown ?? ''}`, own = entry.shown && /\b(all|transform|translate|scale|rotate)\b/.test(entry.slides) ? `\n  transition: ${entry.slides}, ${TURNS}; /* its own movement makes room for this one */` : '';
   const ends = !!rules(spec, cls).rest, q = rules(spec, cls, undefined, { add, fill: ends ? 'both' : 'backwards' }); // when it ends in its place, nothing of it stays behind, so hovers and the like go on working
-  return `/* ${describe(spec, `The ${name.toLowerCase()}`)} */\n.${cls} {\n${list(q, q.adds.includes('add'))}\n}\n\n${q.out.join('\n\n')}\n\n@media (prefers-reduced-motion: reduce) {\n  .${cls} { animation: none;${q.rest} }\n}\n`;
+  return `/* ${describe(spec, `The ${name.toLowerCase()}`)} */\n${at} {\n${list(q, q.adds.includes('add'))}${own}\n}\n\n${q.out.join('\n\n')}\n\n@media (prefers-reduced-motion: reduce) {\n  ${at} { animation: none;${q.rest} }\n}\n${room(cls, entry)}`;
 }
 /** Does it come to rest in its normal place? */
 export const lands = (spec: Spec) => !rules(spec, 'q').rest;

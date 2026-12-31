@@ -4,7 +4,7 @@ import { MARK, wordFor, type Page } from './page.ts';
 
 declare const SYZYGY: { token: string; at: string };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
-export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string } | { is: 'oops'; why: string };
+export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string; css?: boolean } | { is: 'oops'; why: string };
 /** What the corner says after a save: how it went, and whether it can be undone. */
 export type Said = { text: string; undo: boolean; bad?: boolean } | null;
 
@@ -21,9 +21,9 @@ export class Saver {
   back = () => this.put({ is: 'none' });
   hush = () => this.put(this.seen, null);
   /** What would change? */
-  look = async () => {
+  look = async (css = false) => {
     const e = this.page.chosen, spec = this.page.spec; if (!e || !spec) return; this.put({ is: 'asking' }, null); if (this.page.state.at !== null) this.page.toggle();
-    const got = await ask('plan', { place: e.getAttribute(MARK), near: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? null, inner: e.querySelector(`[${MARK}]`)?.getAttribute(MARK) ?? null, name: wordFor(e), spec, facts: this.page.about });
+    const got = await ask('plan', { place: e.getAttribute(MARK), near: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? null, inner: e.querySelector(`[${MARK}]`)?.getAttribute(MARK) ?? null, name: wordFor(e), spec, facts: this.page.about, css });
     if (this.seen.is !== 'asking') return; this.put(got.oops ? { is: 'oops', why: got.oops } : got.ok ? { is: 'plan', ...got } : { is: 'no', ...got });
   };
   save = async () => {

@@ -63,16 +63,27 @@ export function foreignOf(ast: File, isPackage: (name: string) => boolean, near 
   return name => { const root = rootOf(name), known = near.get(name); if (known) return known; if (outside(root)) return 'import'; const all = made.get(root); if (!all?.length) return null; const kinds = all.map(q => kind(q)); return kinds.every(k => k) ? (kinds.every(k => k === 'styled') ? 'styled' : 'import') : null };
 }
 
+/** Names for a tag that is only known while the page runs: `({ as: Tag = 'div' })` or `const Tag = href ? 'a' : 'button'`. Not those of components that are written or brought in here. */
+export function tagsOf(ast: File): Set<string> {
+  const all = new Set<string>(), not = new Set(importsOf(ast).keys()), big = (n: Node | null | undefined) => { const q = n?.type === 'AssignmentPattern' ? n.left as Node : n; if (q?.type === 'Identifier' && /^[A-Z]/.test(q.name)) all.add(q.name) };
+  walk(ast.program, (n, parents) => {
+    if ((n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') && n.id) not.add(n.id.name); const inside = parents.some(p => /Function|ClassMethod/.test(p.type));
+    if (n.type === 'ObjectPattern' && (inside || /Function/.test(parents.at(-1)?.type ?? ''))) for (const p of n.properties) if (p.type === 'ObjectProperty') big(p.value as Node);
+    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) { if (inside && !/Function|Class|Call|TaggedTemplate/.test(n.init.type)) big(n.id); else not.add(n.id.name) }
+  }); for (const n of not) all.delete(n); return all;
+}
+
 /** Adds the place to every element. Null when there is nothing to add, or the file can't be read. */
 export function tag(code: string, file: string, isPackage: (name: string) => boolean, near?: Map<string, Kind>): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
   if (!code.includes('<')) return null; let ast: File; try { ast = read(code, file) } catch { return null } // Vite shows the mistake itself
-  const print = fingerprint(code), s = new MagicString(code), foreign = foreignOf(ast, isPackage, near); let any = false;
+  const print = fingerprint(code), s = new MagicString(code), foreign = foreignOf(ast, isPackage, near), tags = tagsOf(ast); let any = false;
   walk(ast.program, n => {
     if (n.type !== 'JSXElement') return; const open = n.openingElement, name = nameOf(open.name); if (!name || !open.loc) return; let at: number;
     if (/^[a-z][^.]*$/.test(name)) { if (!HTML.has(name)) return; at = open.attributes.at(-1)?.end ?? open.typeArguments?.end ?? open.name.end! } // last, so nothing that is passed on replaces it
     else {
-      const kind = foreign(name), looks = open.attributes.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'className' || a.name.name === 'style') || passesOn(ast, name); if (!kind || (kind === 'import' && !looks)) return;
-      at = open.attributes.at(-1)?.end ?? open.typeArguments?.end ?? open.name.end!;
+      const kind = foreign(name), looks = open.attributes.some(a => a.type === 'JSXSpreadAttribute' || a.name.name === 'className' || a.name.name === 'style') || passesOn(ast, name); at = open.attributes.at(-1)?.end ?? open.typeArguments?.end ?? open.name.end!;
+      if (!kind && looks && tags.has(name)) { any = true; s.appendLeft(at, ` {...(typeof ${name} === 'string' ? { '${MARK}': ${JSON.stringify(say({ file, line: n.loc!.start.line, col: n.loc!.start.column, print }))} } : {})}`); return } // only when it is HTML this time
+      if (!kind || (kind === 'import' && !looks)) return;
     }
     any = true; s.appendLeft(at, ` ${MARK}="${say({ file, line: n.loc!.start.line, col: n.loc!.start.column, print }).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`);
   });

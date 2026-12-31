@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Card } from './Card.jsx';
+import { Box } from './Box.jsx';
 
 const ROWS = ['One', 'Two', 'Three'];
 
 export function App() {
-  const [n, count] = useState(0), [menu, open] = useState(false), [there, show] = useState(true), dialog = useRef(null), box = useRef(null);
+  const [n, count] = useState(0), [menu, open] = useState(false), [there, show] = useState(true), dialog = useRef(null), fades = useRef(null), [slid, slide] = useState(false), box = useRef(null);
   useEffect(() => {
     const away = e => { if (!box.current?.contains(e.target)) open(false); };
     document.addEventListener('pointerdown', away, true);
@@ -29,6 +30,9 @@ export function App() {
         <div className="scroller"><div className="tall"><p className="deep">Deep inside</p></div></div>
         <div ref={box}><button className="opens" onClick={() => open(true)}>Menu</button>{menu && <div className="menu" role="menu"><button role="menuitem">Cut</button></div>}</div>
         <button className="tips" popoverTarget="tip">Tips</button><div popover="auto" id="tip" className="tip">Closes by itself</div>
+        <Box as="section" className="either">Either</Box>
+        <button className="slides" onClick={() => slide(!slid)}>Drawer</button><div className="drawer" data-open={slid}>It slides</div>
+        <button className="fades" onClick={() => fades.current.showModal()}>Soft dialog</button><dialog ref={fades} className="gentle"><p>Softly</p></dialog>
         <button className="modal" onClick={() => dialog.current.showModal()}>Dialog</button>
         <dialog ref={dialog}><p className="asks">Sure?</p></dialog>
         <div className="far">Far down</div>

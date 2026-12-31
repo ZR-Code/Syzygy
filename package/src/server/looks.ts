@@ -40,7 +40,7 @@ export async function addClass(code: string, ast: File, { open, parents }: Found
   const q = o.quote, attrs = open.attributes, i = attrs.findLastIndex(a => a.type === 'JSXAttribute' && a.name.name === 'className'), own = i < 0 ? null : attrs[i] as JSXAttribute, spreads = attrs.slice(i + 1).flatMap(a => (a.type === 'JSXSpreadAttribute' ? [a] : []));
   const last = attrs.at(-1)!, risky: { text: string; says: string; plain: boolean }[] = [];
   for (const s of spreads) {
-    const a = s.argument, text = code.slice(a.start!, a.end!); if (a.type === 'ObjectExpression' && a.properties.every(p => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key as Node) !== 'className')) continue;
+    let a = s.argument; while (a.type === 'TSAsExpression' || a.type === 'TSSatisfiesExpression' || a.type === 'TSNonNullExpression' || a.type === 'ParenthesizedExpression') a = a.expression; const text = code.slice(a.start!, a.end!); if (a.type === 'ObjectExpression' && a.properties.every(p => p.type === 'ObjectProperty' && !p.computed && nameOf(p.key as Node) !== 'className')) continue;
     const from = a.type === 'Identifier' ? restOf(code, ast, a.name, parents) : null; if (from && from !== 'props' && from.taken.includes('className')) continue; risky.push({ text, says: from && from !== 'props' ? from.says : '', plain: a.type === 'Identifier' });
   }
   if (risky.length) {

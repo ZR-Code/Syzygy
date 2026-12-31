@@ -37,7 +37,7 @@ function Look() {
   const { seen } = useSaver(), close = <button className="soft" onClick={saver.back}>Back</button>;
   if (seen.is === 'asking') return <div className="now"><p role="status">Looking at your code…</p></div>;
   if (seen.is === 'oops') return <div className="now"><p role="alert">{seen.why}</p>{close}</div>;
-  if (seen.is === 'no') return <div className="now no"><p role="alert"><b>Syzygy can’t save this safely.</b> {seen.why}{seen.where && <small>{seen.where}</small>}</p><div className="here">{close}<Copy text={seen.code}>Copy code</Copy><Copy text={seen.note} main>Copy note for my agent</Copy></div></div>;
+  if (seen.is === 'no') return <div className="now no"><p role="alert"><b>Syzygy can’t save this safely.</b> {seen.why}{seen.where && <small>{seen.where}</small>}</p><div className="here">{close}{seen.css && <button className="soft" onClick={() => void saver.look(true)}>Save it as CSS instead</button>}<Copy text={seen.code}>Copy code</Copy><Copy text={seen.note} main>Copy note for my agent</Copy></div></div>;
   if (seen.is !== 'plan') return null;
   return <div className="plan"><div className="files" tabIndex={0} role="group" aria-label="What changes">{seen.files.map(f => <div key={f.file}><p className="file">{f.file}{f.isNew && <small>new file</small>}</p><pre>{f.parts.map((part, i) => <code key={i}>{part.map((l, j) => <span key={j} className={l.kind === '+' ? 'more' : l.kind === '-' ? 'less' : undefined}><i>{l.n}</i>{l.kind} {l.text}{'\n'}</span>)}</code>)}</pre></div>)}</div>
     {seen.tell.map(t => <p className="tell" key={t}>{t}</p>)}{seen.oops && <p className="tell bad" role="alert">{seen.oops}</p>}

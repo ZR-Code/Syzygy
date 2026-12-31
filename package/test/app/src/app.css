@@ -12,3 +12,9 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 .menu { position: absolute; padding: 12px; background: #fff; box-shadow: 0 4px 20px #0004; }
 .far { margin-top: 900px; padding: 20px; background: #cec; }
 .late { transform: translateY(30px); transition: transform 0.5s; } .late.in { transform: none; } .late.done { transition: none; }
+
+.drawer { width: 200px; padding: 12px; background: #dde; visibility: hidden; opacity: 0; transform: translateY(-24px); transition: opacity .3s, transform .3s, visibility .3s; }
+.drawer[data-open='true'] { visibility: visible; opacity: 1; transform: none; }
+.gentle { opacity: 0; transform: translateY(40px) scale(.9); transition: opacity .4s, transform .4s, overlay .4s allow-discrete, display .4s allow-discrete; }
+.gentle[open] { opacity: 1; transform: none; }
+@starting-style { .gentle[open] { opacity: 0; transform: translateY(40px) scale(.9); } }
