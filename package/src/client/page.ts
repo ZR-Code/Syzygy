@@ -2,7 +2,8 @@
 // taking that away leaves everything as the page made it, also when React draws it again in the meantime.
 import { Session, type Look, type State } from '../../../src/tool/session.ts';
 import { guard } from './guard.ts';
-import { facts, movable } from './facts.ts';
+import { facts, movable, widens } from './facts.ts';
+import { pose, total } from '../../../src/engine/play.ts';
 
 export const MARK = 'data-syzygy';
 /** File, line and column, without the fingerprint. */
@@ -43,7 +44,7 @@ export class Page extends Session {
   protected override measure() { if (!this.el || this.drag) return; const h = this.spotOf(this.el), was = this.state.home; if (!was || Math.abs(h.x - was.x) + Math.abs(h.y - was.y) + Math.abs(h.w - was.w) + Math.abs(h.h - was.h) > 0.5) this.set({ home: h }) }
   protected override save() {}
   /** What the server has to know. It is measured without the preview. */
-  get about() { const e = this.chosen!; return this.bare(e, () => facts(e)) }
+  get about() { const e = this.chosen!, s = this.spec!, T = total(s), far = Math.max(...Array.from({ length: 31 }, (_, i) => pose(s, (T * i) / 30).x)); return this.bare(e, () => ({ ...facts(e), widens: widens(e, far) })) }
 
   /** Only a press on the element itself brings its movement back: what is inside it can be chosen, too. */
   protected override kept4(t: Element | null) { const e = this.piece(t), q = e && e !== this.main ? this.shelf.get(e) : undefined; return e && q ? { main: e, ...q } : null }

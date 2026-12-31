@@ -4,7 +4,7 @@ import { MARK, wordFor, type Page } from './page.ts';
 
 declare const SYZYGY: { token: string; at: string };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
-export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string; css?: boolean } | { is: 'oops'; why: string };
+export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; many: { big: string; text: string; all: string } | null; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string; css?: boolean } | { is: 'oops'; why: string };
 /** What the corner says after a save: how it went, and whether it can be undone. */
 export type Said = { text: string; undo: boolean; bad?: boolean; /** What the button would undo, when that isn't what the text is about. */ next?: string; /** Only the button, and not the text. */ small?: boolean } | null;
 

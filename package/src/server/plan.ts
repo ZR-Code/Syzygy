@@ -14,7 +14,9 @@ import { cssFor, kebab, lands, motionFor } from './write.ts';
 
 export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
-export type Plan = { ok: true; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; changes: Change[] };
+export type Plan = { ok: true; files: Shown[]; tell: string[]; /** It changes more than the one that was picked. */ many: Many | null; how: 'css' | 'motion'; name: string; changes: Change[] };
+/** How many it changes, in a few words, why, and what the button says then. */
+export type Many = { big: string; text: string; all: string };
 export type No = { ok: false; why: string; code: string; note: string; where: string | null; /** It could be saved as CSS, if the person wants that. */ css?: boolean };
 type Ctx = { project: Project; outDir?: string; resolve: (from: string, importer: string) => Promise<string | null> };
 class Unsure extends Error {}
@@ -35,7 +37,7 @@ const WORD: Record<string, string> = { a: 'link', p: 'text', span: 'label', ul: 
 const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z\d]+/g, ' ').trim().toLowerCase();
 
 export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
-  const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
+  const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '', shared = '';
   try {
     if (!place) return no(near || inner ? 'Nothing in the code says exactly where this element is written. Most often that means an installed package draws it.' : 'Nothing in this project’s code says where this element comes from.');
     const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
@@ -48,6 +50,10 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     name = !comp ? words(path.basename(file).replace(/\..*$/, '')) + (outermost(found.parents) ? '' : ` ${WORD[facts.tag] ?? facts.tag}`) : words(comp.name) + (outermost(found.parents) ? '' : ` ${/^[A-Z]\w*$/.test(tagName) && !tagged ? words(tagName) : WORD[facts.tag] ?? facts.tag}`); name = [...new Set(name.split(' '))].join(' ') || 'element';
     where = `${place.file}, line ${place.line}`;
 
+    // What it means for everything else that this code draws.
+    const every = sources(root, ctx.outDir), uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? await used(every, comp.name, file, ctx) : { n: 0, files: [] as string[] }, inList = listed(found.parents), n = facts.count, places = uses.n > 1 ? uses.n : 0;
+    if (places || inList || n > 1) shared = `Careful: this code draws more than one of them. ${inList ? 'It draws every item of a list. ' : ''}${n > 1 ? `${n} are on the page right now. ` : ''}${places ? `It belongs to <${comp!.name}>, which is used in ${places} places (${uses.files.slice(0, 6).join(', ')}${uses.files.length > 6 ? ` and ${uses.files.length - 6} more files` : ''}). ` : ''}Only animate all of them if that is what was asked for.`;
+
     // What the page says about it.
     if (facts.display === 'inline') return no('It is part of a line of text, and browsers can’t move that on its own. Pick the element around it, or let it be an inline-block.');
     if (facts.display === 'contents' || facts.display === 'none') return no('It has no box of its own on the page, so there is nothing to move.');
@@ -57,7 +63,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (foreign && motionPart(ast, tagName)) return no('Motion animates this element already, and two animations on one element would get in each other’s way.');
 
     const ts = /\.tsx?$/.test(file), eol = code.includes('\r\n') ? '\r\n' : '\n', first = ast.program.body.find(n => n.type === 'ImportDeclaration'), own = ast.program.directives[0], like = first || own ? null : habits(sources(root, ctx.outDir).map(q => q.text)), quote = first?.type === 'ImportDeclaration' ? code[first.source.start!] : own ? code[own.start!] : like!.quote, semi = first ? code[first.end! - 1] === ';' : own ? code[own.end! - 1] === ';' : like!.semi;
-    const all = sources(root, ctx.outDir), text = (t: string) => t.replace(/\r?\n/g, eol), tell: string[] = [], changes: Change[] = [], shown: Shown[] = [], names = new Set<string>(); walk(ast.program, n => { if (n.type === 'Identifier' || n.type === 'JSXIdentifier') names.add(n.name) });
+    const all = every, text = (t: string) => t.replace(/\r?\n/g, eol), tell: string[] = [], changes: Change[] = [], shown: Shown[] = [], names = new Set<string>(); walk(ast.program, n => { if (n.type === 'Identifier' || n.type === 'JSXIdentifier') names.add(n.name) });
     const put = (at: string, before: string | null, after: string) => { changes.push({ file: at, before: before === null ? null : Buffer.from(before), after: Buffer.from(after) }); shown.push({ file: path.relative(root, at), isNew: before === null, parts: diff(before ?? '', after) }) };
     const imports = ast.program.body.filter(n => n.type === 'ImportDeclaration'), under = imports.length ? imports.at(-1)!.end! + (/^[ \t]*(\/\/.*|\/\*.*\*\/[ \t]*)?(?=\r?\n|$)/.exec(code.slice(imports.at(-1)!.end!))?.[0].length ?? 0) : null, start = ast.program.body[0]?.start ?? 0, /** On a line of its own under the imports, or above everything. */ add = (t: string): Edit => (under === null ? { at: start, end: start, text: text(`${t}\n${t.includes('\n') ? '\n' : ''}`) } : { at: under, end: under, text: text(`\n${t}`) });
     let after: string;
@@ -95,20 +101,18 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     }
     try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
 
-    // What it means for everything else that this code draws.
-    const uses = comp && !/^(App|Root|Main)$/.test(comp.name) ? await used(all, comp.name, file, ctx) : 0;
-    if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
+    const many: Many | null = !shared ? null : { big: places ? `${places} places` : n > 1 ? `${n} on this page` : 'Every item', all: places ? `Save for all ${places} places` : n > 1 ? `Save for all ${n}` : 'Save for every item', text: `${inList ? `This code draws every item of a list${n > 1 && places ? `, ${n} on the page right now` : ''}.` : places ? '' : 'The same code draws all of these.'}${places ? ` It belongs to <${comp!.name}>, which is used in ${places} places in your code${uses.files.length > 1 ? `, in ${uses.files.length} files` : ''}${n > 1 && !inList ? `, ${n} of them on this page` : ''}.` : ''} Saving animates all of them${inList ? ', at the same time' : ''}, not only the one you picked.`.trim() };
+    if (facts.widens) tell.push('It begins beyond the right edge of the page, so the page can get wider for that moment, with a scroll bar. If you see that, let it come from another side.');
     if (!motion && facts.starts.length) tell.push('This project moves it already when it appears. Your movement takes the place of that one. Anything else that it does then, such as a fade, stays.');
     if (!motion && facts.enters) tell.push(`${/-enter(-\d+)?-(moves|x|y|fades)$/.test(facts.enters.name) ? 'A movement that Syzygy saved before is on it' : 'This project moves it already when it appears'} (${facts.enters.name}). Your movement takes the place of that one${facts.enters.fades.length ? ', and it still fades like before' : ''}.${facts.enters.also.length ? ` What else that one does is lost: ${facts.enters.also.join(', ')}.` : ''}${facts.enters.gate ? facts.enters.same ? ' It goes away with the project’s own movement for that, which may not have shown before.' : ' The way it goes away stays.' : ''}`);
     if (!motion && facts.shown) tell.push(`It stays on the page while it is hidden, so this plays every time it shows (${facts.shown}).${/\b(all|transform|translate|scale|rotate)\b/.test(facts.slides) ? ' If the project moves it then too, your movement takes the place of that one.' : ''}`);
     if (facts.within) tell.push('Something around it has an animation as well. When both play at once, this one moves along with that.');
     if (ask.css && ctx.project.motion) tell.push('This is CSS, although the project has Motion.');
-    if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
-    return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
+    return { ok: true, files: [...shown].reverse(), tell, many, how: motion ? 'motion' : 'css', name, changes };
   } catch (e) {
     if (!(e instanceof Unsure)) throw e; const code = lands(spec) ? cssFor(spec, name, `${kebab(name)}-enter`, facts.translate, { starts: [], shown: null, slides: '', enters: null }) : toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : inner ? `I don’t know the exact place. What is inside it is written in ${inner.file}, line ${inner.line}, so look at what is around that. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
     const css = !!motion && !!place && (await plan({ ...ask, css: true }, ctx)).ok;
-    return { ok: false, why: e.message, css, where: place ? where : near ? `I can’t tell the exact line. It is somewhere inside what begins in ${near.file}, line ${near.line}` : inner ? `I can’t tell the exact line. It is around ${inner.file}, line ${inner.line}` : 'I can’t tell where it is written.', code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
+    return { ok: false, why: e.message, css, where: place ? where : near ? `I can’t tell the exact line. It is somewhere inside what begins in ${near.file}, line ${near.line}` : inner ? `I can’t tell the exact line. It is around ${inner.file}, line ${inner.line}` : 'I can’t tell where it is written.', code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}${shared ? `\n\n${shared}` : ''}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
   }
 }
 /** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */
@@ -123,11 +127,11 @@ const motionPart = (ast: File, name: string) => /^(motion|framer-motion)(\/|$)/.
 /** Is every bracket in this CSS closed, so that something can come after it? */
 function closed(css: string) { let deep = 0; for (const [c] of css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '').matchAll(/[{}]/g)) if ((deep += c === '{' ? 1 : -1) < 0) return false; return deep === 0 && (css.split('/*').length === css.split('*/').length) }
 /** How often a component is used in the project, also under another name. Names in comments and types don't count, and neither does something else with the same name. */
-async function used(all: { file: string; text: string }[], name: string, home: string, ctx: Ctx): Promise<number> {
-  const stem = path.basename(home).replace(/\.[jt]sx?$/, ''); let n = 0;
+async function used(all: { file: string; text: string }[], name: string, home: string, ctx: Ctx): Promise<{ n: number; files: string[] }> {
+  const stem = path.basename(home).replace(/\.[jt]sx?$/, ''), files: string[] = []; let n = 0;
   for (const q of all) {
     if (!isCode(q.file) || !(q.text.includes(name) || q.text.includes(stem))) continue; let ast: File; try { ast = read(q.text, q.file) } catch { continue } // code that can't be read doesn't use it
     const imports = importsOf(ast), mine = new Set<string>(imports.has(name) ? [] : [name]); for (const [local, i] of imports) { if (i.type || (!/^[./]/.test(i.from) && ctx.project.isPackage(packageOf(i.from)))) continue; if (local === name || i.name === name || (i.name === 'default' && await ctx.resolve(i.from, q.file).catch(() => null) === home)) mine.add(local) }
-    walk(ast.program, e => { if (e.type === 'JSXOpeningElement' && mine.has(nameOf(e.name))) n++ });
-  } return n;
+    const was = n; walk(ast.program, e => { if (e.type === 'JSXOpeningElement' && mine.has(nameOf(e.name))) n++ }); if (n > was) files.push(path.relative(ctx.project.root, q.file).split(path.sep).join('/'));
+  } return { n, files };
 }
