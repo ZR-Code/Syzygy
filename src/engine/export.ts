@@ -236,11 +236,11 @@ export function ${C}Motion(${text ? words.args(when === 'open' ? ['open: boolean
 `;
 }
 
-/** A spring as a CSS linear() curve: only as many points as it takes to stay within 0.12%. */
-export function springCurve(bounce: number, visual: number, duration: number): string {
+/** A spring as a CSS linear() curve: only as many points as it takes to stay within 0.12%, or closer when `fine` says so. */
+export function springCurve(bounce: number, visual: number, duration: number, fine = 0.0012): string {
   const N = 600, v = Array.from({ length: N + 1 }, (_, i) => spring(bounce, visual, (i / N) * duration)); v[N] = 1; const keep = new Set([0, N]);
-  const go = (a: number, b: number) => { let w = 0, at = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(v[i] - (v[a] + ((v[b] - v[a]) * (i - a)) / (b - a))); if (e > w) { w = e; at = i } } if (w > 0.0012) { keep.add(at); go(a, at); go(at, b) } }; go(0, N);
-  return `linear(${[...keep].sort((a, b) => a - b).map(i => (i === 0 ? '0' : i === N ? '1' : `${n(v[i], 4)} ${n((i / N) * 100, 1)}%`)).join(', ')})`;
+  const go = (a: number, b: number) => { let w = 0, at = -1; for (let i = a + 1; i < b; i++) { const e = Math.abs(v[i] - (v[a] + ((v[b] - v[a]) * (i - a)) / (b - a))); if (e > w) { w = e; at = i } } if (w > fine) { keep.add(at); go(a, at); go(at, b) } }; go(0, N);
+  return `linear(${[...keep].sort((a, b) => a - b).map(i => (i === 0 ? '0' : i === N ? '1' : `${n(v[i], fine < 0.0012 ? 5 : 4)} ${n((i / N) * 100, fine < 0.0012 ? 2 : 1)}%`)).join(', ')})`;
 }
 export const cssEase = (e: Bezier) => (same(e, LINEAR) ? 'linear' : `cubic-bezier(${e.map(v => n(v, 2)).join(', ')})`), px = (v: number) => (v === 0 ? '0' : `${n(v)}px`);
 
@@ -269,10 +269,13 @@ export function gradient(id: string, palette: string[]) {
   return { decls, names: decls.map(q => q.match(/--[\w-]+/)![0]), set: (v: number) => put.map(f => f(v)).join(' '), image: draw(one.kind, place, stops) };
 }
 
+/** How far one unit moves a corner, for every px of its longest side. */
+const EDGE: Partial<Record<keyof Pose, number>> = { scale: 0.7, scaleX: 0.5, scaleY: 0.5, rotate: 0.0123, rotateX: 0.0087, rotateY: 0.0087, skewX: 0.0087, skewY: 0.0087 };
+
 /** The rules of one animation. `id` is what its keyframes are called. */
-export function rules(spec: Spec, id: string, group?: Group, /** On a page that isn't ours: the movement adds up with a place the element was moved to already, and `fill` says whether it leaves anything behind. */ over?: { add: boolean; fill: 'both' | 'backwards' }) {
+export function rules(spec: Spec, id: string, group?: Group, /** On a page that isn't ours: the movement adds up with a place the element was moved to already, and `fill` says whether it leaves anything behind. */ over?: { add: boolean; fill: 'both' | 'backwards'; /** Its longest side, px. On something large a small rounding of an angle is seen. */ size?: number }) {
   const s = spec.loop ? even(spec) : spec, again = s.loop ? ` ${s.loop.times || 'infinite'}${s.loop.back ? ' alternate' : ''}` : '';   const use = lines(s).map(l => (l.key === 'opacity' ? { ...l, track: capped(l.track) } : l)), live = (['x', 'y'] as const).filter(a => !still(s[a])), out: string[] = [], parts: string[] = [], adds: string[] = [], more = use.filter(l => l.key !== 'x' && l.key !== 'y'), deep = (k: keyof Pose) => (INNER as readonly string[]).includes(k), inside = more.filter(l => deep(l.key)), turned = !!over || !!inside.length || more.some(l => l.key === 'scale' || l.key === 'rotate'); let added = 0; const fill = filled(s) ? gradient(id, s.palette!) : null;
-  const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0)) => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} ${over?.fill ?? 'both'}` };
+  const later = (delay: number) => (group ? ` calc(${delay ? `${ms(delay)} + ` : ''}var(--order, 0) * ${ms(group.gap)})` : delay ? ` ${ms(delay)}` : ''), run = (nm: string, k: Track, duration = s.duration, delay = (s.wait ?? 0) + (s.delay ?? 0), key: keyof Pose = 'x') => { const T = k.kind === 'spring' ? settle(k.bounce, k.visual) : duration; return `${nm} ${ms(T)} ${k.kind === 'spring' ? springCurve(k.bounce, k.visual, T, over?.size ? Math.min(0.0012, 0.4 / (Math.abs(k.to - k.from) * (EDGE[key] ?? 0) * over.size || 1)) : undefined) : k.kind === 'ease' ? cssEase(k.ease) : 'linear'}${later(delay)}${again} ${over?.fill ?? 'both'}` };
   const shape = (k: Track) => JSON.stringify(k.kind === 'keys' ? [k.times, k.eases] : k.kind === 'ease' ? k.ease : [k.bounce, k.visual]), rest = stop(s) ? { x: last(s.x), y: last(s.y) } : { x: first(s.x), y: first(s.y) };
   if (!live.length && still(s.x) && still(s.y) && !first(s.x) && !first(s.y)) {
     // It stays in place.
@@ -292,7 +295,7 @@ export function rules(spec: Spec, id: string, group?: Group, /** On a page that 
   const NAME = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color', shadow: 'shadow', reveal: 'reveal' };
   const fn = (key: keyof Pose, v: number) => `${key === inside.find(l => l.key === 'rotateX' || l.key === 'rotateY')?.key ? `perspective(${EYE}px) ` : ''}${key}(${n(v)}${key.startsWith('scale') ? '' : 'deg'})`; // the first tilt brings the depth for both
   const line = (key: keyof Pose, v: number) => { const q = write(s, key, v, true); return deep(key) ? `transform: ${fn(key, v)}` : key === 'rotate' ? `rotate: ${q}deg` : key === 'color' ? `${fill ? 'background-image' : s.paint === 'color' ? 'color' : 'background-color'}: ${q}` : key === 'blur' ? `filter: ${q}` : key === 'shadow' ? `${s.cast!.on === 'textShadow' ? 'text' : 'box'}-shadow: ${q}` : key === 'reveal' ? `clip-path: ${q}` : key === 'radius' ? `border-radius: ${q}` : `${key}: ${q}` };
-  for (const l of more) { const key = l.key as keyof typeof NAME, vary = key === 'color' && fill; if (vary && !fill.decls.length) continue; out.push(frames(`${id}-${NAME[key]}`, l.track, v => (vary ? fill.set(v) : `${line(l.key, v)};`))); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay)) }
+  for (const l of more) { const key = l.key as keyof typeof NAME, vary = key === 'color' && fill; if (vary && !fill.decls.length) continue; out.push(frames(`${id}-${NAME[key]}`, l.track, v => (vary ? fill.set(v) : `${line(l.key, v)};`))); adds.push(deep(key) && inside.length > 1 ? 'add' : 'replace'); parts.push(run(`${id}-${NAME[key]}`, l.track, l.duration, l.delay, l.key)) }
   const away = rest.x || rest.y, ends = more.filter(l => rests(l, s) !== NORMAL[l.key]).filter(l => !deep(l.key)).map(l => ` ${line(l.key, rests(l, s))};`).join('') + (inside.some(l => rests(l, s) !== NORMAL[l.key]) ? ` transform: ${inside.map(l => fn(l.key, rests(l, s))).join(' ')};` : '');
   if (!parts.length) parts.push('none');
   const both = (get: (k: Track, l: Line) => number, p = { x: first(s.x), y: first(s.y) }) => { const all = more.filter(l => first(l.track) !== NORMAL[l.key] || rests(l, s) !== NORMAL[l.key]), deeper = all.filter(l => deep(l.key)); return `${first(s.x) || first(s.y) || away ? ` translate: ${px(p.x)} ${px(p.y)};` : ''}${all.filter(l => !deep(l.key)).map(l => ` ${line(l.key, get(l.track, l))};`).join('')}${deeper.length ? ` transform: ${deeper.map(l => fn(l.key, get(l.track, l))).join(' ')};` : ''}` };
