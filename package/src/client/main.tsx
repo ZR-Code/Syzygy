@@ -9,23 +9,30 @@ import { Page, placeFor, wordFor } from './page.ts';
 import { Saver } from './save.ts';
 
 declare const SYZYGY: { token: string; at: string };
-const host = document.createElement('syzygy-tool'), shadow = host.attachShadow({ mode: 'open' }), root = document.createElement('div'), glass = document.createElement('div'), style = document.createElement('style');
-host.setAttribute('popover', 'manual'); host.setAttribute('style', 'all: initial !important; display: block !important; position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: none !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; color-scheme: light !important;');
-root.className = 'root'; glass.className = 'glass'; style.textContent = `${tool}\n${mine}`; shadow.append(style, glass, root); guard.host = host;
-const page = new Page(root), saver = new Saver(page); page.glass = glass; guard.again = page.behind5;
+const host = document.createElement('syzygy-tool'), shadow = host.attachShadow({ mode: 'open' }), root = document.createElement('div'), glass = document.createElement('div'), layer = document.createElement('div'), style = document.createElement('style');
+// The box itself is a plain element without a size. What is in front of the page is inside its shadow, where the project's code and styles don't find it: some close a dialog only when nothing else is open.
+layer.setAttribute('popover', 'manual'); layer.className = 'layer'; host.setAttribute('style', 'all: initial !important; display: contents !important;');
+root.className = 'root'; glass.className = 'glass'; style.textContent = `${tool}\n${mine}`; layer.append(glass, root); shadow.append(style, layer); guard.host = host;
+const page = new Page(root), saver = new Saver(page); page.glass = glass; page.layer = layer; guard.again = page.behind5;
 page.subscribe(() => { root.dataset.mode = glass.dataset.mode = page.state.mode; glass.dataset.grip = page.state.grip ?? '' });
 const useSaver = () => useSyncExternalStore(saver.subscribe, saver.get);
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 
+/** Is something of the page under the button that can't be scrolled away from there, such as a message or a bar? Then another corner is better. */
+const CORNERS = ['', 'left', 'top', 'top left'];
+function aside() {
+  const dock = root.querySelector<HTMLElement>('.dock.corner'); if (!dock) return; const taken = () => { const r = dock.getBoundingClientRect(), end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2; for (let x = r.left + 2; x < r.right; x += 12) for (let y = r.top + 2; y < r.bottom; y += 10) { const e = page.under(x, y), press = e?.closest('a, button, input, select, textarea, label, summary, [role=button], [role=link], [onclick], [tabindex]'); if (!press) continue; if (end) return true; for (let p: Element | null = press; p; p = p.parentElement) if (/fixed|sticky/.test(getComputedStyle(p).position) || p.matches('dialog, [popover]')) return true } return false };
+  if (!taken()) return; const was = dock.dataset.at ?? ''; for (const c of CORNERS) { if (c === was) continue; dock.dataset.at = c; if (!taken()) return } dock.dataset.at = was;
+}
 /** Before anything is chosen: one small button. After a save it also says what happened. */
 function Idle() {
-  const { said } = useSaver(); return <div data-tool-root><section className="dock corner" data-tool aria-label="Syzygy">{said && <div className={`said ${said.bad ? 'bad' : ''}`}><span role="status">{said.text}</span>{said.undo && <button className="soft" onClick={() => void saver.undo()}>Undo save</button>}<button className="plain" aria-label="Hide this message" onClick={saver.hush}><Icon d="M5 5l10 10M15 5 5 15" /></button></div>}
-    <button className="main" title="Syzygy: pick something on this page and act out how it moves" onClick={() => { saver.hush(); void font(); page.animate() }}><Icon d="M3 14c3-9 7-9 7-4s4 5 7-4" />Animate</button></section></div>;
+  const { said } = useSaver(); return <div data-tool-root><section className="dock corner" data-tool aria-label="Syzygy">{said && <div className={`said ${said.bad ? 'bad' : ''}`}><span role="status">{said.text}</span>{said.undo && <button className="soft" title={said.next ? `The save before it, in ${said.next}` : undefined} onClick={() => void saver.undo()}>{said.next ? 'Undo the save before' : 'Undo save'}</button>}<button className="plain" aria-label="Hide this message" onClick={saver.hush}><Icon d="M5 5l10 10M15 5 5 15" /></button></div>}
+    <button className="main" title="Syzygy: pick something on this page and act out how it moves" onClick={() => { saver.hush(); void font(); page.fresh5(); page.animate() }}><Icon d="M3 14c3-9 7-9 7-4s4 5 7-4" />Animate</button></section></div>;
 }
 /** The chosen element and everything around it. */
 function Around({ s }: { s: State }) {
   const all = page.around, line = useRef<HTMLDivElement>(null), me = page.chosen; useEffect(() => { line.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }) }, [me]);
-  return <div className="around" role="group" aria-label="Choose what is around it" data-n={s.name} ref={line} onPointerLeave={() => page.aim(null)}>{all.map((e, i) => { const at = placeFor(e); return <span key={i}>{i > 0 && <i aria-hidden>›</i>}<button aria-current={e === me ? 'true' : undefined} title={at ?? 'Not from a file of this project'} onPointerEnter={() => page.aim(e)} onClick={() => page.take(e)}>{wordFor(e)}{(e === me || i === all.length - 1) && at ? <small>{at}</small> : null}</button></span> })}</div>;
+  return <div className="around" role="group" aria-label="Choose what is around it" data-n={s.name} ref={line} onPointerLeave={() => page.aim(null)}>{all.map((e, i) => { const at = placeFor(e); return <span key={i}>{i > 0 && <i aria-hidden>›</i>}<button aria-current={e === me ? 'true' : undefined} title={at ?? 'Not from a file of this project'} onPointerEnter={() => page.aim(e)} onClick={() => page.take(e)}>{wordFor(e)}{at && (e === me || i === 0 || at.split(':')[0] !== placeFor(all[i - 1])?.split(':')[0]) ? <small>{at}</small> : null}</button></span> })}</div>;
 }
 const Save = ({ s }: { s: State }) => <div className="take"><button className="main copy" disabled={s.mode === 'live'} onClick={() => void saver.look()}>Save to my code</button></div>;
 function Copy({ text, children, main }: { text: string; children: ReactNode; main?: boolean }) {
@@ -39,7 +46,7 @@ function Look() {
   if (seen.is === 'oops') return <div className="now"><p role="alert">{seen.why}</p>{close}</div>;
   if (seen.is === 'no') return <div className="now no"><p role="alert"><b>Syzygy can’t save this safely.</b> {seen.why}{seen.where && <small>{seen.where}</small>}</p><div className="here">{close}{seen.css && <button className="soft" onClick={() => void saver.look(true)}>Save it as CSS instead</button>}<Copy text={seen.code}>Copy code</Copy><Copy text={seen.note} main>Copy note for my agent</Copy></div></div>;
   if (seen.is !== 'plan') return null;
-  return <div className="plan"><div className="files" tabIndex={0} role="group" aria-label="What changes">{seen.files.map(f => <div key={f.file}><p className="file">{f.file}{f.isNew && <small>new file</small>}</p><pre>{f.parts.map((part, i) => <code key={i}>{part.map((l, j) => <span key={j} className={l.kind === '+' ? 'more' : l.kind === '-' ? 'less' : undefined}><i>{l.n}</i>{l.kind} {l.text}{'\n'}</span>)}</code>)}</pre></div>)}</div>
+  return <div className="plan"><div className="files" tabIndex={0} role="group" aria-label="What changes">{seen.files.map(f => <div key={f.file}><p className="file">{f.file}{f.isNew && <small>new file</small>}</p><pre>{f.parts.map((part, i) => <code key={i}>{part.map((l, j) => <span key={j} className={l.kind === '+' ? 'more' : l.kind === '-' ? 'less' : undefined}><i>{l.kind === '-' ? '' : l.n}</i>{l.kind} {l.text}{'\n'}</span>)}</code>)}</pre></div>)}</div>
     {seen.tell.map(t => <p className="tell" key={t}>{t}</p>)}{seen.oops && <p className="tell bad" role="alert">{seen.oops}</p>}
     <div className="now"><p>{seen.files.length > 1 ? `These ${seen.files.length} files change. Nothing else does.` : 'Only this file changes.'}</p><div className="here"><button className="soft" onClick={saver.back}>Back</button><button className="main big" disabled={seen.busy} onClick={() => void saver.save()}>{seen.busy ? 'Saving…' : 'Save'}</button></div></div></div>;
 }
@@ -48,6 +55,6 @@ let asked: Promise<unknown> | null = null; const font = () => (asked ??= new Fon
 place(page, { basic: true, Idle, Around, Save, Look, looking: () => saver.seen.is !== 'none' });
 /** Draws again when a change is looked at, too. */
 const All = () => { useSaver(); return <Tool /> };
-const start = () => { document.documentElement.append(host); page.top5(); createRoot(root).render(<All />); void saver.begin() };
+const start = () => { document.documentElement.append(host); page.top5(); setInterval(aside, 400); createRoot(root).render(<All />); void saver.begin() };
 // Not inside a frame: another website could show this page in one and lead your clicks.
 if (window.top === window) { if (document.body) start(); else addEventListener('DOMContentLoaded', start, { once: true }) }

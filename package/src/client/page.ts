@@ -13,7 +13,7 @@ export const wordFor = (e: Element) => { const t = e.tagName.toLowerCase(), role
 export const placeFor = (e: Element) => { const m = /([^/]+):(\d+):\d+$/.exec(spotOf(e) ?? ''); return m ? `${m[1]}:${m[2]}` : null };
 
 export class Page extends Session {
-  glass: HTMLElement | null = null; override root: HTMLElement;
+  glass: HTMLElement | null = null; layer: HTMLElement | null = null; override root: HTMLElement;
   /** Where it was picked, so it can be found again after the page was drawn anew. */
   private origin5: { spot: string | null; i: number } = { spot: null, i: 0 }; private moves5 = new Map<Element, Animation>(); private away5 = new Map<string, State>(); private timer = 0;
   constructor(root: HTMLElement) { super(); this.root = root }
@@ -60,7 +60,7 @@ export class Page extends Session {
     if (this.state.mode === 'idle' || !this.el) return; if (this.el.isConnected) return this.measure(); if (this.drag) this.cancelDrag();
     const again = this.same(this.origin5.spot)[this.origin5.i], s = this.state.back ?? this.state; if (again && again.tagName === this.el.tagName) { cancelAnimationFrame(this.raf); this.moves5.clear(); this.worn.clear(); this.past = []; this.future = []; this.main = this.el = again; this.owns.set(again, this.looks(again)); this.set({ home: this.spotOf(again) }); this.show(); return }
     if (s.take) this.away5.set(this.key5, { ...s, mode: 'playing', at: null, open: null, hover: null, grip: null, note: '', landing: false }); const n = s.name; this.moves5.clear(); this.worn.clear(); this.past = []; this.future = []; this.main = null; this.el = null; this.shelf.clear(); cancelAnimationFrame(this.raf);
-    this.state = { ...this.empty, note: `The ${n} left the page.${s.take ? ' Your movement is kept for when it’s back: click it again then.' : ''}`, mode: 'choosing' }; this.set({});
+    this.state = { ...this.empty, note: `The ${n} left the page.${s.take ? ' Your movement is kept. Press Cancel, bring it back, then press Animate and click it.' : ' If you still want it, press Cancel and bring it back first.'}`, mode: 'choosing' }; this.set({});
   };
 
   override attach() {
@@ -93,9 +93,11 @@ export class Page extends Session {
   private step5(up: boolean) { const all = this.around, i = all.indexOf(this.chosen!) + (up ? -1 : 1); if (all[i]) this.take(all[i]) }
 
   /** Always in front, also of a dialog that the browser puts above everything else. */
+  /** What was said last time is over. */
+  fresh5() { if (this.state.note) this.set({ note: '' }) }
   private front: Element | null = null; behind5 = () => { this.front = null; this.top5() };
   top5 = () => {
     const h = guard.host; if (!h) return; const modal = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal')).at(-1) ?? null, home: Element = modal ?? document.documentElement;
-    if (h.parentElement !== home) { home.append(h); this.front = null } if (!h.showPopover) return; const last = [...document.querySelectorAll('[popover]')].filter(p => p !== h && p.matches(':popover-open')).at(-1) ?? modal; if (!h.matches(':popover-open')) h.showPopover(); else if (last !== this.front) { h.hidePopover(); h.showPopover() } this.front = last;
+    if (h.parentElement !== home) { home.append(h); this.front = null } const l = this.layer; if (!l?.showPopover) return; const last = [...document.querySelectorAll('[popover]')].filter(p => p.matches(':popover-open')).at(-1) ?? modal; if (!l.matches(':popover-open')) l.showPopover(); else if (last !== this.front) { l.hidePopover(); l.showPopover() } this.front = last;
   };
 }

@@ -6,7 +6,7 @@ declare const SYZYGY: { token: string; at: string };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
 export type Seen = { is: 'none' } | { is: 'asking' } | { is: 'plan'; id: string; files: Shown[]; tell: string[]; how: 'css' | 'motion'; name: string; busy?: boolean; oops?: string } | { is: 'no'; why: string; where: string | null; code: string; note: string; css?: boolean } | { is: 'oops'; why: string };
 /** What the corner says after a save: how it went, and whether it can be undone. */
-export type Said = { text: string; undo: boolean; bad?: boolean } | null;
+export type Said = { text: string; undo: boolean; bad?: boolean; /** What the button would undo, when that isn't what the text is about. */ next?: string } | null;
 
 const ask = async (what: string, body: unknown = {}): Promise<any> => { try { const r = await fetch(`${SYZYGY.at}${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-syzygy': SYZYGY.token }, body: JSON.stringify(body) }); const got = await r.json(); return r.ok ? got : { oops: got.why ?? `The server answered ${r.status}.` } } catch { return { oops: 'The project’s server doesn’t answer. Is it still running?' } } };
 const list = (files: string[]) => files.filter((f, i, a) => i === a.length - 1 || !/\.animations(-\d+)?\.css$/.test(f) || a.length === 1).at(0)!;
@@ -35,7 +35,7 @@ export class Saver {
     if (how !== 'css') return; const cls = files.flatMap(f => f.parts.flat()).map(l => (l.kind === '+' ? /^\.([\w-]+) \{$/.exec(l.text)?.[1] : null)).find(Boolean); if (!cls) return; const said = this.said;
     for (let i = 0; i < 40; i++) { if (i === 10 && !document.getElementsByClassName(cls).length) this.put(this.seen, { ...said!, text: `${said!.text}. It isn’t on the page right now: open it again to see it move.` }); await new Promise(r => setTimeout(r, 150)); if (this.said?.undo !== true || !this.said.text.startsWith(said!.text)) return; const e: Element | undefined = document.getElementsByClassName(cls)[0]; if (e && getComputedStyle(e).animationName.includes(cls)) return; if (e && i > 12 && !matchMedia('(prefers-reduced-motion: reduce)').matches) return this.put(this.seen, { text: `${said!.text}, but something on this page switches it off. You can undo it.`, undo: true, bad: true }) }
   }
-  undo = async () => { const got = await ask('undo'), said: Said = got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: false }; if (!said.bad) keep(said.text); this.put(this.seen, said) };
+  undo = async () => { const got = await ask('undo'), said: Said = got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: !!got.last, next: got.last ? list(got.last.files) : undefined }; if (!said.bad) keep(said.text); this.put(this.seen, said) };
   /** After the page was loaded again, the last save can still be undone. */
-  begin = async () => { const text = keep(null); if (text) return this.put(this.seen, { text, undo: false }); const got = await ask('last'); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true }) };
+  begin = async () => { const text = keep(null), got = await ask('last'); if (text) return this.put(this.seen, { text, undo: !!got.last, next: got.last ? list(got.last.files) : undefined }); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true }) };
 }

@@ -32,10 +32,10 @@ export class Store {
   }
   /** The last save, if there is one that can be taken back. */
   get last(): { files: string[] } | null { const s = this.saves.at(-1); return s?.files.every(f => same(now(f.file), Buffer.from(f.after, 'base64'))) ? { files: s.files.map(f => path.relative(this.root, f.file)).reverse() } : null }
-  undo(): { ok: true; files: string[] } | { ok: false; why: string } {
+  undo(): { ok: true; files: string[]; last: { files: string[] } | null } | { ok: false; why: string } {
     const all = this.saves, s = all.at(-1); if (!s) return { ok: false, why: 'There is no save to undo.' }; const buf = (t: string | null) => (t === null ? null : Buffer.from(t, 'base64'));
     if (!this.safe(s.files.map(f => ({ file: f.file, isNew: f.before === null })))) return { ok: false, why: 'One of the files may not be changed any more.' };
     for (const f of s.files) if (f.before === null) this.gone.add(f.file); const off = this.swap([...s.files].reverse().map(f => ({ file: f.file, from: buf(f.after), to: buf(f.before) }))); if (off) return { ok: false, why: `${off} changed after the save, so undoing it here could remove your work. Use Git or your editor to go back.` };
-    this.keep(all.slice(0, -1)); return { ok: true, files: s.files.map(f => path.relative(this.root, f.file)) };
+    this.keep(all.slice(0, -1)); return { ok: true, files: s.files.map(f => path.relative(this.root, f.file)), last: this.last };
   }
 }

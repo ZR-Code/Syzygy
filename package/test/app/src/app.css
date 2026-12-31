@@ -18,3 +18,4 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 .gentle { opacity: 0; transform: translateY(40px) scale(.9); transition: opacity .4s, transform .4s, overlay .4s allow-discrete, display .4s allow-discrete; }
 .gentle[open] { opacity: 1; transform: none; }
 @starting-style { .gentle[open] { opacity: 0; transform: translateY(40px) scale(.9); } }
+.toast { position: fixed; right: 10px; bottom: 10px; width: 260px; padding: 16px; background: #cfc; text-align: right; }

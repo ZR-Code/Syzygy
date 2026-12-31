@@ -36,7 +36,7 @@ const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[^
 export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
   const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '';
   try {
-    if (!place) return no(near || inner ? 'This element is drawn by an installed package or written in as finished HTML, so there is no place in your code to save it to.' : 'Nothing in this project’s code says where this element comes from.');
+    if (!place) return no(near || inner ? 'Nothing in the code says exactly where this element is written. Most often that means an installed package draws it.' : 'Nothing in this project’s code says where this element comes from.');
     const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
     if (fingerprint(code) !== place.print) { snippet = ''; return no('The page shows an older version of this file. Wait until it has updated, or reload the page, and try again.') } snippet = lineAt(code, place.line);
     if (!Buffer.from(code, 'utf8').equals(bytes)) return no('This file isn’t plain UTF-8 text, so changing it could damage it.');
@@ -62,7 +62,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     let after: string;
     if (motion) {
       if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes needs version 12 or later.`);
-      if (foreign) return no(`<${tagName}> is made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
+      if (foreign) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
       if (tagged) return no(`<${tagName}> can be one HTML element or another while the page runs, and Motion has to know which.`);
       if (facts.transform || facts.turned || styled(found)) return no('It has a transform of its own, and Motion would replace it.');
       if (facts.shifts) return no('It has a transform on hover or press, and Motion would switch that off.');
@@ -84,7 +84,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (facts.shown?.[0] === '.' && !new RegExp(`(?<![\\w-])${facts.shown.slice(1)}(?![\\w-])`).test(code)) return no('It stays on the page while it is hidden, and the class name that shows it isn’t written in this file.');
       if (facts.translate && !lands(spec)) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
       const base = `${kebab(name)}-enter`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
-      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!(own ? arrives(ast, own as Node, facts.classes) : passesOn(ast, tagName))) return no(`<${tagName}> is made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
+      if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!(own ? arrives(ast, own as Node, facts.classes) : passesOn(ast, tagName))) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
       const resolve: Resolve = async from => { const at = await ctx.resolve(from, file); try { return at ? { file: at, code: readFileSync(at, 'utf8') } : null } catch { return null } };
       const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign, resolve }); if (!got.edits) return no(got.why!);
       const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
@@ -99,13 +99,14 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (listed(found.parents)) tell.push(`This code draws every item of a list${facts.count > 1 ? `, ${facts.count} on the page right now` : ''}. Saving animates all of them, at the same time.`); else if (facts.count > 1) tell.push(`The same code draws ${facts.count} of these on the page right now. Saving animates all of them.`);
     if (!motion && facts.starts.length) tell.push('This project moves it already when it appears. Your movement takes the place of that one. Anything else that it does then, such as a fade, stays.');
     if (!motion && facts.shown) tell.push(`It stays on the page while it is hidden, so this plays every time it shows (${facts.shown}).${/\b(all|transform|translate|scale|rotate)\b/.test(facts.slides) ? ' If the project moves it then too, your movement takes the place of that one.' : ''}`);
+    if (facts.within) tell.push('Something around it has an animation as well. When both play at once, this one moves along with that.');
     if (ask.css && ctx.project.motion) tell.push('This is CSS, although the project has Motion.');
     if (uses > 1) tell.push(`It belongs to <${comp!.name}>, which is used in ${uses} places in your code. Saving animates it in all of them.`);
     return { ok: true, files: [...shown].reverse(), tell, how: motion ? 'motion' : 'css', name, changes };
   } catch (e) {
     if (!(e instanceof Unsure)) throw e; const code = toCss(spec, name), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : inner ? `I don’t know the exact place. What is inside it is written in ${inner.file}, line ${inner.line}, so look at what is around that. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
     const css = !!motion && !!place && (await plan({ ...ask, css: true }, ctx)).ok;
-    return { ok: false, why: e.message, css, where: place ? where : near ? `inside ${near.file}, line ${near.line}` : inner ? `around ${inner.file}, line ${inner.line}` : null, code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
+    return { ok: false, why: e.message, css, where: place ? where : near ? `I can’t tell the exact line. It is somewhere inside what begins in ${near.file}, line ${near.line}` : inner ? `I can’t tell the exact line. It is around ${inner.file}, line ${inner.line}` : 'I can’t tell where it is written.', code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}\n\nWhat it should do:\n${toNote(spec, name).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as CSS:\n\n${code}` };
   }
 }
 /** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */

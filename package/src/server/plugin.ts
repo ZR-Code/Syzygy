@@ -44,7 +44,7 @@ export default function syzygy(): Plugin {
 
   return {
     name: 'syzygy-motion', enforce: 'pre',
-    apply: (_, { command, isPreview }) => command === 'serve' && !isPreview && !process.env.VITEST,
+    apply: (_, { command, isPreview }) => command === 'serve' && !isPreview && !process.env.VITEST && process.env.SYZYGY !== 'off',
     configResolved(c) { config = c; const got = inspect(c.root); if (got.project) { project = got.project; store = new Store(project.root, path.resolve(c.root, c.build.outDir)) } else c.logger.warn(`[syzygy] ${got.why} It stays off, and your project runs as usual.`) },
     configureServer(server) { if (project) server.middlewares.use(serve(server) as never) },
     /** A style file that an undo took away has nothing left to load. The page stops using it with the file that named it. */
