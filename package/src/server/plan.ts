@@ -2,11 +2,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { File } from '@babel/types';
-import { toNote } from '../../../src/engine/export.ts';
+import { toNote, VARS } from '../../../src/engine/export.ts';
 import { bare as still, boxed, stands, weave, type Also } from '../../../src/engine/both.ts';
 import { roams } from '../../../src/engine/trigger.ts';
 import { isFill } from '../../../src/engine/paint.ts';
-import { begins, groupOf, groups, left, MOVES, OWN, SAID } from './groups.ts';
+import { begins, groupOf, groups, left, MOVES, OWN, SAID, type Key } from './groups.ts';
 import { answersFor } from './hover.ts';
 import type { Ask } from './ask.ts';
 import { formatter } from './format.ts';
@@ -16,14 +16,15 @@ import { addClass, styleOf, written, type Resolve } from './looks.ts';
 import { allowed, sources, type Project } from './project.ts';
 import { passesOn, takesText } from './known.ts';
 import { fingerprint, foreignOf, nearby, tagsOf } from './tag.ts';
-import { cssFor, kebab, motionActs, motionFor } from './write.ts';
+import { cssFor, firm, kebab, motionActs, motionFor, type MotionCode } from './write.ts';
+import { grows, held, steady } from './steady.ts';
 
 export type Change = { file: string; /** Null when the file is new. */ before: Buffer | null; after: Buffer };
 export type Shown = { file: string; isNew: boolean; parts: Line[][] };
-export type Plan = { ok: true; files: Shown[]; tell: string[]; /** It changes more than the one that was picked. */ many: Many | null; how: 'css' | 'motion'; name: string; /** What to do to see it, when it doesn’t play by itself. */ see: 'hover' | 'press' | null; changes: Change[] };
+export type Plan = { ok: true; files: Shown[]; tell: string[]; /** It changes more than the one that was picked. */ many: Many | null; how: 'css' | 'motion'; name: string; /** What to do to see it, when it doesn’t play by itself. */ see: 'hover' | 'press' | null; changes: Change[]; /** A smaller one is better here, and why. */ smaller: string | null };
 /** How many it changes, in a few words, why, and what the button says then. */
 export type Many = { big: string; text: string; all: string };
-export type No = { ok: false; why: string; code: string; note: string; where: string | null; /** It could be saved as CSS, if the person wants that. */ css?: boolean };
+export type No = { ok: false; why: string; code: string; note: string; where: string | null; /** It could be saved as CSS, if the person wants that. */ css?: boolean; /** A smaller one could be saved. */ smaller?: boolean };
 type Ctx = { project: Project; outDir?: string; resolve: (from: string, importer: string) => Promise<string | null> };
 class Unsure extends Error {}
 const no = (why: string): never => { throw new Unsure(why) };
@@ -52,7 +53,7 @@ const MORE: Record<Ask['over'][number], string> = {
 };
 
 export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
-  const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '', shared = '';
+  const { place, near, facts, spec } = ask, motion = ask.css ? null : ctx.project.motion, inner = place || near ? null : ask.inner,  { root } = ctx.project; let name = ask.name, where: string | null = place ? `${place.file}, line ${place.line}` : null, snippet = '', shared = '', smaller = false;
   try {
     if (!place) return no(near || inner ? 'Nothing in the code says exactly where this element is written. Most often that means an installed package draws it.' : 'Nothing in this project’s code says where this element comes from.');
     const ok = allowed(root, place.file, ctx.outDir); if (!ok.file) return no(ok.why!); const file = ok.file, bytes = readFileSync(file), code = bytes.toString('utf8');
@@ -86,8 +87,10 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     const acts = also && [also, ...(also.press ? [also.press] : [])], woven = also && weave(enter, null, also), only = !!woven && still(woven, when), does = groups(...(acts ?? []).flatMap(a => [a.on, a.off])), uses2 = [...new Set([...(only ? [] : groups(enter)), ...does])], moves = uses2.filter(g => MOVES.includes(g)), rest = left(enter, facts.own), hover = woven && (woven.hover ? 'hover' : 'press');
     if (!uses2.length) return no('Nothing about it changes yet, so there is nothing to save.');
     if ([enter, ...(acts ?? []).flatMap(a => [a.on, a.off])].some(s => s.palette?.some(isFill))) return no('It uses a gradient. Browsers can’t blend one and take it away again afterwards, so it would cover the element’s own background for good.');
-    if (woven && boxed(woven, 'load')) return no('It gets away from under the mouse, or shrinks a lot. Then something around it that stays in place has to notice the mouse, and that would change your layout.');
+    const less = grows(facts) && !(motion && facts.transform), hold = also ? steady(facts, does, also.press ? 'both' : also.by, woven?.enter.origin ?? null, !motion) : null;
+    if (woven && boxed(woven, 'load')) { smaller = less; return no('It gets away from under the mouse, or shrinks a lot. Then something around it that stays in place has to notice the mouse, and that would change your layout.') }
     const has = uses2.filter(g => facts.has.includes(g) && (g !== 'translate' || does.includes(g))); if (has.length) return no(`It has ${OWN[has[0]]}, and this animation would take its place.`);
+    if (hold?.no) { smaller = less; return no(hold.no) }
     if (when === 'view' && !motion) return no('CSS alone can’t notice that something scrolls into view. It needs a few lines of script.');
 
     const ts = /\.tsx?$/.test(file), eol = code.includes('\r\n') ? '\r\n' : '\n', first = ast.program.body.find(n => n.type === 'ImportDeclaration'), own = ast.program.directives[0], like = first || own ? null : habits(sources(root, ctx.outDir).map(q => q.text)), quote = first?.type === 'ImportDeclaration' ? code[first.source.start!] : own ? code[own.start!] : like!.quote, semi = first ? code[first.end! - 1] === ';' : own ? code[own.end! - 1] === ';' : like!.semi;
@@ -95,6 +98,13 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     const put = (at: string, before: string | null, after: string) => { changes.push({ file: at, before: before === null ? null : Buffer.from(before), after: Buffer.from(after) }); shown.push({ file: path.relative(root, at), isNew: before === null, parts: diff(before ?? '', after) }) };
     const imports = ast.program.body.filter(n => n.type === 'ImportDeclaration'), under = imports.length ? imports.at(-1)!.end! + (/^[ \t]*(\/\/.*|\/\*.*\*\/[ \t]*)?(?=\r?\n|$)/.exec(code.slice(imports.at(-1)!.end!))?.[0].length ?? 0) : null, start = ast.program.body[0]?.start ?? 0, /** On a line of its own under the imports, or above everything. */ add = (t: string): Edit => (under === null ? { at: start, end: start, text: text(`${t}\n${t.includes('\n') ? '\n' : ''}`) } : { at: under, end: under, text: text(`\n${t}`) });
     let after: string;
+    /** The style file next to it, and a name in it that nothing else has. */
+    const named = (base: string) => { let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`; return cls };
+    const styles = () => {
+      const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
+      const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
+      const rel = `./${path.basename(css)}`; return { name: path.basename(css), write: (rule: string) => put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`), bring: imports.some(n => n.type === 'ImportDeclaration' && n.source.value === rel) ? null : `import ${quote}${rel}${quote}${semi ? ';' : ''}` };
+    };
     if (motion) {
       if (!motion.able) return no(`This project has ${motion.from === 'framer-motion' ? 'Framer Motion' : 'Motion'} ${motion.version}. The code Syzygy writes was tested with versions 12 to 15.`);
       if (foreign) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package. To use Motion on it, it has to be wrapped first, and Syzygy can’t tell whether it allows that.`);
@@ -111,9 +121,10 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (all.some(q => /\bLazyMotion\b/.test(q.text))) return no('This project loads Motion in parts (LazyMotion), so it isn’t certain that this one would run.');
       const busy = found.open.attributes.find(a => a.type === 'JSXAttribute' && /^(onDrag|onDragStart|onDragEnd|onAnimationStart)$/.test(nameOf(a.name as Node))); if (busy?.type === 'JSXAttribute') return no(`It uses ${nameOf(busy.name as Node)}, which means something else to Motion.`);
       if (also) { const mine = found.open.attributes.find(a => a.type === 'JSXSpreadAttribute' || /^(onPointerEnter|onPointerLeave|onPointerDown|onFocus|onBlur|onKeyDown|onAnimationComplete|onUpdate|onViewportEnter|initial|animate|variants)$/.test(nameOf(a.name as Node))); if (mine) return no(mine.type === 'JSXSpreadAttribute' ? 'It gets props from somewhere else, and they could take the place of what notices the mouse.' : `It uses ${nameOf(mine.name as Node)} itself, and the hover or press needs that too.`) }
-      const passes = found.open.attributes.some(a => a.type === 'JSXSpreadAttribute'), m = also ? motionActs(enter, name, tagName, also, { ts, react: ctx.project.react, when, small: facts.small && !inList, taken: q => names.has(q) }) : motionFor(spec, name, tagName, { ts, react: ctx.project.react, when, small: facts.small && !inList, passes, taken: q => names.has(q) }), have = importsOf(ast), edits: Edit[] = [], fresh: string[] = [];
+      const passes = found.open.attributes.some(a => a.type === 'JSXSpreadAttribute'), holder = hold?.hold ? named(`${kebab(name)}-${hover}`) : null, sheet = holder ? styles() : null, m: MotionCode & { keys?: Key[] } = also ? motionActs(enter, name, tagName, also, { ts, react: ctx.project.react, when, small: facts.small && !inList, taken: q => names.has(q), holds: holder, file: sheet?.name, alone: !!hold?.alone }) : motionFor(spec, name, tagName, { ts, react: ctx.project.react, when, small: facts.small && !inList, passes, taken: q => names.has(q) }), have = importsOf(ast), edits: Edit[] = [], fresh: string[] = [];
       const bring = (from: string[], wants: string[]) => { const missing = wants.filter(w => { const bareName = w.replace('type ', ''), had = have.get(bareName); if (!had) { if (names.has(bareName) && !/^type /.test(w)) no(`${bareName} means something else in this file.`); return true } if (!from.includes(had.from) || had.name !== bareName) no(`${bareName} means something else in this file.`); return had.type && !w.startsWith('type ') }); if (missing.length) fresh.push(`import { ${missing.join(', ')} } from ${quote}${from[0]}${quote}${semi ? ';' : ''}`) };
       bring([motion.from, 'motion/react', 'framer-motion'], m.imports.motion); if (m.imports.react.length) bring(['react'], m.imports.react);
+      if (holder && sheet && m.keys) { sheet.write(held(firm(`[data-steady="${holder}"]`, 2), m.keys, k => VARS[k]![0], hold!.hold!)); if (sheet.bring) fresh.push(sheet.bring) }
       const body = m.body.split('\n').map(l => (l.startsWith('//') || l.trim().startsWith('//') ? l : quote === "'" ? l.replace(/"/g, "'") : l)).map(l => (semi ? l : l.replace(/;$/, ''))).join('\n');
       const gap = under !== null && !/^\r?\n[ \t]*(\r?\n|$)/.test(code.slice(under)) ? '\n' : ''; edits.push(add(`${fresh.join('\n')}${fresh.length ? '\n' : ''}\n${body}${gap}`), { at: found.open.name.start!, end: found.open.name.end!, text: m.tag }); const close = found.el.closingElement; if (close) edits.push({ at: close.name.start!, end: close.name.end!, text: m.tag });
       after = apply(code, edits);
@@ -130,17 +141,16 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       if (facts.shown && facts.shifts && !only) return no('It has a transform on hover or press as well as one when it shows, and the two can’t be told apart.');
       if (facts.shown?.[0] === '.' && !new RegExp(`(?<![\\w-])${facts.shown.slice(1)}(?![\\w-])`).test(code)) return no('It stays on the page while it is hidden, and the class name that shows it isn’t written in this file.');
       if (facts.translate && !only && rest.some(k => k === 'x' || k === 'y')) return no('Its place is set with a shift of its own, and this animation ends somewhere else. The two can’t be kept apart.');
-      const base = `${kebab(name)}-${only ? hover : 'enter'}`; let cls = base; for (let n = 2; all.some(q => new RegExp(`(?<![\\w-])${cls}(?![\\w])`).test(q.text)); n++) cls = `${base}-${n}`;
+      const cls = named(`${kebab(name)}-${only ? hover : 'enter'}`);
       if (foreign === 'import') { const own = found.open.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'className'); if (!passesOn(ast, tagName) && !(own && arrives(ast, own as Node, facts.classes))) return no(`<${tagName}> is ${importsOf(ast).has(rootOf(tagName)) ? '' : 'sometimes '}made by a package, and it isn’t certain that a class name given to it reaches this element.`) }
       if (facts.weight.way > 99 || ((also || facts.shown) && facts.weight.look > 99)) return no('Your styles for it use an id, and those win over anything a class name could add.');
       const resolve: Resolve = async from => { const at = await ctx.resolve(from, file); try { return at ? { file: at, code: readFileSync(at, 'utf8') } : null } catch { return null } };
       const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign: takesText(ast, tagName) ? null : foreign, resolve }); if (!got.edits) return no(got.why!);
-      const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
-      const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
+      const sheet = styles();
       const makes = does.some(g => MOVES.includes(g)) ? facts.replies : []; if (makes.length) tell.push('This project moves it already on hover or press. Yours takes the place of both. Anything else that changes then, such as a color, stays.');
-      const reply = also && answersFor(enter, also, name, cls, facts.slides, only, facts.weight.look, makes); if (reply && !reply.ok) return no(reply.why); if (reply?.ok && reply.beats) { if (facts.enters || facts.animations.length) return no('It comes in with an animation of the project’s own, and on hover it would play another one. The first would play again every time the mouse leaves.'); tell.push('It comes back by itself, so in CSS it is an animation for as long as the mouse is there. If the mouse leaves early, it stops at once.') }
-      const rule = [...(only ? [] : [cssFor(enter, name, cls, facts.translate, facts, facts.own, facts.small && !inList, facts.size, { translate: !!reply || facts.eased.includes('translate'), transform: !!reply || facts.eased.includes('transform') })]), ...(reply?.ok ? [reply.css] : [])].join('\n'), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
-      after = apply(code, [...got.edits, ...(imports.some(n => n.type === 'ImportDeclaration' && n.source.value === rel) ? [] : [add(`import ${quote}${rel}${quote}${semi ? ';' : ''}`)])]);
+      const reply = also && answersFor(enter, also, name, cls, facts.slides, only, facts.weight.look, makes, { hold: hold?.hold ?? null, alone: !!hold?.alone, shaped: facts.transform }); if (reply && !reply.ok) return no(reply.why); if (reply?.ok && reply.beats) { if (facts.enters || facts.animations.length) return no('It comes in with an animation of the project’s own, and on hover it would play another one. The first would play again every time the mouse leaves.'); tell.push('It comes back by itself, so in CSS it is an animation for as long as the mouse is there. If the mouse leaves early, it stops at once.') }
+      const rule = [...(only ? [] : [cssFor(enter, name, cls, facts.translate, facts, facts.own, facts.small && !inList, facts.size, { translate: !!reply || facts.eased.includes('translate'), transform: !!reply || facts.eased.includes('transform') })]), ...(reply?.ok ? [reply.css] : [])].join('\n'); sheet.write(rule);
+      after = apply(code, [...got.edits, ...(sheet.bring ? [add(sheet.bring)] : [])]);
     }
     const neat = await formatter(root); if (neat) { after = await neat(file, code, after); for (const c of changes) { const had = c.before?.toString() ?? null, now = await neat(c.file, had, c.after.toString()); c.after = Buffer.from(now); shown[changes.indexOf(c)].parts = diff(had ?? '', now) } }
     try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
@@ -156,16 +166,15 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (when === 'view') tell.push('It plays once, when 30% of it has scrolled into view. Until then it waits at its start.');
     }
     const both = does.filter(g => facts.states.includes(g) && !(MOVES.includes(g) && facts.replies.length)); if (!motion && both.length) tell.push(`The project already changes its ${and(both.map(g => SAID[g]))} at some moments, such as on hover. While ${hover === 'hover' ? 'the mouse is on it' : 'it is pressed'}, yours counts.`);
-    if (also && does.some(g => MOVES.includes(g)) && /^(a|button|label|summary|input|select|textarea)$/.test(facts.tag)) tell.push(`${hover === 'hover' ? 'While the mouse is on it' : 'While it is pressed'} it moves, so its edge can slip out from under the mouse, and a click there can miss. Try clicking near the edges, and make the movement smaller if it happens.`);
     if (uses2.some(g => g === 'background' || g === 'text')) tell.push('The colors are written as they are on the page now. If your project has another theme, such as a dark one, look at it there too.');
     if ([enter, ...(acts ?? []).map(a => a.on)].some(q => q.cast && !/^(none)?$/.test(q.cast.own)) && uses2.includes('shadow')) tell.push('The shadow is written with the colors it has on the page now. If your project has another theme, such as a dark one, look at it there too.');
     if (facts.within) tell.push('Something around it has an animation as well. When both play at once, this one moves along with that.');
     if (ask.css && ctx.project.motion) tell.push('This is CSS, although the project has Motion.');
-    return { ok: true, files: [...shown].reverse(), tell, many, how: motion ? 'motion' : 'css', name, see: only ? hover : null, changes };
+    return { ok: true, files: [...shown].reverse(), tell, many, how: motion ? 'motion' : 'css', name, see: only ? hover : null, changes, smaller: less ? hold?.smaller ?? null : null };
   } catch (e) {
     if (!(e instanceof Unsure)) throw e; const more = ask.words && (ask.over.length || ask.acts.when !== 'load' || ask.acts.also || left(spec, facts.own).length || spec.palette) ? ask.words : null, code = more ? (ctx.project.motion?.able ? /* under the name it has in this project */ more.motion.replaceAll('motion/react', ctx.project.motion.from) : /* `.row` or `.button` may mean something in the project already */ more.css.replace(new RegExp(`\\.${kebab(ask.name)}(?![\\w-])`, 'g'), `.${kebab(ask.name)}-animated`)) : cssFor(spec, name, `${kebab(name)}-enter`, facts.translate, { starts: [], shown: null, slides: '', enters: null }, facts.own), at = place ? `In ${where}${snippet ? `:\n\n    ${snippet}\n` : '.'}` : near ? `I don’t know the exact place. It is drawn somewhere inside ${near.file}, line ${near.line}. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : inner ? `I don’t know the exact place. What is inside it is written in ${inner.file}, line ${inner.line}, so look at what is around that. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.` : `I don’t know the place. On the page it is a <${facts.tag}>${facts.classes.length ? ` with the classes “${facts.classes.slice(0, 12).join(' ')}”` : ''}.`;
     const css = !!motion && !!place && (await plan({ ...ask, css: true }, ctx)).ok;
-    return { ok: false, why: e.message, css, where: place ? where : near ? `I can’t tell the exact line. It is somewhere inside what begins in ${near.file}, line ${near.line}` : inner ? `I can’t tell the exact line. It is around ${inner.file}, line ${inner.line}` : 'I can’t tell where it is written.', code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}${shared ? `\n\n${shared}` : ''}\n\nWhat it should do:\n${(more?.note ?? toNote(spec, name)).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as ${more && ctx.project.motion?.able ? 'code for Motion' : 'CSS'}:\n\n${code}` };
+    return { ok: false, why: e.message, css, smaller, where: place ? where : near ? `I can’t tell the exact line. It is somewhere inside what begins in ${near.file}, line ${near.line}` : inner ? `I can’t tell the exact line. It is around ${inner.file}, line ${inner.line}` : 'I can’t tell where it is written.', code, note: `Add an animation to one element of this React project.\n\n${at}\n\nSyzygy didn’t save it by itself: ${e.message}${shared ? `\n\n${shared}` : ''}\n\nWhat it should do:\n${(more?.note ?? toNote(spec, name)).trim()}\n\nKeep its classes, styles, props, refs, events and other animations. ${ctx.project.motion ? `The project has ${ctx.project.motion.from} ${ctx.project.motion.version}, so use that if it fits.` : 'The project doesn’t have Motion, so use CSS and install nothing.'} The same animation as ${more && ctx.project.motion?.able ? 'code for Motion' : 'CSS'}:\n\n${code}` };
   }
 }
 /** Is one of the class names in this code on the element? Also those of a list of variants next to it, and those of a CSS module. */

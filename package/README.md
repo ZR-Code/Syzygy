@@ -27,6 +27,8 @@ Other setups aren't supported. Syzygy says so and changes nothing.
 3. **Perform:** drag it the way it should move, at the speed you want, and let go.
 4. **Adjust** it if you like, or add effects, such as a fade, a bounce, or an answer to the mouse (**Hover or press**). **Play** shows it again.
 
+   **Hover or press** begins small: on hover it grows a little where it is. To lift it as well, remove **Stay in place** and drag it up.
+
    No movement at all, only a fade or a hover? Press **Pick an effect instead** in step 2.
 5. Press **Save to my code**. You see each file and line that changes. Press **Save**, or **Back** to change nothing.
 6. The page updates, and the animation plays for real. **Undo save** next to that button puts the files back exactly. After that you can undo the save before it, and so on.
@@ -59,6 +61,8 @@ When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and of
 - To run your project without Syzygy for a while, such as for browser tests, start it with `SYZYGY=off` in front: `SYZYGY=off npm run dev`.
 - If your project has Prettier, what is saved is written in its style. With another formatter, run it as usual, once you don’t want to undo any more.
 - If something moves on hover or press already, your hover or press takes the place of that. Syzygy says so before you save.
+- The place that can be clicked stays where it was, however far your hover or press moves the rest. So clicks at the edges still count, and links and buttons next to it stay free. For that, the saved code adds something invisible to the element (an unused `::before` or `::after`). With Motion, that part goes into an `.animations.css` file next to the component.
+- If that can’t be done safely, Syzygy says why and offers **Use a smaller one** before you save. That one grows or shrinks a little where it is.
 - Nothing leaves your computer. There is no account, no AI and no tracking.
 - People who ask their system for less motion don't see the animations.
 
@@ -78,6 +82,10 @@ Also good to know:
 - A component that is used in several places can't be animated in only one of them. Syzygy says how many places a save changes.
 - The page may play the animation again whenever your code puts the element on the page again. That is how entrances work.
 - With Motion, the code for hover and press reads a ref while it draws, which strict React lint rules may point out.
+- Inputs, pictures, things that cut off what sticks out (`overflow: hidden`), and things that use both their `::before` and `::after` can’t hold their place. They get only a small hover or press.
+- Links and buttons inside something that moves on hover move along with it. Syzygy says so when it is more than 3 px, and offers a smaller one.
+- Where two things touch and their border falls between two pixels of the screen, that one pixel can belong to either of them.
+- Holding the place needs Chrome or Edge 105, Safari 16.4 or Firefox 128, or newer. In older ones the clickable place moves along.
 - A hover in CSS that comes back by itself, such as a wobble, stops at once when the mouse leaves.
 - In Safari, something that is centered with a shift (`translate`) and has a CSS transition on it can start a little off its place, if its styles load after it appears. Other browsers get it right.
 - Tested on macOS, with Chromium, Firefox and WebKit, React 18 and 19, Vite 7 and 8, and Motion 12 to 15. Not tested: Windows, Linux, phones and tablets, and monorepos.

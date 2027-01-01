@@ -40,4 +40,5 @@ async function once(p: Page, sel: string, i: number, acts: any, by: 'hover' | 'p
   const base = await feel(p, sel, i), own = css ? () => true : undefined, short = (v: ReturnType<typeof compare>): Seen2 => [+v.most.toFixed(2), v.what, Math.round(v.changed), v.n]; await record(p, sel, i); await wait(60); if (by === 'hover') await p.mouse.move(at.x, at.y, { steps: 2 }); else await p.mouse.down(); await wait(1300); const went = (await felt(p))!, first = compare(went, await preview(p, sel, i, on, base), base, own, only), there = went.at(-1)!.f;
   await record(p, sel, i); await wait(60); if (by === 'hover') await p.mouse.move(2, 300); else await p.mouse.up(); await wait(1300); const second = compare((await felt(p))!, await preview(p, sel, i, specOf(a.off)!, base), there, own, only); if (by === 'press') await p.mouse.move(2, 300); await wait(700); return { on: short(first), off: short(second), back: +apart(await feel(p, sel, i), calm, only)[0].toFixed(2) };
 }
-export const good = (v: Seen2 | null, css: boolean) => !v || (v[0] <= (css ? 1 : 1.5) && v[2] > 2 && v[3] > 5);
+/** `least`: an entrance goes a long way, an answer to the mouse may only grow a little. */
+export const good = (v: Seen2 | null, css: boolean, least = 2) => !v || (v[0] <= (css ? 1 : 1.5) && v[2] > least && v[3] > 5);

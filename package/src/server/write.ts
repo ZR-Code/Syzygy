@@ -1,17 +1,19 @@
 // The animation as code that fits into a file that is there already. The engine writes it, like in the demo.
 import { describe } from '../../../src/engine/understand.ts';
-import { kebab, list, ms, pascal, rules, toMotion } from '../../../src/engine/export.ts';
+import { kebab, list, ms, pascal, rules, toMotion, VARS } from '../../../src/engine/export.ts';
 import type { Spec } from '../../../src/engine/types.ts';
 import type { Enters, Facts } from './ask.ts';
-import { left, used, type Look } from './groups.ts';
-import type { Also } from '../../../src/engine/both.ts';
+import { left, used, type Key, type Look } from './groups.ts';
+import { motionBoth, type Also } from '../../../src/engine/both.ts';
+import { PARTS } from './steady.ts';
+import { INSIDE } from './hover.ts';
 import type { Trigger } from '../../../src/engine/trigger.ts';
 import { INNER, whole } from '../../../src/engine/play.ts';
 
 /** How it shows up in this project. */
 export type Entry = { /** What `@starting-style` moves. */ starts: string[]; /** What is on it while it shows. */ shown: string | null; slides: string; /** The animation it comes in with. */ enters: Enters | null; waits?: string[] | null; weight?: Facts['weight'] };
 /** The class, as often as it takes to be stronger than what the project says. */
-export const firm = (cls: string, least: number, than = 0) => `.${cls}`.repeat(Math.max(least, Math.min(than, 99) + 1));
+export const firm = (cls: string, least: number, than = 0) => (cls[0] === '[' ? cls : `.${cls}`).repeat(Math.max(least, Math.min(than, 99) + 1));
 const TURNS = 'transform 0s, translate 0s, scale 0s, rotate 0s';
 /** Its own movement when it appears makes room for this one. Everything else about it stays, and nothing of the project's own styles is touched. */
 function room(cls: string, e: Entry): string {
@@ -53,14 +55,17 @@ export function motionFor(spec: Spec, name: string, tag: string, o: { ts: boolea
   return { tag: C, imports: { react, motion: ['motion', 'useReducedMotion', ...(o.ts ? ['type HTMLMotionProps'] : [])] }, body: `${head}\n${(o.ts ? konst : konst.replace(/ satisfies HTMLMotionProps<"div">/, '')).replace('HTMLMotionProps<"div">', T)}\n\n${body}` };
 }
 /** The same for what it does on hover or press. The engine writes a whole file for that: here it is made to fit into another one. */
-export function motionActs(spec: Spec, name: string, tag: string, also: Also, o: { ts: boolean; react: number; when: Trigger; small?: boolean; taken: (name: string) => boolean }): MotionCode {
-  const small = (s: string) => s[0].toLowerCase() + s.slice(1), NAMES = ['moves', 'acts', 'both', 'there', 'still', 'exact'], base = pascal(name); let C = base, n = 2; while (o.taken(`${C}Motion`) || NAMES.some(q => o.taken(`${small(C)}${pascal(q)}`))) C = `${base}${n++}`;
-  const all = toMotion(spec, C, undefined, null, o.when, also).replace(whoIs(C), `The ${name.toLowerCase()}`), take = (from: string) => (new RegExp(`^import \\{ (.*) \\} from "${from}";$`, 'm').exec(all)?.[1].split(', ') ?? []), T = `HTMLMotionProps<"${tag}">`;
+export function motionActs(spec: Spec, name: string, tag: string, also: Also, o: { ts: boolean; react: number; when: Trigger; small?: boolean; taken: (name: string) => boolean; /** What keeps the place that can be clicked where it is finds it by this name. */ holds?: string | null; file?: string; /** What is inside it is pressed by itself. */ alone?: boolean }): MotionCode & { /** What moves it. */ keys: Key[] } {
+  const small = (s: string) => s[0].toLowerCase() + s.slice(1), NAMES = ['moves', 'acts', 'both', 'there', 'still', 'exact', 'inside'], base = pascal(name); let C = base, n = 2; while (o.taken(`${C}Motion`) || NAMES.some(q => o.taken(`${small(C)}${pascal(q)}`))) C = `${base}${n++}`;
+  const all = motionBoth(spec, C, undefined, null, o.when, also, !!o.holds).replace(whoIs(C), `The ${name.toLowerCase()}`), take = (from: string) => (new RegExp(`^import \\{ (.*) \\} from "${from}";$`, 'm').exec(all)?.[1].split(', ') ?? []), T = `HTMLMotionProps<"${tag}">`;
   let body = all.replace(/^import .*\n/gm, '').replace(/HTMLMotionProps<"div">/g, T).replace(/motion\.div/g, `motion.${tag}`).split('\n').map(l => (l.trim().startsWith('//') ? l : l.replace(/(?<![.\w"])(moves|acts|both|there|still|exact)\b(?!:)|(?<=\.\.\.)(there|still)\b/g, q => `${small(C)}${pascal(q)}`))).join('\n').replace(/^export function/m, 'function').trim();
   if (o.small) { const had = /style=\{\{ .* \}\}/.exec(body)?.[0], style = anchored(had, true)!; body = had ? body.replace(had, () => style) : body.replace(/(\n *)\{\.\.\.props\}/, `$1{...props}$1${style}`) }
+  const keys = PARTS.filter(k => body.includes(`var(${VARS[k]![0]})`));
+  if (o.holds) body = body.replace('// The transform is written out below, so its parts come in the same order as in the preview. Motion animates each part.', `// The transform is written out below. What is next to this file in ${o.file} reads the same parts, and keeps the place that can be clicked where it is.`).replace(/(\n *)\{\.\.\.props\}/, `$1data-steady="${o.holds}"$1{...props}`);
+  if (o.alone && /onPointerDown/.test(body)) body = body.replace(/^((?:const \w+ = forwardRef|function \w+Motion\())/m, `// A link or a button inside it is pressed by itself.\nconst ${small(C)}Inside = (e${o.ts ? ': { target: EventTarget; currentTarget: Element }' : ''}) => {\n  const at = (e.target${o.ts ? ' as Element' : ''}).closest("${INSIDE}");\n  return !!at && at !== e.currentTarget && e.currentTarget.contains(at);\n};\n\n$1`).replace('e.button === 0 && press(true)', `e.button === 0 && !${small(C)}Inside(e) && press(true)`).replace('(e.key === "Enter" || e.key === " ") && press(true)', `(e.key === "Enter" || e.key === " ") && !${small(C)}Inside(e) && press(true)`);
   if (o.react < 19) { body = body.replace(new RegExp(`function ${C}Motion\\(props: [^)]*\\) \\{`), `const ${C}Motion = forwardRef<ComponentRef<"${tag}">, Omit<${T}, "ref">>(function ${C}Motion(props, ref) {`).replace(/(\n *)\{\.\.\.props\}/, '$1{...props}$1ref={ref}').replace(/\}$/, '});') }
   if (!o.ts) body = body.replace(/ satisfies \w+/g, '').replace(/<string \| Record<string, any>>|: Record<string, any>|: keyof typeof \w+|: string\[\]|: \{ mouse\?: boolean; focus\?: boolean \}|: boolean|: unknown|<ComponentRef<"\w+">, Omit<HTMLMotionProps<"\w+">, "ref">>/g, '').replace(`(props: ${T})`, '(props)');
-  const types = (q: string[]) => (o.ts ? q : q.filter(w => !w.startsWith('type '))); return { tag: `${C}Motion`, body, imports: { motion: types(take('motion/react')), react: types([...(o.react < 19 ? ['forwardRef', 'type ComponentRef'] : []), ...take('react')]) } };
+  const types = (q: string[]) => (o.ts ? q : q.filter(w => !w.startsWith('type '))); return { tag: `${C}Motion`, body, keys, imports: { motion: types(take('motion/react')), react: types([...(o.react < 19 ? ['forwardRef', 'type ComponentRef'] : []), ...take('react')]) } };
 }
 const whoIs = (name: string) => new RegExp(`(?<=^// (?:While the mouse is on it: |While it is pressed: )?)The ${name.toLowerCase()}\\b`, 'gm');
 export { kebab, pascal };

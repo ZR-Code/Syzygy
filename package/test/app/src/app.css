@@ -24,3 +24,10 @@ body { margin: 0; font-family: serif; background: #f6f1e7; }
 .sheet:where([data-state='closed']), .sheet:where([data-closed]:not([data-closed='false'])) { animation: sheet-in .3s ease-in reverse forwards; }
 @keyframes sheet-in { from { opacity: 0; translate: 0 30px; scale: .9; filter: blur(var(--none-of-it, 0)); } }
 .count { min-width: 120px; background: #e4e8f4; }
+.places { display: flex; gap: 24px; font: 15px/1.5 sans-serif; } .places svg { display: block; width: 16px; height: 16px; } .places button { text-transform: none; } .places main { width: 640px; padding-top: 20px; }
+.places aside { width: 220px; padding: 16px 12px; background: #fff; min-height: 700px; } .places nav { display: grid; gap: 4px; } .places nav a { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 8px; color: #223; background: #f4f5f9; text-decoration: none; }
+.bar { display: flex; gap: 8px; align-items: center; margin-bottom: 18px; } .plain { padding: 8px 16px; border: 1px solid #99a; border-radius: 6px; background: #fff; } .icon { width: 30px; height: 30px; padding: 4px; border: 2px solid #99a; background: #fff; } .round { display: inline-block; padding: 6px 18px; border-radius: 99px; background: #224; color: #fff; }
+.places [role='tablist'] { display: flex; margin-bottom: 18px; } .places [role='tab'] { width: 200px; padding: 9px; border: 0; background: #e4e8f4; }
+.places main { line-height: 24px; } .places main button { line-height: 18px; } .grid { position: relative; top: 0.5px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; } .tile { display: block; padding: 16px; border: 1px solid #ccd; border-radius: 12px; background: #fff; color: #223; cursor: pointer; } .wide9 { margin: 18px 0; }
+.places ul { margin: 0 0 18px; padding: 0; list-style: none; } .places li { padding: 10px 14px; border-bottom: 1px solid #ccd; background: #fff; cursor: pointer; }
+.p8 { position: relative; top: 0.4px; display: inline-block; padding: 6px 10px; background: #fff; } .p10 { overflow: hidden; padding: 10px 20px; border: 0; border-radius: 6px; background: #cde; }

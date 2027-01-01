@@ -647,12 +647,23 @@ export class Session {
   };
   /** A small squash, as if a corner had been pulled in. */
   private squash(): Plan { const k = Math.round(150 / 8), to = toPull('scale', 0.94), take: Take = { samples: Array.from({ length: k + 1 }, (_, i) => { const e = 1 - (1 - i / k) ** 3; return { t: i * 8, x: to * e, y: 0 } }), entrance: false }; return { ...planOf(EMPTY), take, reading: understand(take), version: this.state.version, lead: 'scale', end: { ...EMPTY.end, scale: 0.94 } } }
+  /** Grows a little where it is, by `most` px on each side at most: what the mouse was on stays under it. */
+  private grown(most = 3): Plan { const h = this.state.home, scale = 1 + Math.max(0.002, Math.floor(Math.min(0.04, (2 * most) / Math.max(h?.w ?? 200, h?.h ?? 0, 1)) * 1000) / 1000); return this.small(-10, false, { muted: { move: true }, end: { ...EMPTY.end, scale } }) }
+  /** A smaller one in place of what it does on hover or on press: it grows a little where it is. Its color, shadow and the like stay. */
+  calmer = (which: By2[], most: number) => {
+    const s = this.state; if (s.mode !== 'playing') return; this.remember(); this.go(null, s.part); const all = { start: HOME, end: EMPTY.end }, looks = (q: Partial<Start & End>) => Object.fromEntries((['opacity', 'blur', 'radius', 'shadow', 'color'] as const).filter(k => q[k] !== undefined).map(k => [k, q[k]]));
+    for (const by of which) {
+      const [on, off]: [Part, Part] = this.state.trigger === by ? ['in', 'out'] : OF[by]; if (on !== 'in' && !this.does(by)) continue; const was = this.planFor(null, on), plan: Plan = { ...this.grown(most), start: { ...all.start, ...looks(was.start) }, fade: was.fade, fadeOut: was.fadeOut }; plan.end = { ...plan.end, ...looks(was.end) };
+      const now = this.state, here = now.part === on || now.part === off, plans = now.plans.filter(q => q.part !== on && q.part !== off); this.set(here ? { ...plan, plans, part: on, twin: null } : { plans: [...plans, { who: null, part: on, plan, twin: null }] });
+    }
+    const o = this.state.origin; this.set({ origin: o.every(v => v >= 0 && v <= 100) ? o : [50, 50], at: null, open: null, chips: [] }); this.show(); this.save();
+  };
   /** Adds something on hover or on press, next to what there is. When all it did was wait for the mouse, that becomes the other one of the two, without an entrance. If it came from somewhere, that was an entrance, and it stays one. */
   answer = (by: By2) => {
     if (this.state.mode !== 'playing' || this.does(by)) return; this.remember(); this.go(null, 'in'); let plans: Kept[], also = this.state.also, bare = this.state.bare; const t = this.state.trigger;
     if (returns(t) && !this.strays) { plans = [...this.turned(t as By2), { who: null, part: 'in', twin: null, plan: this.small(28, true, { muted: { move: true } }) }]; also = t as By2; bare = true; this.set({ trigger: 'load', leaves: false, given: false }) }
     else { if (returns(t)) this.set({ trigger: 'load', ...this.ungiven }); const s = this.state; plans = [...s.plans.filter(q => q.part !== 'in' || q.who), this.stored(null, 'in')!] }
-    this.set({ plans, ...(by === 'hover' ? this.small(-10, false, {}) : this.squash()), also: also ? 'both' : by, bare, quiet: { ...this.state.quiet, [by]: false }, who: null, part: OF[by][0], twin: null, at: null, open: null, chips: [], note: '' }); this.show(); this.save();
+    this.set({ plans, ...(by === 'hover' ? this.grown() : this.squash()), also: also ? 'both' : by, bare, quiet: { ...this.state.quiet, [by]: false }, who: null, part: OF[by][0], twin: null, at: null, open: null, chips: [], note: '' }); this.show(); this.save();
   };
   /** What waited for the mouse, as a hover or a press. */
   private turned(by: By2): Kept[] { const s = this.state; return [...s.plans.filter(q => q.part !== 'in' || q.who), this.stored(null, 'in')!].filter(q => s.leaves || q.part === 'in').map(q => ({ ...q, part: OF[by][q.part === 'in' ? 0 : 1] })) }

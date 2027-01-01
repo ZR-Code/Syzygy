@@ -2,4 +2,5 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { App } from './App.jsx';
-createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);
+import { Places } from './Places.jsx';
+createRoot(document.getElementById('root')).render(<StrictMode>{location.search === '?places' ? <Places /> : <App />}</StrictMode>);

@@ -60,8 +60,8 @@ export const called = (s: Spec, key: keyof Pose) => (key === 'color' ? (filled(s
 /** What each part of a transform is called, as a CSS variable. */
 export const VARS: Partial<Record<keyof Pose, [name: string, unit: string]>> = { x: ['--x', 'px'], y: ['--y', 'px'], rotate: ['--turn', 'deg'], scale: ['--size', ''], rotateX: ['--tip', 'deg'], rotateY: ['--swing', 'deg'], skewX: ['--lean', 'deg'], skewY: ['--slant', 'deg'], scaleX: ['--wide', ''], scaleY: ['--tall', ''] };
 /** Motion puts these in an order of its own, which stretches a turned element out of shape and tilts it differently across the page. Then the code writes the transform itself, in the order of the preview. Null when the order makes no difference. */
-export function ordered(keys: (keyof Pose)[], /** GSAP has one more: it leans differently, and stretching is resizing there. */ gsap = false): string | null {
-  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY')) && !(gsap && (has('skewX', 'skewY') || (has('scaleX', 'scaleY') && has('scale'))))) return null;
+export function ordered(keys: (keyof Pose)[], /** GSAP has one more: it leans differently, and stretching is resizing there. */ gsap = false, /** In any case. */ always = false): string | null {
+  const has = (...k: (keyof Pose)[]) => k.some(q => keys.includes(q)), tilt = has('rotateX', 'rotateY'); if (!always && !tilt && !(has('scaleX', 'scaleY') && has('rotate', 'skewX', 'skewY')) && !(gsap && (has('skewX', 'skewY') || (has('scaleX', 'scaleY') && has('scale'))))) return null;
   const one = (k: keyof Pose) => (has(k) ? [`${k === 'x' || k === 'y' ? `translate${k.toUpperCase()}` : k}(var(${VARS[k]![0]}))`] : []); return [...one('x'), ...one('y'), ...one('rotate'), ...one('scale'), ...(tilt ? [`perspective(${EYE}px)`] : []), ...INNER.flatMap(one)].join(' ');
 }
 

@@ -52,10 +52,14 @@ export class Page extends Session {
   protected override measure() { if (!this.el || this.drag) return; const h = this.spotOf(this.el), was = this.state.home; if (!was || Math.abs(h.x - was.x) + Math.abs(h.y - was.y) + Math.abs(h.w - was.w) + Math.abs(h.h - was.h) > 0.5) this.set({ home: h }) }
   protected override save() {}
   /** What the server has to know. It is measured without the preview. */
-  get about() { const e = this.chosen!, s = this.enters, T = total(s), far = Math.max(...Array.from({ length: 31 }, (_, i) => pose(s, (T * i) / 30).x)); return this.bare(e, () => ({ ...facts(e), widens: widens(e, far), own: this.look2(e) })) }
+  get about() { const e = this.chosen!, s = this.enters, T = total(s), far = Math.max(...Array.from({ length: 31 }, (_, i) => pose(s, (T * i) / 30).x)); return this.bare(e, () => ({ ...facts(e, this.acts5), widens: widens(e, far), own: this.look2(e) })) }
   private look2(e: HTMLElement) { const { radius, color } = this.looks(e); return { radius, color } }
   /** How it comes in, whichever part is being changed. */
   get enters() { return this.pair().enter }
+  /** What it does on hover and on press, with the way back. */
+  private get acts5() { const { when, exit, also } = this.all5.acts, { spec } = this.all5, one = (by: 'hover' | 'press') => (when === by ? { on: spec, off: exit ?? spec } : also?.by === by ? { on: also.on, off: also.off } : by === 'press' && also?.press ? also.press : null); return { hover: one('hover'), press: one('press') } }
+  /** Only what isn't safe as it is. */
+  smaller5() { const f = this.about, by = (['hover', 'press'] as const).filter(q => { const r = f.reach[q]; return r && (r.leaves || r.covers || r.far > 25 || (q === 'hover' && r.inside > 3)) }); this.calmer(by, f.area.room >= 1 ? Math.min(3, f.area.room) : 3) }
   /** Everything there is to save, and what can only be told. */
   get all5() {
     const s = this.state, { enter, exit } = this.pair(), when = s.trigger, back = returns(when), over = [...(s.text ? ['text'] : []), ...(s.others.length ? ['group'] : []), ...(when === 'open' ? ['open'] : exit && !back ? ['exit'] : [])];
