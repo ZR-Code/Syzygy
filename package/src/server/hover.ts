@@ -29,7 +29,7 @@ export function answersFor(enter: Spec, also: Also, name: string, cls: string, s
     for (const k of a.keys) { const g = groupOf(a.on, k); if (taken.get(g) && taken.get(g) !== by) return no(`The hover and the press both change its ${PROPERTY[g]}. CSS alone can’t give it from one to the other the way you saw it.`); taken.set(g, by) }
     if (late.length) {
       if (by === 'press') return no('On a press it plays something that comes back by itself. A click is shorter than that, and CSS would cut it off.'); if (!bare) return no('It comes in with an animation, and on hover it plays another one. In CSS the first would play again every time the mouse leaves.'); if (a.on.loop?.times && late.some(k => Math.abs(rests(lineOf(a.on, k)!, a.on) - first(lineOf(a.on, k)!.track)) > 1e-9)) return no('It repeats a few times and then stays somewhere else. CSS alone can’t let go of that properly.');
-      const q = rules(a.on, `${cls}-${by}`, undefined, { add: false, fill: 'backwards' }); beat[by] = list(q, q.adds.includes('add')); frames.push(...q.out); continue;
+      const q = rules(a.on, `${cls}-${by}`, undefined, { add: false, fill: 'backwards', one: { translate: true, transform: true } }); beat[by] = list(q, q.adds.includes('add')); frames.push(...q.out); continue;
     }
     const looks = new Map<GroupId, Key[]>(); for (const k of plain) looks.set(groupOf(a.on, k), [...(looks.get(groupOf(a.on, k)) ?? []), k]); sets[by] = [];
     for (const [g, keys] of looks) {

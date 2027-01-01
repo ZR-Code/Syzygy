@@ -74,6 +74,7 @@ Also good to know:
 - The page may play the animation again whenever your code puts the element on the page again. That is how entrances work.
 - With Motion, the code for hover and press reads a ref while it draws, which strict React lint rules may point out.
 - A hover in CSS that comes back by itself, such as a wobble, stops at once when the mouse leaves.
+- In Safari, something that is centered with a shift (`translate`) and has a CSS transition on it can start a little off its place, if its styles load after it appears. Other browsers get it right.
 - Tested on macOS, with Chromium, Firefox and WebKit, React 18 and 19, Vite 7 and 8, and Motion 12 to 15. Not tested: Windows, Linux, phones and tablets, and monorepos.
 
 ## Remove

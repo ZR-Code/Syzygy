@@ -32,6 +32,10 @@ await part('a spin with a pivot', '.count', async h => { await h.add('Spin in');
 await part('a blur and a shadow', '#first', async h => { await h.add('Blur'); await h.add('Shadow') }, plays);
 await part('a tilt', '#first', h => h.add('Tilt'), plays);
 await part('a stretch and a skew', '.count', async h => { await h.add('Stretch'); await h.add('Skew') }, plays);
+// Safari counts twice what is added up, on something that has a CSS transition of its own.
+await part('a skew, a stretch and a bounce with a transition of its own', '#first', async h => { await h.add('Stretch'); await h.add('Skew'); await h.add('Bounce') }, plays, { from: [-120, 0] });
+await part('a tilt and a stretch with a transition of its own', '#first', async h => { await h.add('Tilt'); await h.add('Stretch') }, plays);
+await part('sideways and down, each its own way, with a transition of its own', '#first', h => h.add('Drop'), plays, { from: [-120, -60] });
 await part('corners and a color', '.count', async h => { await h.add('Corners'); await h.add('Color') }, plays);
 await part('a reveal', '#first', h => h.add('Reveal'), plays);
 await part('a drop', '.count', h => h.add('Drop'), plays, { from: [0, -60] });

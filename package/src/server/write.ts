@@ -17,12 +17,12 @@ function room(cls: string, e: Entry): string {
   return '';
 }
 /** `add`: it was moved from its place already, and that has to stay. */
-export function cssFor(spec: Spec, name: string, cls: string, add: boolean, entry: Entry, look: Look = { radius: 0, color: '' }, /** Nothing would hold on to it when the page around it changes: it is one small thing. */ small = false, size = 0): string {
+export function cssFor(spec: Spec, name: string, cls: string, add: boolean, entry: Entry, look: Look = { radius: 0, color: '' }, /** Nothing would hold on to it when the page around it changes: it is one small thing. */ small = false, size = 0, /** What a CSS transition runs on, its own or one that comes with a hover. */ one = { translate: false, transform: false }): string {
   const still = small && used(spec).some(k => k === 'x' || k === 'y');
   const n = entry.enters, at = n ? `.${cls}.${cls}${n.gate}` : `.${cls}${entry.shown ?? ''}`, // twice, so that it comes before the rule it takes the place of
      own = entry.shown && /\b(all|transform|translate|scale|rotate)\b/.test(entry.slides) ? `\n  transition: ${entry.slides}, ${TURNS}; /* its own movement makes room for this one */` : '';
   // What comes back to how the element is by itself leaves nothing behind, so hovers and the like go on working. Only what ends elsewhere stays.
-  const stays = left(spec, look), deep = stays.some(k => (INNER as readonly string[]).includes(k)), kept = new Set(stays.flatMap(k => (k === 'x' || k === 'y' ? ['moves', 'x', 'y'] : [NAME[k]]))), q = rules(spec, cls, undefined, { add, fill: 'backwards', size }), fades = !!n?.fades.length && !spec.opacity;
+  const stays = left(spec, look), deep = stays.some(k => (INNER as readonly string[]).includes(k)), kept = new Set(stays.flatMap(k => (k === 'x' || k === 'y' ? ['moves', 'x', 'y'] : [NAME[k]]))), q = rules(spec, cls, undefined, { add, fill: 'backwards', size, one }), fades = !!n?.fades.length && !spec.opacity;
   q.parts = q.parts.map(p => { const what = p.slice(cls.length + 1).split(' ')[0]; return kept.has(what) || (deep && DEEP.has(what)) ? p.replace(/ backwards$/, ' both') : p }); q.rest = q.rest.split(/(?<=;) /).filter(d => { const p = d.trim().split(':')[0]; return !!p && (p === 'translate' ? stays.includes('x') || stays.includes('y') : p === 'border-radius' ? stays.includes('radius') : /color/.test(p) ? stays.includes('color') : true) }).map(d => ` ${d.trim()}`).join('');
   // The pivot is there for as long as the rest. In the other keyframes it would be added up with them.
   if (spec.origin) { const long = whole(spec); q.parts.push(`${cls}-pivot ${Number.isFinite(long) ? ms(long) : '1s infinite'} ${stays.some(k => k === 'scale' || k === 'rotate') || deep ? 'both' : 'backwards'}`); q.adds.push('replace'); q.out.push(`@keyframes ${cls}-pivot {\n  from, to { transform-origin: ${spec.origin.map(v => `${+v.toFixed(3)}%`).join(' ')}; }\n}`) }
@@ -31,7 +31,7 @@ export function cssFor(spec: Spec, name: string, cls: string, add: boolean, entr
   return `/* ${describe(spec, `The ${name.toLowerCase()}`)}${n ? `\n   This takes the place of the movement it came in with (${n.name.replace(/[^\w-]/g, '')}).${fades ? ' It still fades like before.' : ''}` : ''} */\n${at} {\n${list(q, mix)}${own}${still ? '\n  overflow-anchor: none; /* or Chrome scrolls along with it when the page is loaded again */' : ''}\n}\n\n${q.out.join('\n\n')}\n\n@media (prefers-reduced-motion: reduce) {\n  ${at} { animation: none;${q.rest} }\n}\n${room(cls, entry)}`;
 }
 /** What the engine calls the keyframes of each value. */
-const NAME: Record<string, string> = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color', shadow: 'shadow', reveal: 'reveal' }, DEEP = new Set(INNER.map(k => NAME[k]));
+const NAME: Record<string, string> = { scale: 'size', rotate: 'turn', rotateX: 'tip', rotateY: 'swing', skewX: 'lean', skewY: 'slant', opacity: 'fade', scaleX: 'wide', scaleY: 'tall', blur: 'blur', radius: 'corners', color: 'color', shadow: 'shadow', reveal: 'reveal' }, DEEP = new Set([...INNER.map(k => NAME[k]), 'shape']);
 
 /** Chrome keeps what it sees in place when a page is loaded again. It would scroll along with the movement, and stay there. */
 const anchored = (style: string | undefined, small = false) => (!small ? style : `style={{ overflowAnchor: "none", ${style ? style.slice(9) : '...props.style }}'}`);
