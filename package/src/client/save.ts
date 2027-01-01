@@ -18,7 +18,7 @@ export class Saver {
   constructor(page: Page) { this.page = page; page.subscribe(() => { if (this.seen.is !== 'none' && page.state.mode !== 'playing') this.back() }) }
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f) } }; get = () => this.snap;
   private put(seen: Seen, said = this.said) { this.seen = seen; this.said = said; this.snap = { seen, said }; this.subs.forEach(f => f()) }
-  back = () => this.put({ is: 'none' });
+  back = () => { this.put({ is: 'none' }); if (!this.said) void this.begin() };
   hush = () => this.put(this.seen, null);
   shrink = () => { if (this.said) this.put(this.seen, { ...this.said, small: true }) };
   /** What would change? */
@@ -38,5 +38,5 @@ export class Saver {
   }
   undo = async () => { const got = await ask('undo'), said: Said = got.oops || !got.ok ? { text: got.oops ?? got.why, undo: false, bad: true } : { text: `Undone. ${list(got.files)} is as it was.`, undo: !!got.last, next: got.last ? list(got.last.files) : undefined }; if (!said.bad) keep(said.text); this.put(this.seen, said) };
   /** After the page was loaded again, the last save can still be undone. */
-  begin = async () => { const text = keep(null), got = await ask('last'); if (text) return this.put(this.seen, { text, undo: !!got.last, next: got.last && !text.startsWith('Saved') ? list(got.last.files) : undefined }); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true, small: true }) };
+  begin = async () => { const text = keep(null), got = await ask('last'); if (this.said || this.seen.is !== 'none') return; if (text) return this.put(this.seen, { text, undo: !!got.last, next: got.last && !text.startsWith('Saved') ? list(got.last.files) : undefined }); if (got.last) this.put(this.seen, { text: `Saved in ${list(got.last.files)}`, undo: true, small: true }) };
 }

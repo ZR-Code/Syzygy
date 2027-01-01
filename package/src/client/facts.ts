@@ -23,6 +23,16 @@ function others(e: Element): Rule[] {
 /** Does this part of a style sheet count in this window? */
 const active = (r: CSSRule) => (r instanceof CSSMediaRule ? matchMedia(r.media.mediaText).matches : typeof CSSSupportsRule !== 'undefined' && r instanceof CSSSupportsRule ? CSS.supports(r.conditionText) : true);
 const slow = (props: string, times: string) => { const d = secs(times); return props.split(',').some((p, i) => /^\s*(all|transform|translate)\s*$/.test(p) && d[i % d.length] > 0) };
+/** The mark that something hidden waits for: `.reveal:not([data-revealed])` hides it until a script gives it that attribute. Only when it is on it now. */
+function awaits(e: Element, r: Rule): string | null {
+  if (!(r.style.opacity !== '' && +r.style.opacity === 0) && !/^(hidden|collapse)$/.test(r.style.visibility)) return null;
+  for (const m of r.needs.matchAll(/:not\((\[[\w-]+(?:=[^\]]*)?\]|\.[\w-]+)\)/g)) try { if (e.matches(m[1]) && e.matches(r.needs.slice(0, m.index) + r.needs.slice(m.index + m[0].length))) return m[1] } catch { /* not a selector any more */ } return null;
+}
+/** The rules that hid it until then. A style sheet may also write them for a class, which isn't a state for `others`. */
+function hiding(e: Element): Rule[] {
+  const out: Rule[] = [], go = (rules: CSSRuleList, up: string | null) => { for (const r of rules) { if (!active(r)) continue; const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : `:is(${up}) :is(${at})`; const rule = { needs: at, style: own.style }; if (at.includes(':not(') && !/(?<!\\):(hover|focus|active|target|checked|disabled)/.test(at) && awaits(e, rule)) out.push(rule) } const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at) } };
+  for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website */ } return out;
+}
 type Now = { moves: boolean; eases: boolean; starts: string[]; shown: string | null };
 const set = (v: string) => !!v && !/^(none|initial|unset|inherit|revert)/.test(v), TURNS = ['transform', 'translate', 'scale', 'rotate'] as const;
 /** The part of a selector that is about the element itself, for the one that fits it. */
@@ -48,6 +58,16 @@ function overruled(e: Element): Now {
   if (starts.size) { out.starts = [...starts]; out.moves = out.starts.some(t => { const v = c.getPropertyValue(t); return v !== 'none' && !(t === 'scale' && v === '1') && !(t === 'rotate' && v === '0deg') }); return out }
   if (hides.length) { const plain = new Set(hides.flatMap(h => marks(last(h, e)))); out.shown = shows.flatMap(q => marks(last(q, e))).find(m => !plain.has(m)) ?? ''; if (out.shown) out.moves = false }
   return out;
+}
+/** How strong the rules are that decide about it, in class names: `.menu .item.open` is 3. One from us has to be stronger to take their place. `way` is for what it animates, `look` for its transitions and everything that a hover can change. An id counts as 100, and `@layer` as nothing. */
+function weigh(e: Element): { way: number; look: number } {
+  const out = { way: 0, look: 0 }, parts = (at: string) => at.split(/,(?![^(]*\))(?![^[]*\])/), strength = (at: string) => { const q = at.replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, '[').replace(/:where\([^()]*\)/g, '').replace(/::[\w-]+/g, '').replace(/:(is|not|has)\(/g, '('); return (q.match(/#/g) ?? []).length * 100 + (q.match(/[.[:]/g) ?? []).length };
+  const go = (rules: CSSRuleList, up: string | null) => { for (const r of rules) {
+    if (!active(r) || (typeof CSSLayerBlockRule !== 'undefined' && r instanceof CSSLayerBlockRule)) continue; const own = r as CSSStyleRule; let at = up; if (own.selectorText !== undefined && own.style) { at = own.selectorText; if (up) at = at.includes('&') ? at.replace(/(?<!\\)&/g, `:is(${up})`) : `:is(${up}) ${at}` } const s = own.style ?? (r as unknown as { style?: CSSStyleDeclaration }).style;
+    if (at && s?.length) { const way = !!(s.animationName || s.animation), look = !!(s.transitionProperty || s.transition || GROUPS.some(g => s.getPropertyValue(PROPERTY[g]))); if (way || look) for (const p of parts(at)) try { if (e.matches(p.replace(/(?<!\\):(hover|active|focus-visible|focus-within|focus)(?![\w-])/g, ':nth-child(n)'))) { const n = strength(p); if (way) out.way = Math.max(out.way, n); if (look) out.look = Math.max(out.look, n) } } catch { /* not a selector any more */ } }
+    const more = (r as CSSGroupingRule).cssRules; if (more?.length) go(more, at);
+  } };
+  for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) try { go(s.cssRules, null) } catch { /* from another website */ } return out;
 }
 /** Every rule with this name, where the last one counts. */
 function framesOf(name: string): CSSKeyframesRule | null {
@@ -103,15 +123,17 @@ function has(e: Element): GroupId[] {
 const eased = (c: CSSStyleDeclaration): GroupId[] => { const d = secs(c.transitionDuration), all = c.transitionProperty.split(',').map((p, i) => ({ p: p.trim(), on: d[i % d.length] > 0 })).filter(q => q.on); return GROUPS.filter(g => all.some(q => q.p === 'all' || q.p === PROPERTY[g] || (g === 'corners' && /^border-.*radius$/.test(q.p)))) };
 /** About every copy of it that the same code draws. */
 export function facts(el: Element): Facts {
-  const mark = el.getAttribute(MARK), all = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: all.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, enters: null, starts: [], shown: null, within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el), widens: false, own: { radius: 0, color: '' }, has: [], states: [], eased: [], wide: false, size: Math.round(Math.max((el as HTMLElement).offsetWidth ?? 0, (el as HTMLElement).offsetHeight ?? 0)), small: all.length === 1 && el.getBoundingClientRect().height < innerHeight / 2 }, add = (to: GroupId[], more: GroupId[]) => { for (const g of more) if (!to.includes(g)) to.push(g) };
+  const mark = el.getAttribute(MARK), every = mark ? [...document.querySelectorAll(`[${MARK}="${CSS.escape(mark)}"]`)] : [el], wait = [...new Map(hiding(el).map(r => [awaits(el, r)!, r])).entries()], gate = wait.length === 1 ? wait[0][0] : null, /** Copies further down may still wait. */ all = gate ? every.filter(e => e.matches(gate)) : every, animations = new Set<string>(), later = new Set<string>(), f: Facts = { count: every.length, tag: el.tagName.toLowerCase(), display: movable(el) ? 'block' : getComputedStyle(el).display, classes: [...el.classList], animations: [], later: [], transform: false, translate: false, turned: false, shifts: false, eases: false, appears: false, enters: null, starts: [], shown: null, waits: null, weight: weigh(el), within: (() => { for (let p = el.parentElement; p; p = p.parentElement) if (getComputedStyle(p).animationName !== 'none') return true; return false })(), slides: slides(getComputedStyle(el)), warped: warped(el), widens: false, own: { radius: 0, color: '' }, has: [], states: [], eased: [], wide: false, size: Math.round(Math.max((el as HTMLElement).offsetWidth ?? 0, (el as HTMLElement).offsetHeight ?? 0)), small: all.length === 1 && el.getBoundingClientRect().height < innerHeight / 2 }, add = (to: GroupId[], more: GroupId[]) => { for (const g of more) if (!to.includes(g)) to.push(g) };
   for (const e of all.slice(0, 60)) {
     const c = getComputedStyle(e); if (c.animationName !== 'none') c.animationName.split(', ').forEach(n => n !== 'none' && animations.add(n));
     for (const a of e.getAnimations()) if (a.id !== 'syzygy' && !(a instanceof CSSTransition) && !(a instanceof CSSAnimation)) animations.add('one made by a script');
     f.transform ||= c.transform !== 'none'; f.translate ||= c.translate !== 'none'; f.turned ||= c.scale !== 'none' || c.rotate !== 'none'; f.eases ||= slow(c.transitionProperty, c.transitionDuration); add(f.has, has(e)); add(f.eased, eased(c)); f.wide ||= /okl|lab\(|lch\(|color\(/.test(c.boxShadow);
   }
   for (const e of all.slice(0, 3)) { const o = overruled(e); f.appears ||= o.moves; f.eases ||= o.eases; f.starts = [...new Set([...f.starts, ...o.starts])]; if (o.shown !== null) f.shown = f.shown === null || f.shown === o.shown ? o.shown : '' }
-  const come = animations.size === 1 ? all.slice(0, 3).map(e => JSON.stringify(entersOf(e, others(e).filter(r => { const n = r.style.animationName || r.style.animation; return !!n && !/^(none|initial)/.test(n) })))) : [];
+  if (gate && f.shown === null && !f.starts.length) { f.shown = gate; f.waits = TURNS.filter(t => set(wait[0][1].style.getPropertyValue(t))) } else if (wait.length) f.shown = '';
+  const drawn = all.filter(e => e.getClientRects().length); // a closed copy that isn't drawn plays it when it opens, like before
+  const come = animations.size === 1 ? drawn.slice(0, 3).map(e => JSON.stringify(entersOf(e, others(e).filter(r => { const n = r.style.animationName || r.style.animation; return !!n && !/^(none|initial)/.test(n) })))) : [];
   if (come.length && come.every(q => q === come[0])) f.enters = JSON.parse(come[0]); // closing it, and the like, stays as it is
-  for (const e of all.slice(0, 3)) for (const { style } of others(e)) { const n = style.animationName || style.animation; if (n && n !== 'none' && n !== 'initial') later.add(n.split(/[ ,]/)[0]); f.shifts ||= !!style.transform && style.transform !== 'none'; add(f.states, GROUPS.filter(g => style.getPropertyValue(PROPERTY[g]) || (g === 'corners' && style.borderTopLeftRadius))) }
+  for (const e of all.slice(0, 3)) for (const r of others(e)) { if (awaits(e, r)) continue; const { style } = r, n = style.animationName || style.animation; if (n && n !== 'none' && n !== 'initial') later.add(n.split(/[ ,]/)[0]); f.shifts ||= !!style.transform && style.transform !== 'none'; add(f.states, GROUPS.filter(g => style.getPropertyValue(PROPERTY[g]) || (g === 'corners' && style.borderTopLeftRadius))) }
   f.animations = [...animations]; f.later = f.enters ? [] : [...later]; return f;
 }

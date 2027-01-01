@@ -4,6 +4,7 @@ import { first, last, settle, still, trackAt } from '../../../src/engine/play.ts
 import { weave, type Act, type Also } from '../../../src/engine/both.ts';
 import { describe } from '../../../src/engine/understand.ts';
 import { cssEase, lineOf, list, ms, n, rests, rules, springCurve, write } from '../../../src/engine/export.ts';
+import { firm } from './write.ts';
 import { groupOf, PROPERTY, type GroupId, type Key } from './groups.ts';
 
 /** Any movement from one value to another, as a curve. Only as many points as it takes to stay within 0.15%. */
@@ -21,8 +22,8 @@ function pace(s: Spec, k: Key): string {
 const beats = (s: Spec, k: Key) => { const t = lineOf(s, k)!.track; return !still(t) && (!!s.loop || Math.abs(first(t) - last(t)) < 1e-9) };
 
 export type Answers = { ok: false; why: string } | { ok: true; css: string; /** It plays an animation, and stops at once when the mouse leaves. */ beats: boolean };
-export function answersFor(enter: Spec, also: Also, name: string, cls: string, slides: string, bare: boolean): Answers {
-  const w = weave(enter, null, also), no = (why: string): Answers => ({ ok: false, why }), acts = ([['hover', w.hover], ['press', w.press]] as const).filter((q): q is ['hover' | 'press', Act] => !!q[1]?.keys.length), at = `.${cls}.${cls}`, taken = new Map<GroupId, 'hover' | 'press'>(), who = `The ${name.toLowerCase()}`; if (!acts.length) return no('It does nothing that can be seen yet.');
+export function answersFor(enter: Spec, also: Also, name: string, cls: string, slides: string, bare: boolean, weight = 0): Answers {
+  const w = weave(enter, null, also), no = (why: string): Answers => ({ ok: false, why }), acts = ([['hover', w.hover], ['press', w.press]] as const).filter((q): q is ['hover' | 'press', Act] => !!q[1]?.keys.length), at = firm(cls, 2, weight), taken = new Map<GroupId, 'hover' | 'press'>(), who = `The ${name.toLowerCase()}`; if (!acts.length) return no('It does nothing that can be seen yet.');
   const sets: Record<string, string[]> = {}, goes = new Map<GroupId, { by: 'hover' | 'press'; on: string; off: string }>(), beat: Record<string, string> = {}, frames: string[] = [];
   for (const [by, a] of acts) {
     const late = a.keys.filter(k => beats(a.on, k)), plain = a.keys.filter(k => !late.includes(k)); if (late.length && plain.length) return no('Part of it goes to another look and stays, and part of it comes back by itself. CSS alone can’t do both and let go of them properly.');

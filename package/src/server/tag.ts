@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import type { File } from '@babel/types';
 import MagicString from 'magic-string';
-import { HTML, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, type Node } from './ast.ts';
+import { HTML, calls, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, type Node } from './ast.ts';
 import { countsProps, passesOn } from './known.ts';
 
 export const MARK = 'data-syzygy';
@@ -73,7 +73,7 @@ export function tagsOf(ast: File): Set<string> {
 
 /** Adds the place to every element. Null when there is nothing to add, or the file can't be read. */
 export function tag(code: string, file: string, isPackage: (name: string) => boolean, near?: Map<string, Kind>): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
-  if (!code.includes('<')) return null; let ast: File; try { ast = read(code, file) } catch { return null } // Vite shows the mistake itself
+  if (!code.includes('<') && !code.includes('useRender')) return null; let ast: File; try { ast = read(code, file) } catch { return null } // Vite shows the mistake itself
   const print = fingerprint(code), s = new MagicString(code), foreign = foreignOf(ast, isPackage, near), tags = tagsOf(ast); let any = false;
   walk(ast.program, (n, parents) => {
     if (n.type !== 'JSXElement') return; const open = n.openingElement, name = nameOf(open.name); if (!name || !open.loc || parents.some(p => p.type === 'JSXElement' && countsProps(ast, nameOf(p.openingElement.name)))) return; let at: number;
@@ -85,5 +85,6 @@ export function tag(code: string, file: string, isPackage: (name: string) => boo
     }
     any = true; s.appendLeft(at, ` ${MARK}="${say({ file, line: n.loc!.start.line, col: n.loc!.start.column, print }).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`);
   });
+  for (const { el } of calls(ast)) { any = true; s.appendLeft(el.start! + 1, ` '${MARK}': ${JSON.stringify(say({ file, line: el.loc!.start.line, col: el.loc!.start.column, print }))},`) }
   return any ? { code: s.toString(), map: s.generateMap({ hires: true, source: file, includeContent: true }) } : null;
 }

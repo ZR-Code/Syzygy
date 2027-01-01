@@ -2,25 +2,30 @@
 import { describe } from '../../../src/engine/understand.ts';
 import { kebab, list, ms, pascal, rules, toMotion } from '../../../src/engine/export.ts';
 import type { Spec } from '../../../src/engine/types.ts';
-import type { Enters } from './ask.ts';
+import type { Enters, Facts } from './ask.ts';
 import { left, used, type Look } from './groups.ts';
 import type { Also } from '../../../src/engine/both.ts';
 import type { Trigger } from '../../../src/engine/trigger.ts';
 import { INNER, whole } from '../../../src/engine/play.ts';
 
 /** How it shows up in this project. */
-export type Entry = { /** What `@starting-style` moves. */ starts: string[]; /** What is on it while it shows. */ shown: string | null; slides: string; /** The animation it comes in with. */ enters: Enters | null };
+export type Entry = { /** What `@starting-style` moves. */ starts: string[]; /** What is on it while it shows. */ shown: string | null; slides: string; /** The animation it comes in with. */ enters: Enters | null; waits?: string[] | null; weight?: Facts['weight'] };
+/** The class, as often as it takes to be stronger than what the project says. */
+export const firm = (cls: string, least: number, than = 0) => `.${cls}`.repeat(Math.max(least, Math.min(than, 99) + 1));
 const TURNS = 'transform 0s, translate 0s, scale 0s, rotate 0s';
 /** Its own movement when it appears makes room for this one. Everything else about it stays, and nothing of the project's own styles is touched. */
 function room(cls: string, e: Entry): string {
   if (e.starts.length) return `\n/* This takes the place of the movement it came in with. Its other changes, such as a fade, stay. */\n@starting-style {\n  .${cls} { ${e.starts.map(s => `${s}: none !important;`).join(' ')} }\n}\n`;
+  if (e.waits?.length) return `\n/* This takes the place of the movement it is shown with. Its other changes, such as a fade, stay. */\n.${cls}:not(${e.shown}) { ${e.waits.map(s => `${s}: none !important;`).join(' ')} }\n`;
   return '';
 }
 /** `add`: it was moved from its place already, and that has to stay. */
 export function cssFor(spec: Spec, name: string, cls: string, add: boolean, entry: Entry, look: Look = { radius: 0, color: '' }, /** Nothing would hold on to it when the page around it changes: it is one small thing. */ small = false, size = 0, /** What a CSS transition runs on, its own or one that comes with a hover. */ one = { translate: false, transform: false }): string {
   const still = small && used(spec).some(k => k === 'x' || k === 'y');
-  const n = entry.enters, at = n ? `.${cls}.${cls}${n.gate}` : `.${cls}${entry.shown ?? ''}`, // twice, so that it comes before the rule it takes the place of
-     own = entry.shown && /\b(all|transform|translate|scale|rotate)\b/.test(entry.slides) ? `\n  transition: ${entry.slides}, ${TURNS}; /* its own movement makes room for this one */` : '';
+  let own = ''; const n = entry.enters, gated = (n ? n.gate : entry.shown) ? 1 : 0, strong = Math.max(entry.weight?.way ?? 0, entry.shown ? entry.weight?.look ?? 0 : 0), at = `${firm(cls, n ? 2 : 1, strong - gated)}${n ? n.gate : entry.shown ?? ''}`, // twice, so that it comes before the rule it takes the place of
+     moved = entry.shown && /\b(all|transform|translate|scale|rotate)\b/.test(entry.slides) ? `\n  transition: ${entry.slides}, ${TURNS}; /* its own movement makes room for this one */` : ''; own = moved;
+  if (entry.shown && spec.opacity && (entry.waits || /\b(all|opacity)\b/.test(entry.slides))) own = own ? own.replace(TURNS, `${TURNS}, opacity 0s`) : `\n  transition: ${entry.slides}, opacity 0s; /* its own fade makes room for this one */`;
+  if (own && entry.waits) own = own.replace(';', ' !important;');
   // What comes back to how the element is by itself leaves nothing behind, so hovers and the like go on working. Only what ends elsewhere stays.
   const stays = left(spec, look), deep = stays.some(k => (INNER as readonly string[]).includes(k)), kept = new Set(stays.flatMap(k => (k === 'x' || k === 'y' ? ['moves', 'x', 'y'] : [NAME[k]]))), q = rules(spec, cls, undefined, { add, fill: 'backwards', size, one }), fades = !!n?.fades.length && !spec.opacity;
   q.parts = q.parts.map(p => { const what = p.slice(cls.length + 1).split(' ')[0]; return kept.has(what) || (deep && DEEP.has(what)) ? p.replace(/ backwards$/, ' both') : p }); q.rest = q.rest.split(/(?<=;) /).filter(d => { const p = d.trim().split(':')[0]; return !!p && (p === 'translate' ? stays.includes('x') || stays.includes('y') : p === 'border-radius' ? stays.includes('radius') : /color/.test(p) ? stays.includes('color') : true) }).map(d => ` ${d.trim()}`).join('');

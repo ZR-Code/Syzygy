@@ -8,15 +8,27 @@ type Answer = { edits: Edit[]; why?: undefined } | { edits?: undefined; why: str
 const JOINERS: Record<string, string[]> = { clsx: ['default', 'clsx'], 'clsx/lite': ['default', 'clsx'], classnames: ['default'], 'tailwind-merge': ['twMerge', 'twJoin'], 'class-variance-authority': ['cx'], 'cva': ['cx'], cn: ['cn', 'clsx', 'twMerge', 'twJoin'] };
 const isJoiner = (ast: File, name: string) => { const i = importsOf(ast).get(name); return !!i && !!JOINERS[i.from]?.includes(i.name) };
 
+/** `names.filter(Boolean).join(' ')`, with or without `|| undefined` behind it. */
+function glues(q: Node, rest: string): boolean {
+  if (q.type === 'LogicalExpression' && q.operator !== '&&') return ((q.right.type === 'Identifier' && q.right.name === 'undefined') || (q.right.type === 'StringLiteral' && !q.right.value)) && glues(q.left as Node, rest);
+  if (q.type !== 'CallExpression' || q.callee.type !== 'MemberExpression' || q.callee.computed || nameOf(q.callee.property as Node) !== 'join' || q.arguments[0]?.type !== 'StringLiteral' || q.arguments[0].value !== ' ') return false;
+  const o = q.callee.object as Node, mine = (n: Node) => n.type === 'Identifier' && n.name === rest; if (mine(o)) return true; if (o.type !== 'CallExpression' || o.callee.type !== 'MemberExpression' || o.callee.computed || nameOf(o.callee.property as Node) !== 'filter' || !mine(o.callee.object as Node)) return false;
+  const f = o.arguments[0]; if (f?.type === 'Identifier') return f.name === 'Boolean'; if (f?.type !== 'ArrowFunctionExpression' || f.params[0]?.type !== 'Identifier') return false; let b = f.body as Node; while (b.type === 'UnaryExpression' && b.operator === '!') b = b.argument as Node; return b.type === 'Identifier' && b.name === f.params[0].name;
+}
 /** Does this call put class names together, however many it gets? A helper of the project, such as `cn`, is looked up. */
 async function joins(ast: File, callee: Node, resolve: Resolve): Promise<boolean> {
-  if (callee.type !== 'Identifier') return false; if (isJoiner(ast, callee.name)) return true; const i = importsOf(ast).get(callee.name); if (!i || i.name === '*') return false;
-  const there = await resolve(i.from); if (!there || there.file.includes('node_modules')) return false; let other: File; try { other = read(there.code, there.file) } catch { return false } let ok = false;
+  if (callee.type !== 'Identifier') return false; if (isJoiner(ast, callee.name)) return true; const i = importsOf(ast).get(callee.name); if (!i) return helper(ast, callee.name); if (i.name === '*') return false;
+  const there = await resolve(i.from); if (!there || there.file.includes('node_modules')) return false; let other: File; try { other = read(there.code, there.file) } catch { return false }
   for (const n of other.program.body) if (n.type === 'ExportNamedDeclaration' && n.source && n.specifiers.some(s => s.type === 'ExportSpecifier' && nameOf(s.exported) === i.name && JOINERS[n.source!.value]?.includes(nameOf(s.local)))) return true; // export { cn } from 'cn'
+  return helper(other, i.name);
+}
+/** A function of the project that takes any number of class names and gives them back as one text. */
+function helper(other: File, name: string): boolean {
+  let ok = false;
   walk(other.program, (n, parents) => {
     const f = n.type === 'FunctionDeclaration' ? n : n.type === 'VariableDeclarator' && (n.init?.type === 'ArrowFunctionExpression' || n.init?.type === 'FunctionExpression') ? n.init : null; if (!f) return; const own = n.type === 'FunctionDeclaration' ? n.id?.name : n.type === 'VariableDeclarator' && n.id.type === 'Identifier' ? n.id.name : null, main = parents.at(-1)?.type === 'ExportDefaultDeclaration';
-    if (i.name === 'default' ? !main : own !== i.name) return; const p = f.params[0], rest = f.params.length === 1 && p.type === 'RestElement' && p.argument.type === 'Identifier' ? p.argument.name : null; if (!rest) return;
-    const body = f.body.type === 'BlockStatement' ? (f.body.body.length === 1 && f.body.body[0].type === 'ReturnStatement' ? f.body.body[0].argument : null) : f.body; const passes = (q: Node | null | undefined): boolean => !!q && q.type === 'CallExpression' && q.callee.type === 'Identifier' && isJoiner(other, q.callee.name) && q.arguments.length === 1 && ((q.arguments[0].type === 'SpreadElement' && q.arguments[0].argument.type === 'Identifier' && q.arguments[0].argument.name === rest) || (q.arguments[0].type === 'Identifier' && q.arguments[0].name === rest) || passes(q.arguments[0] as Node)); if (passes(body)) ok = true;
+    if (name === 'default' ? !main : own !== name) return; const p = f.params[0], rest = f.params.length === 1 && p.type === 'RestElement' && p.argument.type === 'Identifier' ? p.argument.name : null; if (!rest) return;
+    const body = f.body.type === 'BlockStatement' ? (f.body.body.length === 1 && f.body.body[0].type === 'ReturnStatement' ? f.body.body[0].argument : null) : f.body; const passes = (q: Node | null | undefined): boolean => !!q && q.type === 'CallExpression' && q.callee.type === 'Identifier' && isJoiner(other, q.callee.name) && q.arguments.length === 1 && ((q.arguments[0].type === 'SpreadElement' && q.arguments[0].argument.type === 'Identifier' && q.arguments[0].argument.name === rest) || (q.arguments[0].type === 'Identifier' && q.arguments[0].name === rest) || passes(q.arguments[0] as Node)); if (body && (passes(body) || glues(body as Node, rest))) ok = true;
   }); return ok;
 }
 

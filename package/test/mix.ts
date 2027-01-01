@@ -25,8 +25,10 @@ export function parts(s: NonNullable<ReturnType<typeof specOf>>): string[] { con
 export const feel = (p: Page, sel: string, i: number) => p.locator(sel).nth(i).evaluate(e => (window as any).__feel(e)) as Promise<Feel>, record = (p: Page, sel: string, i: number) => p.evaluate(([s, i]) => (window as any).__record(s, i), [sel, i] as const), felt = (p: Page) => p.evaluate(() => (window as any).__felt as Felt | undefined);
 export type Seen2 = [most: number, what: string, changed: number, frames: number];
 /** What was seen while it appeared. `css` says how far it is by itself, Motion doesn't. */
-export async function judged(p: Page, sel: string, i: number, seen: Felt, raw: unknown, rest: Feel, css: boolean): Promise<Seen2> {
-  const spec = specOf(raw)!, only = parts(spec), from = css ? seen : seen.slice(Math.max(0, seen.findIndex(q => apart(q.f, rest, only)[0] > 0.5) - 1)), v = compare(from, await preview(p, sel, i, spec, rest), rest, css ? n => /-enter(-\d+)?-(?!fades)/.test(n) : undefined, only); return [+v.most.toFixed(2), v.what, Math.round(v.changed), v.n];
+export async function judged(p: Page, sel: string, i: number, seen: Felt, raw: unknown, rest: Feel, css: boolean, /** Right after saving: for a moment the preview can still be there. */ live = false): Promise<Seen2> {
+  const spec = specOf(raw)!, only = parts(spec), away = seen.map(q => apart(q.f, rest, only)[0] > 0.5), held = await preview(p, sel, i, spec, rest), own = css ? (n: string) => /-enter(-\d+)?-(?!fades)/.test(n) : undefined;
+  // Every moment it sets off from rest. Right after saving, the first one can still be the preview, so there the one that fits counts, if it was watched for as long.
+  const starts = css ? [0] : [Math.max(0, away.indexOf(true) - 1), ...(live ? away.flatMap((a, i) => (a && i > 3 && !away[i - 1] && !away[i - 2] && !away[i - 3] ? [i - 1] : [])) : [])], all = starts.map(n => ({ from: seen.slice(n), v: compare(seen.slice(n), held, rest, own, only) })), long = Math.max(...all.map(q => q.v.n)), { from, v } = all.filter(q => q.v.n >= long * 0.9).sort((a, b) => a.v.most - b.v.most)[0]; void from; return [+v.most.toFixed(2), v.what, Math.round(v.changed), v.n];
 }
 /** Points at it or presses it, and lets go. */
 export async function answered(p: Page, sel: string, i: number, acts: any, by: 'hover' | 'press', css: boolean): Promise<{ on: Seen2; off: Seen2; back: number }> {

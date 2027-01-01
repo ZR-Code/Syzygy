@@ -18,7 +18,7 @@ Other setups aren't supported. Syzygy says so and changes nothing.
    npm install -D ./syzygy-motion-0.1.0.tgz
    npx --no-install syzygy-motion init
    ```
-   Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm or Yarn, add it with their own command. The second line stays the same. `init` shows the change to your Vite config and asks before making it.
+   Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm or Yarn, add it with their own command (`pnpm add -D`, and with `-w` as well if the project has a `pnpm-workspace.yaml`). The second line stays the same. `init` shows the change to your Vite config and asks before making it.
 3. Start your project as usual, such as with `npm run dev`. If it was running already, start it again. A small **Animate** button appears at the edge of the page, usually in a corner.
 
 ## Use
@@ -55,7 +55,7 @@ When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and of
 - A build never contains Syzygy, only the animations you saved.
 - If your project has Motion or Framer Motion, version 12 to 15, animations are saved with it. Otherwise they are saved as CSS, in a new `.animations.css` file next to the component.
 - A save changes the code that draws the element. If that is a list or a component you use in several places, all of them move. Syzygy says so before you save.
-- If something comes in with a movement of its own, such as a popup, yours takes the place of it. Syzygy says so before you save.
+- If something comes in with a movement of its own, such as a popup or a card that appears as you scroll, yours takes the place of it. Syzygy says so before you save.
 - To run your project without Syzygy for a while, such as for browser tests, start it with `SYZYGY=off` in front: `SYZYGY=off npm run dev`.
 - The lines it adds may not match your formatter's style. Run your formatter as usual, once you don’t want to undo any more.
 - Nothing leaves your computer. There is no account, no AI and no tracking.
@@ -66,6 +66,7 @@ Syzygy doesn't save, and says why, when:
 - **An installed package draws the element**, such as a dialog from a component library. Only simple components of Ant Design, Material UI, Mantine, Chakra UI, Radix Themes, React Bootstrap and reactstrap are known to be safe.
 - **The element has an animation that would get in the way**, or a transform or transition that Motion would switch off. In a project with Motion you can then often choose **Save it as CSS instead**.
 - **The class names come from somewhere it can't follow**, such as `{...props}` that may bring their own.
+- **Your styles for it use an id** (`#menu .item`), and those would win over the saved ones.
 - **It is part of a line of text**, or something around it is scaled or turned.
 - **The file is generated**, ignored by Git, or outside of the project.
 
