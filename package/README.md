@@ -18,7 +18,7 @@ Other setups aren't supported. Syzygy says so and changes nothing.
    npm install -D ./syzygy-motion-0.1.0.tgz
    npx --no-install syzygy-motion init
    ```
-   Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm or Yarn, add it with their own command (`pnpm add -D`, and with `-w` as well if the project has a `pnpm-workspace.yaml`). The second line stays the same. `init` shows the change to your Vite config and asks before making it.
+   Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm, Yarn or Bun, add it with their own command (`bun add -d`, `pnpm add -D`, and with `-w` as well if the project has a `pnpm-workspace.yaml`). The second line stays the same. `init` shows the change to your Vite config and asks before making it.
 3. Start your project as usual, such as with `npm run dev`. If it was running already, start it again. A small **Animate** button appears at the edge of the page, usually in a corner.
 
 ## Use
@@ -55,7 +55,7 @@ When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and of
 - A build never contains Syzygy, only the animations you saved.
 - If your project has Motion or Framer Motion, version 12 to 15, animations are saved with it. Otherwise they are saved as CSS, in a new `.animations.css` file next to the component.
 - A save changes the code that draws the element. If that is a list or a component you use in several places, all of them move. Syzygy says so before you save.
-- If something comes in with a movement of its own, such as a popup or a card that appears as you scroll, yours takes the place of it. Syzygy says so before you save.
+- If something comes in with a movement of its own, such as a popup or a card that appears as you scroll, yours takes the place of it. Syzygy says so before you save. That is for movements made with CSS. What Motion animates already can’t be saved, and gives you the note instead.
 - To run your project without Syzygy for a while, such as for browser tests, start it with `SYZYGY=off` in front: `SYZYGY=off npm run dev`.
 - If your project has Prettier, what is saved is written in its style. With another formatter, run it as usual, once you don’t want to undo any more.
 - If something moves on hover or press already, your hover or press takes the place of that. Syzygy says so before you save.
@@ -72,6 +72,9 @@ Syzygy doesn't save, and says why, when:
 - **The file is generated**, ignored by Git, or outside of the project.
 
 Also good to know:
+- What is covered by something else, such as a picture under a see-through layer, can't be picked. Look at the name above the element to be sure which one you have.
+- In a project with Motion, saved hover and press code uses the type `any`. A strict linter rule against that reports it; the build isn't affected.
+- Something far down the page plays when the page loads, so you may not see it. In a project with Motion, choose **In view**.
 - A component that is used in several places can't be animated in only one of them. Syzygy says how many places a save changes.
 - The page may play the animation again whenever your code puts the element on the page again. That is how entrances work.
 - With Motion, the code for hover and press reads a ref while it draws, which strict React lint rules may point out.
