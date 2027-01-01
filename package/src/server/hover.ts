@@ -22,7 +22,7 @@ function pace(s: Spec, k: Key): string {
 const beats = (s: Spec, k: Key) => { const t = lineOf(s, k)!.track; return !still(t) && (!!s.loop || Math.abs(first(t) - last(t)) < 1e-9) };
 
 export type Answers = { ok: false; why: string } | { ok: true; css: string; /** It plays an animation, and stops at once when the mouse leaves. */ beats: boolean };
-export function answersFor(enter: Spec, also: Also, name: string, cls: string, slides: string, bare: boolean, weight = 0): Answers {
+export function answersFor(enter: Spec, also: Also, name: string, cls: string, slides: string, bare: boolean, weight = 0, /** How the project moves it then: that makes room. */ makes: string[] = []): Answers {
   const w = weave(enter, null, also), no = (why: string): Answers => ({ ok: false, why }), acts = ([['hover', w.hover], ['press', w.press]] as const).filter((q): q is ['hover' | 'press', Act] => !!q[1]?.keys.length), at = firm(cls, 2, weight), taken = new Map<GroupId, 'hover' | 'press'>(), who = `The ${name.toLowerCase()}`; if (!acts.length) return no('It does nothing that can be seen yet.');
   const sets: Record<string, string[]> = {}, goes = new Map<GroupId, { by: 'hover' | 'press'; on: string; off: string }>(), beat: Record<string, string> = {}, frames: string[] = [];
   for (const [by, a] of acts) {
@@ -45,7 +45,7 @@ export function answersFor(enter: Spec, also: Also, name: string, cls: string, s
   // A pivot only for the time it is hovered would let it jump, so it is there all the time.
   const pin = Object.values(sets).flat().find(q => q.startsWith('transform-origin')); for (const k in sets) sets[k] = sets[k].filter(q => !q.startsWith('transform-origin'));
   const own = slides && !/^all 0s$/.test(slides) ? [slides] : [], move = (now: Record<string, boolean>) => goes.size ? `\n  transition: ${[...own, ...[...goes].map(([g, q]) => `${PROPERTY[g]} ${now[q.by] ? q.on : q.off}`)].join(',\n    ')};` : '', rule = (sel: string, now: Record<string, boolean>, by: string, pad = '') => `${pad}${sel} {${(sets[by] ?? []).map(q => `\n  ${q}`).join('')}${beat[by] ? `\n${beat[by]}` : move(now)}\n}`.replace(/\n/g, `\n${pad}`);
-  const out: string[] = []; if (goes.size || pin) out.push(`${at} {${pin ? `\n  ${pin}` : ''}${move({})}\n}`);
+  const out: string[] = [], room = makes; /* first, so that what it does now comes after it */ if (room.length) out.push(`/* This takes the place of how it moved on hover or press before. */\n${at}:is(:hover, :focus, :active) { ${room.map(q => `${q}: none;`).join(' ')} }`); if (goes.size || pin) out.push(`${at} {${pin ? `\n  ${pin}` : ''}${move({})}\n}`);
   const over = `${at}:is(:hover, :focus-visible)`, has = (by: string) => acts.some(q => q[0] === by); if (has('hover')) out.push(`/* Touching it never counts as a hover. */\n@media (hover: hover) {\n${rule(over, { hover: true }, 'hover', '  ')}\n}`); if (has('press')) out.push(rule(`${at}:active`, { press: true, hover: has('hover') }, 'press'));
   return { ok: true, beats: Object.keys(beat).length > 0, css: `/* ${acts.map(([by, a]) => `${by === 'hover' ? 'While the mouse is on it' : 'While it is pressed'}: ${describe(a.on, who)}`).join('\n   ')}\n   ${Object.keys(beat).length ? 'It stops when the mouse leaves.' : 'It goes back from wherever it is.'} */\n${out.join('\n\n')}\n${frames.length ? `\n${frames.join('\n\n')}\n` : ''}\n@media (prefers-reduced-motion: reduce) {\n  ${at}, ${at}:is(:hover, :focus-visible, :active) { ${Object.keys(beat).length ? 'animation: none; ' : ''}transition: ${own.length ? own.join(', ') : 'none'}; }\n}\n` };
 }

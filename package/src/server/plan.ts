@@ -9,6 +9,7 @@ import { isFill } from '../../../src/engine/paint.ts';
 import { begins, groupOf, groups, left, MOVES, OWN, SAID } from './groups.ts';
 import { answersFor } from './hover.ts';
 import type { Ask } from './ask.ts';
+import { formatter } from './format.ts';
 import { elementAt, importsOf, isCode, nameOf, packageOf, read, rootOf, walk, type Found, type Node } from './ast.ts';
 import { apply, diff, type Edit, type Line } from './edit.ts';
 import { addClass, styleOf, written, type Resolve } from './looks.ts';
@@ -119,7 +120,8 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     } else {
       if (also) {
         if (!only && rest.length) return no(`Its entrance ends different from how the element is by itself (${and([...new Set(rest.map(k => SAID[groupOf(enter, k)]))])}), and a hover or a press would have to go on from there. CSS alone can’t do that.`);
-        if (moves.length && (facts.shifts || facts.states.some(g => MOVES.includes(g)))) return no('It moves already when it is hovered, pressed or changes in another way, and the two would add up.');
+        if (does.some(g => MOVES.includes(g)) && facts.replies.some(g => (g === 'transform' ? facts.transform : g === 'translate' ? facts.translate : facts.turned))) return no('The project moves it on hover or press already, away from a place that is set in the same way. Yours can’t take the place of the one without the other.');
+        if (does.some(g => MOVES.includes(g)) && facts.stirs) return no('It moves already at other moments, such as when something around it is hovered or when it opens, and the two would add up.');
         if (does.some(g => MOVES.includes(g)) && (facts.starts.length || facts.shown !== null || facts.appears || /(forwards|both)$/.test(facts.enters?.time ?? ''))) return no('This project moves it already when it appears or changes, and a hover or a press would get in the way of that.');
         if (!facts.slides) return no('Its own CSS transitions can’t be read, and they have to stay.');
       }
@@ -135,10 +137,12 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
       const got = await addClass(code, ast, found, cls, { ts, quote, eol, foreign: takesText(ast, tagName) ? null : foreign, resolve }); if (!got.edits) return no(got.why!);
       const dir = path.dirname(file), stem = path.basename(file).replace(/\.[jt]sx?$/, ''), mark = (n: string) => `/* Animations for ${n}, made with Syzygy. */`; let css = path.join(dir, `${stem}.animations.css`); for (let n = 2; existsSync(css) && !readFileSync(css, 'utf8').startsWith(mark(path.basename(file))); n++) css = path.join(dir, `${stem}.animations-${n}.css`);
       const had = existsSync(css) ? readFileSync(css, 'utf8') : null; if (had !== null) { const w = allowed(root, path.relative(root, css), ctx.outDir); if (!w.file) return no(w.why!); if (!closed(had)) return no(`${path.basename(css)} has a bracket that isn’t closed.`) }
-      const reply = also && answersFor(enter, also, name, cls, facts.slides, only, facts.weight.look); if (reply && !reply.ok) return no(reply.why); if (reply?.ok && reply.beats) { if (facts.enters || facts.animations.length) return no('It comes in with an animation of the project’s own, and on hover it would play another one. The first would play again every time the mouse leaves.'); tell.push('It comes back by itself, so in CSS it is an animation for as long as the mouse is there. If the mouse leaves early, it stops at once.') }
+      const makes = does.some(g => MOVES.includes(g)) ? facts.replies : []; if (makes.length) tell.push('This project moves it already on hover or press. Yours takes the place of both. Anything else that changes then, such as a color, stays.');
+      const reply = also && answersFor(enter, also, name, cls, facts.slides, only, facts.weight.look, makes); if (reply && !reply.ok) return no(reply.why); if (reply?.ok && reply.beats) { if (facts.enters || facts.animations.length) return no('It comes in with an animation of the project’s own, and on hover it would play another one. The first would play again every time the mouse leaves.'); tell.push('It comes back by itself, so in CSS it is an animation for as long as the mouse is there. If the mouse leaves early, it stops at once.') }
       const rule = [...(only ? [] : [cssFor(enter, name, cls, facts.translate, facts, facts.own, facts.small && !inList, facts.size, { translate: !!reply || facts.eased.includes('translate'), transform: !!reply || facts.eased.includes('transform') })]), ...(reply?.ok ? [reply.css] : [])].join('\n'), rel = `./${path.basename(css)}`; put(css, had, had === null ? text(`${mark(path.basename(file))}\n\n${rule}`) : `${had}${/\n$/.test(had) ? '' : eol}${text(`\n${rule}`)}`);
       after = apply(code, [...got.edits, ...(imports.some(n => n.type === 'ImportDeclaration' && n.source.value === rel) ? [] : [add(`import ${quote}${rel}${quote}${semi ? ';' : ''}`)])]);
     }
+    const neat = await formatter(root); if (neat) { after = await neat(file, code, after); for (const c of changes) { const had = c.before?.toString() ?? null, now = await neat(c.file, had, c.after.toString()); c.after = Buffer.from(now); shown[changes.indexOf(c)].parts = diff(had ?? '', now) } }
     try { read(after, file) } catch { return no('The changed file wouldn’t be valid code, so nothing was saved.') } put(file, code, after);
 
     const many: Many | null = !shared ? null : { big: places ? `${places} places` : n > 1 ? `${n} on this page` : 'Every item', all: places ? `Save for all ${places} places` : n > 1 ? `Save for all ${n}` : 'Save for every item', text: `${inList ? `This code draws every item of a list${n > 1 && places ? `, ${n} on the page right now` : ''}.` : places ? '' : 'The same code draws all of these.'}${places ? ` It belongs to <${comp!.name}>, which is used in ${places} places in your code${uses.files.length > 1 ? `, in ${uses.files.length} files` : ''}${n > 1 && !inList ? `, ${n} of them on this page` : ''}.` : ''} Saving animates all of them${inList ? ', at the same time' : ''}, not only the one you picked.`.trim() };
@@ -151,7 +155,7 @@ export async function plan(ask: Ask, ctx: Ctx): Promise<Plan | No> {
     if (enter.loop?.times === 0) tell.push('It repeats for as long as it is on the page.');
     if (when === 'view') tell.push('It plays once, when 30% of it has scrolled into view. Until then it waits at its start.');
     }
-    if (!motion && does.some(g => facts.states.includes(g))) tell.push(`The project already changes its ${and(does.filter(g => facts.states.includes(g)).map(g => SAID[g]))} at some moments, such as on hover. While ${hover === 'hover' ? 'the mouse is on it' : 'it is pressed'}, yours counts.`);
+    const both = does.filter(g => facts.states.includes(g) && !(MOVES.includes(g) && facts.replies.length)); if (!motion && both.length) tell.push(`The project already changes its ${and(both.map(g => SAID[g]))} at some moments, such as on hover. While ${hover === 'hover' ? 'the mouse is on it' : 'it is pressed'}, yours counts.`);
     if (uses2.some(g => g === 'background' || g === 'text')) tell.push('The colors are written as they are on the page now. If your project has another theme, such as a dark one, look at it there too.');
     if ([enter, ...(acts ?? []).map(a => a.on)].some(q => q.cast && !/^(none)?$/.test(q.cast.own)) && uses2.includes('shadow')) tell.push('The shadow is written with the colors it has on the page now. If your project has another theme, such as a dark one, look at it there too.');
     if (facts.within) tell.push('Something around it has an animation as well. When both play at once, this one moves along with that.');

@@ -57,7 +57,8 @@ When Syzygy isn't sure that a save is safe, it doesn't save. It says why, and of
 - A save changes the code that draws the element. If that is a list or a component you use in several places, all of them move. Syzygy says so before you save.
 - If something comes in with a movement of its own, such as a popup or a card that appears as you scroll, yours takes the place of it. Syzygy says so before you save.
 - To run your project without Syzygy for a while, such as for browser tests, start it with `SYZYGY=off` in front: `SYZYGY=off npm run dev`.
-- The lines it adds may not match your formatter's style. Run your formatter as usual, once you don’t want to undo any more.
+- If your project has Prettier, what is saved is written in its style. With another formatter, run it as usual, once you don’t want to undo any more.
+- If something moves on hover or press already, your hover or press takes the place of that. Syzygy says so before you save.
 - Nothing leaves your computer. There is no account, no AI and no tracking.
 - People who ask their system for less motion don't see the animations.
 
