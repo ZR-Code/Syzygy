@@ -15,11 +15,13 @@ Other setups aren't supported. Syzygy says so and changes nothing.
 1. **Commit your work first**, so that you can always see what changed.
 2. In your project's folder:
    ```
-   npm install -D ./syzygy-motion-0.1.0.tgz
+   npm install -D ./syzygy-motion-0.1.1.tgz
    npx --no-install syzygy-motion init
    ```
    Use the real path of the package file. (Syzygy isn’t on npm yet.) With pnpm, Yarn or Bun, add it with their own command (`bun add -d`, `pnpm add -D`, and with `-w` as well if the project has a `pnpm-workspace.yaml`). The second line stays the same. `init` shows the change to your Vite config and asks before making it.
 3. Start your project as usual, such as with `npm run dev`. If it was running already, start it again. A small **Animate** button appears at the edge of the page, usually in a corner.
+
+**Already have 0.1.0?** Commit your work, run the `npm install` line above with the new file, and start your project again. You don’t need `init` again. Your saved animations stay as they are.
 
 ## Use
 1. Press **Animate** and click something on the page. The row of names lets you choose what is around it instead. For a menu or a popup, open it first and then press Animate: it stays open.

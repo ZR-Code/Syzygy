@@ -1,6 +1,6 @@
 {
   "name": "syzygy-motion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Act out an animation on your own React page, and save the code into the right file.",
   "keywords": ["animation", "react", "vite", "vite-plugin", "motion", "framer-motion", "css", "devtools"],
